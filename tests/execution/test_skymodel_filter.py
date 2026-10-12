@@ -161,3 +161,13 @@ def test_filter_skymodel_cli_matches_function_for_all_blank_image(tmp_path, monk
         fits.getdata(tmp_path / "function_sector.flat_noise_rms.fits"),
     )
     assert len(Table.read(tmp_path / "cli_sector.source_catalog.fits", format="fits")) == 0
+
+
+def test_filter_cli_preserves_empty_beam_list(monkeypatch):
+    """The command builder serializes no Measurement Sets as an empty token."""
+    import rapthor.execution.image.skymodel_filter_cli as cli
+
+    calls = []
+    monkeypatch.setattr(cli, "main", lambda *args, **kwargs: calls.append(args))
+    cli.run(["flat.fits", "true.fits", "true.txt", "apparent.txt", "sector", "v.npy", ""])
+    assert calls[0][6] == []

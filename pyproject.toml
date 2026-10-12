@@ -63,6 +63,8 @@ concat_linc_files = "rapthor.execution.concatenate.linc_cli:main"
 fetch_skymodels = "rapthor.execution.image.catalog_cli:main"
 
 [project.optional-dependencies]
+# Hebog requires Python >=3.12; the default backend keeps Rapthor's Python range.
+hebog = ["hebog>=0.22,<1", "threadpoolctl>=3.6,<4"]
 test = [
     "tox",
 ]

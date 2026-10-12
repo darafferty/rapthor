@@ -140,7 +140,7 @@ def run(argv: Optional[Sequence[str]] = None) -> None:
         args.apparent_sky_skymodel,
         args.output_root,
         args.vertices_file,
-        string2list(args.beam_ms),
+        string2list(args.beam_ms) if args.beam_ms.strip() else [],
         bright_true_sky_skymodel=args.bright_true_sky_skymodel,
         threshisl=args.threshisl,
         threshpix=args.threshpix,
