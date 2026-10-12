@@ -510,3 +510,15 @@ changed. The following policies apply:
 Changes of this kind are recorded with the command in
 ``dir_working/logs/commands.jsonl``; a variable that was removed is shown
 with the value ``null``.
+
+Native source finding
+---------------------
+
+For ``source_finder = hebog``, the existing Prefect filter task calls the
+optional ``execution.image.hebog_filter`` module in-process, on a
+Rapthor-owned thread executor, then LSMTool. The module owns memory admission,
+sized from Hebog's source-count estimate for the image, blank handling and
+dual-run comparison; ``image.outputs`` keeps subprocess execution for PyBDSF,
+typed refusals and memory too small for the analysis. Hebog owns scientific products and
+imports no Rapthor, Prefect or LSMTool. The current one-task-per-worker layout
+remains unchanged; a distributed Hebog subgraph needs a later layout change.

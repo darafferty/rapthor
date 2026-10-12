@@ -112,6 +112,14 @@ def _validate_image_sector(sector: Mapping[str, object], index: int) -> ImageSec
             raise ValueError(f"sectors[{index}].image_cube_specs[{spec_index}] must be a mapping")
         image_cube_specs.append(_validate_image_cube_spec(spec, index, spec_index))
 
+    if sector.get("hebog_profile", "compact") not in ("continuum", "compact"):
+        raise ValueError("hebog_profile must be continuum or compact")
+    if sector.get("hebog_background", "zero") not in ("estimated", "zero"):
+        raise ValueError("hebog_background must be estimated or zero")
+    if not isinstance(sector.get("hebog_dual_run", False), bool):
+        raise ValueError("hebog_dual_run must be a boolean")
+    if sector.get("hebog_dual_run", False) and sector["source_finder"] != "hebog":
+        raise ValueError("hebog_dual_run requires source_finder = hebog")
     validated_sector = dict(sector)
     validated_sector["prepare_tasks"] = prepare_tasks
     validated_sector["image_cube_specs"] = image_cube_specs

@@ -4079,3 +4079,49 @@ def test_image_normalize_finalizer_accepts_prefect_outputs(tmp_path):
     assert field.normalize_flux_scale is False
     assert field.apply_normalizations is True
     assert Path(operation.done_file).is_file()
+
+
+def test_image_payload_preserves_hebog_options(tmp_path):
+    parameters = _image_input_parms()
+    parameters.update(
+        source_finder="hebog", hebog_profile="compact", hebog_background="zero", hebog_dual_run=True
+    )
+    payload = image_payload_from_inputs(parameters, tmp_path)
+    sector = payload["sectors"][0]
+    assert (sector["hebog_profile"], sector["hebog_background"], sector["hebog_dual_run"]) == (
+        "compact",
+        "zero",
+        True,
+    )
+
+
+def test_image_payload_defaults_hebog_to_compact_with_zero_background(tmp_path):
+    parameters = _image_input_parms()
+    parameters.update(source_finder="hebog")
+    for setting in ("hebog_profile", "hebog_background"):
+        parameters.pop(setting, None)
+    sector = image_payload_from_inputs(parameters, tmp_path)["sectors"][0]
+    assert (sector["hebog_profile"], sector["hebog_background"]) == ("compact", "zero")
+
+
+@pytest.mark.parametrize(
+    "setting,value",
+    [("hebog_profile", "invalid"), ("hebog_background", "invalid"), ("hebog_dual_run", "false")],
+)
+def test_image_payload_refuses_invalid_hebog_options(tmp_path, setting, value):
+    parameters = _image_input_parms()
+    parameters.update(source_finder="hebog")
+    parameters[setting] = value
+    from rapthor.execution.image.validation import validate_image_payload
+
+    with pytest.raises(ValueError, match=setting):
+        validate_image_payload(image_payload_from_inputs(parameters, tmp_path))
+
+
+def test_image_payload_refuses_hebog_options_for_dual_run_with_another_backend(tmp_path):
+    from rapthor.execution.image.validation import validate_image_payload
+
+    parameters = _image_input_parms()
+    parameters.update(source_finder="bdsf", hebog_dual_run=True)
+    with pytest.raises(ValueError, match="hebog_dual_run requires source_finder = hebog"):
+        validate_image_payload(image_payload_from_inputs(parameters, tmp_path))
