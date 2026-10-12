@@ -433,6 +433,9 @@ def image_payload_from_inputs(
                 "join_polarizations": bool(input_parms["join_polarizations"]),
                 "filter_by_mask": bool(input_parms["filter_by_mask"]),
                 "source_finder": str(input_parms["source_finder"]),
+                "hebog_profile": input_parms.get("hebog_profile", "compact"),
+                "hebog_background": input_parms.get("hebog_background", "zero"),
+                "hebog_dual_run": input_parms.get("hebog_dual_run", False),
                 "apply_time_frequency_smearing": bool(input_parms["apply_time_frequency_smearing"]),
                 "max_threads": int(input_parms["max_threads"]),
                 "filter_skymodel_ncores": int(

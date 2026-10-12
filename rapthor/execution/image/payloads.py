@@ -123,6 +123,9 @@ class ImageSectorPayload(TypedDict):
     join_polarizations: bool
     filter_by_mask: bool
     source_finder: str
+    hebog_profile: str
+    hebog_background: str
+    hebog_dual_run: bool
     apply_time_frequency_smearing: bool
     max_threads: int
     filter_skymodel_ncores: int
