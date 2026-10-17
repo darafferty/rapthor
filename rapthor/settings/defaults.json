@@ -85,7 +85,7 @@
         "dde_method": "full",
         "filter_skymodel": true,
         "source_finder": "bdsf",
-        "hebog_profile": "compact",
+        "hebog_profile": "continuum",
         "hebog_background": "zero",
         "hebog_dual_run": false,
         "save_filtered_model_image": false,

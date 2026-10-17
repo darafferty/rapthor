@@ -95,7 +95,7 @@
                       'dde_method': 'single',
                       'filter_skymodel': False,
                       'source_finder': 'bdsf',
-                      'hebog_profile': 'compact',
+                      'hebog_profile': 'continuum',
                       'hebog_background': 'zero',
                       'hebog_dual_run': False,
                       'do_multiscale_clean': False,

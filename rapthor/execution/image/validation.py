@@ -112,7 +112,7 @@ def _validate_image_sector(sector: Mapping[str, object], index: int) -> ImageSec
             raise ValueError(f"sectors[{index}].image_cube_specs[{spec_index}] must be a mapping")
         image_cube_specs.append(_validate_image_cube_spec(spec, index, spec_index))
 
-    if sector.get("hebog_profile", "compact") not in ("continuum", "compact"):
+    if sector.get("hebog_profile", "continuum") not in ("continuum", "compact"):
         raise ValueError("hebog_profile must be continuum or compact")
     if sector.get("hebog_background", "zero") not in ("estimated", "zero"):
         raise ValueError("hebog_background must be estimated or zero")

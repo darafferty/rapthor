@@ -1538,7 +1538,7 @@ Native Hebog source finding (experimental)
 ------------------------------------------
 
 Install the optional ``rapthor[hebog]`` dependency on Python 3.12 or newer;
-it installs Hebog 0.22 or a later 0.x release from PyPI. Hebog is
+it installs Hebog 0.23 or a later 0.x release from PyPI. Hebog is
 experimental and its releases can change results, so pin the version you
 have checked. Set ``source_finder = hebog`` in ``[imaging]``. PyBDSF remains
 the default and runs in its existing subprocess; Hebog runs inside the
@@ -1566,7 +1566,7 @@ task.
 
 The following ``[imaging]`` settings apply only to the native backend:
 
-* ``hebog_profile = compact`` (default), or ``continuum``.
+* ``hebog_profile = continuum`` (default), or ``compact``.
 * ``hebog_background = zero`` (default), or ``estimated``.
 * ``hebog_dual_run = False`` (default). If true, both finders run and Hebog's
   products are selected. Their complete product sets remain in separate
@@ -1574,9 +1574,10 @@ The following ``[imaging]`` settings apply only to the native backend:
   include the comparison, exact file hashes, finder selection and admission
   estimates, so normal diagnostics/restart handling retains them.
 
-The defaults, Hebog's compact profile with PyBDSF's zero mean map, are the
-combination whose island mask made LSMTool keep the same sky-model components
-as PyBDSF's most often in Hebog's comparison. No combination is scientifically
+The defaults, Hebog's continuum profile with PyBDSF's zero mean map, are the
+combination Hebog's comparison against known truth favours: it keeps the real
+sky-model components PyBDSF keeps and finds fewer false sources, where the
+compact profile trims extended emission. No combination is scientifically
 qualified for Rapthor yet.
 Dual-run differences are observations, not an automatic acceptance decision.
 Both backends use the flat image for detection when no beam Measurement Set is

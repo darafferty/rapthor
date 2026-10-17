@@ -248,7 +248,7 @@ dde_method = full
 filter_skymodel = True
 source_finder = bdsf
 # Optional native Hebog settings; science remains development-unqualified.
-hebog_profile = compact
+hebog_profile = continuum
 hebog_background = zero
 hebog_dual_run = False
 save_filtered_model_image = False
