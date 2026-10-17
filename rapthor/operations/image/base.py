@@ -646,7 +646,7 @@ class Image(FlowOperation):
             "threshpix": [sector.threshpix for sector in self.imaging_sectors],
             "filter_by_mask": self.imaging_parameters["filter_skymodel"],
             "source_finder": self.imaging_parameters["source_finder"],
-            "hebog_profile": self.imaging_parameters.get("hebog_profile", "compact"),
+            "hebog_profile": self.imaging_parameters.get("hebog_profile", "continuum"),
             "hebog_background": self.imaging_parameters.get("hebog_background", "zero"),
             "hebog_dual_run": self.imaging_parameters.get("hebog_dual_run", False),
             "do_multiscale": [sector.multiscale for sector in self.imaging_sectors],

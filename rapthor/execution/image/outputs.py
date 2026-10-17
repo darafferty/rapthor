@@ -354,7 +354,7 @@ def filter_skymodel_products(
             compatibility=RapthorCompatibilityConfig(
                 threshpix=threshpix,
                 threshisl=threshisl,
-                profile=sector.get("hebog_profile", "compact"),
+                profile=sector.get("hebog_profile", "continuum"),
                 background=sector.get("hebog_background", "zero"),
             ),
             ncores=ncores,

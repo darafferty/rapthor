@@ -4095,13 +4095,13 @@ def test_image_payload_preserves_hebog_options(tmp_path):
     )
 
 
-def test_image_payload_defaults_hebog_to_compact_with_zero_background(tmp_path):
+def test_image_payload_defaults_hebog_to_continuum_with_zero_background(tmp_path):
     parameters = _image_input_parms()
     parameters.update(source_finder="hebog")
     for setting in ("hebog_profile", "hebog_background"):
         parameters.pop(setting, None)
     sector = image_payload_from_inputs(parameters, tmp_path)["sectors"][0]
-    assert (sector["hebog_profile"], sector["hebog_background"]) == ("compact", "zero")
+    assert (sector["hebog_profile"], sector["hebog_background"]) == ("continuum", "zero")
 
 
 @pytest.mark.parametrize(
