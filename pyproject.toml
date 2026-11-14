@@ -64,8 +64,8 @@ fetch_skymodels = "rapthor.execution.image.catalog_cli:main"
 
 [project.optional-dependencies]
 # Hebog requires Python >=3.12; the default backend keeps Rapthor's Python range.
-# 0.23 is the first with the continuum profile's repair for crowded fields.
-hebog = ["hebog>=0.23,<1", "threadpoolctl>=3.6,<4"]
+# 0.26 is the first to divide a sector's memory between its worker processes.
+hebog = ["hebog>=0.26,<1", "threadpoolctl>=3.6,<4"]
 test = [
     "tox",
 ]

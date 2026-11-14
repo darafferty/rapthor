@@ -207,6 +207,25 @@ def test_start_local_dask_cluster_returns_managed_handle():
     assert FakeLocalCluster.instances[0].closed is True
 
 
+def test_local_dask_workers_may_start_worker_processes():
+    """Hebog's filter task starts worker processes, which daemonic workers cannot."""
+    import dask
+
+    daemonic = []
+
+    class RecordingLocalCluster(FakeLocalCluster):
+        def __init__(self, **kwargs):
+            daemonic.append(dask.config.get("distributed.worker.daemon"))
+            super().__init__(**kwargs)
+
+    start_local_dask_cluster(
+        ExecutionConfig(), cluster_cls=RecordingLocalCluster, client_cls=FakeLocalClient
+    ).close()
+
+    assert daemonic == [False]
+    assert dask.config.get("distributed.worker.daemon") is True
+
+
 def test_start_local_dask_cluster_cleans_up_when_workers_do_not_start():
     FakeLocalCluster.instances = []
 
