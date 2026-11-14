@@ -1,9 +1,11 @@
 """Optional native source finding on Rapthor's one-task-per-worker layout.
 
-Rapthor owns the thread pool and reserves the analysis memory, sized from the
-image's estimated source count, before admitting Hebog's tile tasks. A worker
-too small for them runs PyBDSF instead. The scientific package knows no
-Prefect or LSMTool objects.
+The filter task owns the executor of Hebog's tile tasks: on a Dask worker with
+several cores, a local cluster of single-threaded worker processes it starts
+and closes; otherwise a thread pool. Hebog divides the task's memory between
+the analysis, sized from the image's estimated source count, the worker
+processes and the tile tasks. A worker too small for them runs PyBDSF
+instead. The scientific package knows no Prefect or LSMTool objects.
 """
 
 from __future__ import annotations
@@ -11,29 +13,34 @@ from __future__ import annotations
 import json
 import logging
 import shutil
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from multiprocessing import current_process
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
+import dask
 import psutil
 from astropy.io import fits
 from astropy.wcs import WCS
-from distributed import get_worker, system
-from hebog import SourceFinderError, analysis_memory_bytes, expected_source_count
+from distributed import Client, LocalCluster, get_worker, system
+from hebog import SourceFinderError
 from hebog.adapters import (
     RapthorBlankedImageError,
     RapthorCompatibilityConfig,
     RapthorSourceFindingRequest,
     RapthorSourceFindingResult,
     find_sector_sources,
+    sector_memory,
 )
 from hebog.adapters.rapthor_comparison import RapthorSectorProducts, compare_sector_products
-from hebog.executors import ExecutorAdmissionError, ThreadExecutor
+from hebog.executors import DaskExecutor, Executor, ExecutorAdmissionError, ThreadExecutor
 from lsmtool.filter_skymodel.bdsf import create_dummy_skymodel, filter_sources
 from threadpoolctl import threadpool_limits
 
 from rapthor.execution.config import ExecutionConfig
+from rapthor.execution.environments import filter_skymodel_environment
 from rapthor.execution.image.skymodel_filter import _write_blank_filter_outputs
 
 logger = logging.getLogger("rapthor:image")
@@ -78,11 +85,17 @@ def _require_sky_models(inputs: FilterInputs) -> None:
             raise FileNotFoundError(path)
 
 
-def _thread_budget(config: ExecutionConfig, ncores: int, reserved_bytes: int) -> int:
-    """Return the memory left for tasks in the single occupied worker process."""
+def _memory_budget(config: ExecutionConfig, ncores: int) -> tuple[int, int]:
+    """Return the memory left for Hebog and the worker processes to start.
+
+    On a Dask worker, a step of several cores runs Hebog's tasks on one
+    worker process a core, which the interpreter lock does not serialise; on
+    one core, or in synchronous test runs, it runs them on threads.
+    """
     if ncores < 1 or (config.cpus_per_task and ncores > config.cpus_per_task):
         raise ValueError("Hebog's filter_skymodel_ncores must fit cpus_per_task")
     limits = [config.mem_per_node_gb * 10**9] if config.mem_per_node_gb else []
+    worker_processes = 0
     try:
         worker = get_worker()
     except ValueError:
@@ -94,16 +107,62 @@ def _thread_budget(config: ExecutionConfig, ncores: int, reserved_bytes: int) ->
             raise ValueError("Native Hebog currently requires one task thread per Dask worker")
         if worker.memory_manager.memory_limit:
             limits.append(worker.memory_manager.memory_limit)
+        if ncores > 1 and current_process().daemon:
+            logger.warning(
+                "Hebog runs its tasks on threads, about half as fast: this Dask worker is "
+                "daemonic and cannot start worker processes. Start the workers with "
+                "distributed.worker.daemon set to False."
+            )
+        elif ncores > 1:
+            worker_processes = ncores
     if not limits:
         raise ValueError("Native Hebog requires a finite worker or mem_per_node_gb memory budget")
     # Existing Rapthor/LSMTool objects stay resident while Hebog runs. Their RSS
     # is additional to the analysis estimate and the tile-task declarations.
-    remaining = min(limits) - reserved_bytes - psutil.Process().memory_info().rss
+    remaining = int(min(limits)) - psutil.Process().memory_info().rss
     if remaining <= 0:
-        raise ExecutorAdmissionError(
-            "No memory remains for Hebog tasks after reserving the analysis"
-        )
-    return remaining
+        raise ExecutorAdmissionError("No memory remains for Hebog in this worker")
+    return remaining, worker_processes
+
+
+@contextmanager
+def _executor(ncores: int, worker_processes: int, task_bytes: int) -> Iterator[Executor]:
+    """Start the executor of Hebog's tasks and close it on every exit."""
+    if not worker_processes:
+        with ThreadExecutor(thread_count=ncores, memory_bytes_per_worker=task_bytes) as executor:
+            yield executor
+        return
+    memory_per_worker = task_bytes // worker_processes
+    # Hebog's declared memory keeps its tasks within each worker's share, so
+    # Dask's own memory actions stay off: a paused worker would hold the
+    # analysis. Daemonic worker processes end with this task's process. Their
+    # native pools get the PyBDSF subprocess's one-thread limits.
+    with (
+        dask.config.set(
+            {
+                "distributed.worker.daemon": True,
+                **{
+                    f"distributed.worker.memory.{name}": False
+                    for name in ("target", "spill", "pause", "terminate")
+                },
+            }
+        ),
+        LocalCluster(
+            n_workers=worker_processes,
+            threads_per_worker=1,
+            processes=True,
+            memory_limit=memory_per_worker,
+            resources={"memory": memory_per_worker, "cores": 1},
+            dashboard_address=None,
+            env={
+                name: value
+                for name, value in filter_skymodel_environment().items()
+                if value is not None
+            },
+        ) as cluster,
+        Client(cluster) as client,
+    ):
+        yield DaskExecutor(client, memory_resource="memory", core_resource="cores")
 
 
 def _filter_products(
@@ -140,32 +199,22 @@ def _native_filter(
     ncores: int,
     filter_by_mask: bool,
 ) -> tuple[RapthorSourceFindingResult, dict]:
-    header = fits.getheader(inputs.detection_image)
     _require_sky_models(inputs)
-    # The image's peaks bound what Hebog publishes; peeled bright sources
-    # are already subtracted from it and hold no analysis memory.
-    expected_sources = expected_source_count(
-        inputs.detection_image, detection_threshold_sigma=compatibility.threshpix
-    )
-    reserved = analysis_memory_bytes(
-        (header["NAXIS2"], header["NAXIS1"]),
-        expected_sources=expected_sources,
-    )
-    task_memory = _thread_budget(config, ncores, reserved)
+    budget, worker_processes = _memory_budget(config, ncores)
     request = RapthorSourceFindingRequest(
         true_sky_image_path=inputs.detection_image,
         flat_noise_image_path=inputs.flat_noise_image,
         output_root=inputs.output_root,
         run_id=uuid5(NAMESPACE_URL, inputs.output_root.resolve().as_uri()).hex,
     )
+    # The image's peaks bound what Hebog publishes; peeled bright sources
+    # are already subtracted from it and hold no analysis memory.
+    memory = sector_memory(request, compatibility, budget, worker_processes=worker_processes)
     # Safe on the supported layout: this Prefect task occupies the worker's
     # only task slot. Restore the process-wide native limits on every exit.
     with (
         threadpool_limits(limits=1),
-        ThreadExecutor(
-            thread_count=ncores,
-            memory_bytes_per_worker=task_memory,
-        ) as executor,
+        _executor(ncores, worker_processes, memory.task_bytes) as executor,
     ):
         result = find_sector_sources(request, compatibility, executor)
         _filter_products(inputs, result, filter_by_mask)
@@ -175,11 +224,12 @@ def _native_filter(
         result = replace(result, mask_path=target_mask)
     return result, {
         "selected": "hebog",
-        "executor": "threads",
+        "executor": "processes" if worker_processes else "threads",
         "cores": ncores,
-        "expected_sources": expected_sources,
-        "analysis_memory_bytes": reserved,
-        "task_memory_bytes": task_memory,
+        "expected_sources": memory.expected_sources,
+        "analysis_memory_bytes": memory.analysis_bytes,
+        "worker_process_bytes": memory.worker_process_bytes,
+        "task_memory_bytes": memory.task_bytes,
         "profile": compatibility.profile,
         "background": compatibility.background,
     }
