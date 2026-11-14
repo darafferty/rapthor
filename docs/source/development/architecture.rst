@@ -517,10 +517,15 @@ Native source finding
 ---------------------
 
 For ``source_finder = hebog``, the existing Prefect filter task calls the
-optional ``execution.image.hebog_filter`` module in-process, on a
-Rapthor-owned thread executor, then LSMTool. The module owns memory admission,
-sized from Hebog's source-count estimate for the image, blank handling and
-dual-run comparison; ``image.outputs`` keeps subprocess execution for PyBDSF,
-typed refusals and memory too small for the analysis. Hebog owns scientific products and
-imports no Rapthor, Prefect or LSMTool. The current one-task-per-worker layout
-remains unchanged; a distributed Hebog subgraph needs a later layout change.
+optional ``execution.image.hebog_filter`` module in-process, then LSMTool.
+On a Dask worker with several cores, the task starts a local Dask cluster of
+single-threaded worker processes for Hebog's tile tasks and closes it when
+Hebog finishes; on one core, or with the ``sync`` runner, it runs them on a
+thread executor. Rapthor's own Dask workers are therefore not daemonic, since
+a daemonic process cannot start processes. The module owns the memory budget,
+which Hebog divides between the analysis, sized from its source-count
+estimate for the image, the worker processes and the tile tasks, as well as
+blank handling and dual-run comparison; ``image.outputs`` keeps subprocess
+execution for PyBDSF, typed refusals and memory too small for the analysis.
+Hebog owns scientific products and imports no Rapthor, Prefect or LSMTool.
+The one-task-per-worker layout remains unchanged.

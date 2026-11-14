@@ -1565,31 +1565,48 @@ Native Hebog source finding (experimental)
 ------------------------------------------
 
 Install the optional ``rapthor[hebog]`` dependency on Python 3.12 or newer;
-it installs Hebog 0.23 or a later 0.x release from PyPI. Hebog is
+it installs Hebog 0.26 or a later 0.x release from PyPI. Hebog is
 experimental and its releases can change results, so pin the version you
 have checked. Set ``source_finder = hebog`` in ``[imaging]``. PyBDSF remains
 the default and runs in its existing subprocess; Hebog runs inside the
 Prefect filter task.
 
 The current integration requires one single-threaded Dask worker per node.
-Each filter task occupies that worker's only task slot and creates a
-``ThreadExecutor`` capped by ``filter_skymodel_ncores``, ``max_threads`` and
-``cpus_per_task`` when set. Native numerical-library pools are limited to one
-thread for the call and restored afterwards. Do not run multiple such workers
-on one node with overlapping core or memory allocations. The distributed
-Hebog task path on a multi-slot layout is not implemented here.
+Each filter task occupies that worker's only task slot and uses the cores
+``filter_skymodel_ncores``, ``max_threads`` and ``cpus_per_task`` allow, the
+smallest when set. With more than one, the task starts a local Dask cluster of
+that many single-threaded worker processes for Hebog's tasks, with Dask's
+memory actions off, and closes it when Hebog finishes. Worker processes run
+about twice as fast as threads in one process, which share Python's
+interpreter lock. With one core, or with ``prefect_task_runner = sync``, the
+tasks run on a thread. Native numerical-library pools are limited to one
+thread. Do not run multiple such workers on one node with overlapping core or
+memory allocations.
 
-The task reserves ``hebog.analysis_memory_bytes`` for the sources
-``hebog.expected_source_count`` estimates from the detection image at
-``threshpix``, then admits tile tasks only into the memory left after that
-estimate and the process's current RSS. The budget is the smaller of the
-worker's memory limit and a nonzero ``mem_per_node_gb``. In synchronous
+A daemonic process cannot start processes, so the Dask workers that run the
+filter task must not be daemonic. The workers Rapthor starts are not. If you
+start the workers yourself, set this before ``dask worker``:
+
+.. code-block:: console
+
+    $ export DASK_DISTRIBUTED__WORKER__DAEMON=False
+
+On a daemonic worker the task logs a warning and runs Hebog's tasks on
+threads.
+
+The budget is the smaller of the worker's memory limit and a nonzero
+``mem_per_node_gb``, less the task process's current RSS. In synchronous
 execution, available machine memory and container/process limits also bound
-it. The estimate counts the image's local maxima ``threshpix`` times the noise
-above the background, so it errs high; peeled sources are not in the image and
-reserve nothing. If no memory remains for the tile tasks, or one needs more
-than remains, the task runs PyBDSF instead. An invalid worker layout fails the
-task.
+it. Hebog reserves from it ``hebog.analysis_memory_bytes`` for the sources
+``hebog.expected_source_count`` estimates from the detection image at
+``threshpix``, and 256 MiB for each worker process, and shares the rest
+equally between the worker processes for its tile tasks. The estimate counts
+the image's local maxima ``threshpix`` times the noise above the background,
+so it errs high; peeled sources are not in the image and reserve nothing.
+Each worker's share must hold Hebog's largest tile task, up to about 1.7 GB
+on large sectors, so allow at least 2 GB per core. If no memory
+remains for the tile tasks, or one needs more than a worker's share, the task
+runs PyBDSF instead. An invalid worker layout fails the task.
 
 The following ``[imaging]`` settings apply only to the native backend:
 

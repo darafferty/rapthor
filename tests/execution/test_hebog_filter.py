@@ -14,7 +14,7 @@ from rapthor.lib.records import file_record
 
 pytest.importorskip("hebog", reason="native source finder requires rapthor[hebog]")
 from hebog import SourceFinderImageTooLargeError, expected_source_count
-from hebog.adapters import RapthorCompatibilityConfig
+from hebog.adapters import WORKER_PROCESS_BYTES, RapthorCompatibilityConfig
 from hebog.executors import ExecutorAdmissionError
 from threadpoolctl import threadpool_info
 
@@ -101,14 +101,17 @@ def test_hebog_filter_runs_in_process_and_returns_rapthor_products(tmp_path, mon
     assert diagnostics["source_finding"]["analysis_memory_bytes"] > 0
 
 
-def invoke(directory, sector, inputs, *, mem_per_node_gb=4, **config_options):
+def invoke(directory, sector, inputs, *, mem_per_node_gb=4, task_runner="sync", **config_options):
     return outputs.filter_skymodel_products(
         sector,
         "sector",
         *inputs,
         str(directory),
         execution_config=ExecutionConfig(
-            task_runner="sync", cpus_per_task=2, mem_per_node_gb=mem_per_node_gb, **config_options
+            task_runner=task_runner,
+            cpus_per_task=2,
+            mem_per_node_gb=mem_per_node_gb,
+            **config_options,
         ),
     )
 
@@ -282,8 +285,13 @@ def test_dual_run_retains_separate_products_and_selects_hebog(tmp_path):
 
 
 @pytest.mark.prefect
-def test_native_prefect_task_on_single_threaded_dask_worker(tmp_path):
-    """The real production task runs Hebog inside a caller-owned Dask worker."""
+@pytest.mark.parametrize("daemon,executor", [(False, "processes"), (True, "threads")])
+def test_native_prefect_task_on_single_threaded_dask_worker(tmp_path, daemon, executor):
+    """The real production task runs Hebog's tasks on worker processes it starts.
+
+    Dask starts daemonic workers by default, which cannot start processes.
+    """
+    import dask
     from distributed import Client, LocalCluster
     from prefect import flow
     from prefect.testing.utilities import prefect_test_harness
@@ -296,7 +304,7 @@ def test_native_prefect_task_on_single_threaded_dask_worker(tmp_path):
     prepared = dict(
         zip(("nonpb_image", "pb_image", "skymodel_nonpb", "skymodel_pb"), records, strict=True)
     )
-    config = ExecutionConfig(task_runner="external_dask", cpus_per_task=2, mem_per_node_gb=4)
+    config = ExecutionConfig(task_runner="external_dask", cpus_per_task=2, mem_per_node_gb=8)
 
     @flow
     def filter_sector():
@@ -306,8 +314,9 @@ def test_native_prefect_task_on_single_threaded_dask_worker(tmp_path):
 
     with (
         prefect_test_harness(server_startup_timeout=None),
+        dask.config.set({"distributed.worker.daemon": daemon}),
         LocalCluster(
-            n_workers=1, threads_per_worker=1, memory_limit=4e9, dashboard_address=None
+            n_workers=1, threads_per_worker=1, memory_limit=8e9, dashboard_address=None
         ) as cluster,
         Client(cluster) as client,
     ):
@@ -316,8 +325,69 @@ def test_native_prefect_task_on_single_threaded_dask_worker(tmp_path):
         )()
     summary = json.loads(Path(result["diagnostics"]["path"]).read_text())
     assert summary["nsources"] == 1
-    assert summary["source_finding"]["executor"] == "threads"
+    assert summary["source_finding"]["executor"] == executor
     assert summary["source_finding"]["cores"] == 2
+
+
+def on_dask_worker(monkeypatch, memory_limit=4e9):
+    """Run the task as on a single-threaded Dask worker of this process."""
+    from types import SimpleNamespace
+
+    worker = SimpleNamespace(
+        state=SimpleNamespace(nthreads=1),
+        memory_manager=SimpleNamespace(memory_limit=memory_limit),
+    )
+    monkeypatch.setattr(hebog_filter, "get_worker", lambda: worker)
+
+
+def test_dask_worker_runs_the_tasks_on_worker_processes(tmp_path, monkeypatch):
+    """A step of several cores escapes the interpreter lock; products do not change."""
+    sector, inputs = sector_inputs(tmp_path / "threads")
+    threads = invoke(tmp_path / "threads", sector, inputs)
+    sector, inputs = sector_inputs(tmp_path / "processes")
+    # Each worker process holds its own share, enough for Hebog's largest task.
+    on_dask_worker(monkeypatch, memory_limit=8e9)
+    processes = invoke(
+        tmp_path / "processes", sector, inputs, mem_per_node_gb=8, task_runner="external_dask"
+    )
+    summary = json.loads(Path(processes[2]["path"]).read_text())["source_finding"]
+    assert summary["executor"] == "processes"
+    assert summary["cores"] == 2
+    assert summary["worker_process_bytes"] == 2 * WORKER_PROCESS_BYTES
+    assert (
+        0
+        < summary["task_memory_bytes"]
+        < (8e9 - summary["analysis_memory_bytes"] - summary["worker_process_bytes"])
+    )
+    for index in (3, 4, 6):
+        np.testing.assert_array_equal(
+            fits.getdata(processes[index]["path"]), fits.getdata(threads[index]["path"])
+        )
+    assert Table.read(processes[5]["path"]).pformat() == Table.read(threads[5]["path"]).pformat()
+
+
+def test_daemonic_dask_worker_keeps_threads_and_warns(tmp_path, monkeypatch, caplog):
+    """A daemonic process cannot start worker processes, so the step runs slower."""
+    from types import SimpleNamespace
+
+    sector, inputs = sector_inputs(tmp_path)
+    on_dask_worker(monkeypatch)
+    monkeypatch.setattr(hebog_filter, "current_process", lambda: SimpleNamespace(daemon=True))
+    result = invoke(tmp_path, sector, inputs, task_runner="external_dask")
+    summary = json.loads(Path(result[2]["path"]).read_text())["source_finding"]
+    assert summary["executor"] == "threads"
+    assert summary["worker_process_bytes"] == 0
+    assert "distributed.worker.daemon" in caplog.text
+
+
+def test_one_core_runs_on_one_thread(tmp_path, monkeypatch):
+    sector, inputs = sector_inputs(tmp_path)
+    sector["filter_skymodel_ncores"] = 1
+    on_dask_worker(monkeypatch)
+    result = invoke(tmp_path, sector, inputs, task_runner="external_dask")
+    summary = json.loads(Path(result[2]["path"]).read_text())["source_finding"]
+    assert (summary["executor"], summary["cores"]) == ("threads", 1)
+    assert summary["worker_process_bytes"] == 0
 
 
 def test_no_beam_uses_flat_image_for_both_rms_products(tmp_path):
@@ -430,16 +500,16 @@ def test_invalid_worker_admission_fails(threads, memory, configured, error, matc
     )
     monkeypatch.setattr(hebog_filter, "get_worker", lambda: worker)
     with pytest.raises(ValueError, match=match) as raised:
-        hebog_filter._thread_budget(ExecutionConfig(mem_per_node_gb=configured), 2, 1)
+        hebog_filter._memory_budget(ExecutionConfig(mem_per_node_gb=configured), 2)
     assert (raised.type is ExecutorAdmissionError) == (error is ExecutorAdmissionError)
 
 
 def test_configured_dask_task_must_really_run_on_a_worker():
     with pytest.raises(RuntimeError, match="Rapthor's Dask worker"):
-        hebog_filter._thread_budget(ExecutionConfig(task_runner="external_dask"), 2, 1)
+        hebog_filter._memory_budget(ExecutionConfig(task_runner="external_dask"), 2)
 
 
-def test_worker_memory_budget_reserves_analysis_and_resident_process(monkeypatch):
+def test_worker_memory_budget_leaves_out_the_resident_process(monkeypatch):
     from types import SimpleNamespace
 
     worker = SimpleNamespace(
@@ -452,9 +522,9 @@ def test_worker_memory_budget_reserves_analysis_and_resident_process(monkeypatch
         "Process",
         lambda: SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=100_000_000)),
     )
-    assert (
-        hebog_filter._thread_budget(ExecutionConfig(mem_per_node_gb=4), 2, 200_000_000)
-        == 2_700_000_000
+    assert hebog_filter._memory_budget(ExecutionConfig(mem_per_node_gb=4), 2) == (
+        2_900_000_000,
+        2,
     )
 
 
@@ -473,7 +543,7 @@ def test_sync_memory_budget_respects_container_limit(monkeypatch):
         lambda: SimpleNamespace(memory_info=lambda: SimpleNamespace(rss=100_000_000)),
     )
     config = ExecutionConfig(task_runner="sync", mem_per_node_gb=4)
-    assert hebog_filter._thread_budget(config, 2, 200_000_000) == 200_000_000
+    assert hebog_filter._memory_budget(config, 2) == (400_000_000, 0)
 
 
 def test_blanked_dual_run_reports_unavailable_comparison(tmp_path):
@@ -495,7 +565,7 @@ def test_blanked_dual_run_reports_unavailable_comparison(tmp_path):
 
 def test_invalid_native_core_budget_fails_before_allocation():
     with pytest.raises(ValueError, match="filter_skymodel_ncores"):
-        hebog_filter._thread_budget(ExecutionConfig(task_runner="sync"), 0, 1)
+        hebog_filter._memory_budget(ExecutionConfig(task_runner="sync"), 0)
 
 
 def test_dual_run_setting_rejects_non_boolean(tmp_path):
