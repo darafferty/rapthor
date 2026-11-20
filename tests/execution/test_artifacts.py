@@ -8,6 +8,7 @@ from rapthor.execution.artifacts import (
     publish_fits_image_artifacts_for_field,
     publish_fits_postage_stamp_artifacts,
     publish_plot_artifacts,
+    publish_plot_artifacts_for_field,
     publish_plot_file_records,
     render_command_profile_chart,
     render_fits_png,
@@ -167,6 +168,91 @@ def test_publish_plot_artifacts_is_noop_without_prefect_context(tmp_path):
 
     assert records == []
     assert recorder.calls == []
+
+
+def test_publish_plot_artifacts_skips_plots_already_published(tmp_path):
+    plots_dir = tmp_path / "plots"
+    plots_dir.mkdir()
+    (plots_dir / "first.png").write_bytes(b"png-data")
+    recorder = RecordingArtifactWriters()
+    published = {}
+
+    first_records = publish_plot_artifacts(
+        plots_dir,
+        artifact_writers=recorder.writers,
+        in_run_context=lambda: True,
+        publish_index=False,
+        published=published,
+    )
+    (plots_dir / "second.png").write_bytes(b"png-data")
+    records = publish_plot_artifacts(
+        plots_dir,
+        artifact_writers=recorder.writers,
+        in_run_context=lambda: True,
+        published=published,
+    )
+
+    image_calls = [kwargs["description"] for name, kwargs in recorder.calls if name == "image"]
+    assert image_calls == [
+        "Rapthor plot output: first.png",
+        "Rapthor plot output: second.png",
+    ]
+    assert records[0] is first_records[0]
+    assert [record["relative_path"] for record in records] == ["first.png", "second.png"]
+    # The index lists every plot, including those published by the earlier call
+    index_call = recorder.calls[-1][1]
+    assert index_call["key"] == "rapthor-plot-index"
+    assert "first.png" in index_call["markdown"]
+    assert "second.png" in index_call["markdown"]
+
+
+def test_publish_plot_artifacts_republishes_changed_plots(tmp_path):
+    plots_dir = tmp_path / "plots"
+    plots_dir.mkdir()
+    plot_file = plots_dir / "plot.png"
+    plot_file.write_bytes(b"png-data")
+    recorder = RecordingArtifactWriters()
+    published = {}
+
+    first_records = publish_plot_artifacts(
+        plots_dir,
+        artifact_writers=recorder.writers,
+        in_run_context=lambda: True,
+        publish_index=False,
+        published=published,
+    )
+    # A different size, so the change is detected whatever the mtime resolution
+    plot_file.write_bytes(b"new-png-data")
+    records = publish_plot_artifacts(
+        plots_dir,
+        artifact_writers=recorder.writers,
+        in_run_context=lambda: True,
+        publish_index=False,
+        published=published,
+    )
+
+    assert [name for name, _ in recorder.calls] == ["image", "image"]
+    assert records[0]["artifact_id"] != first_records[0]["artifact_id"]
+
+
+def test_publish_plot_artifacts_for_field_keeps_published_plots_for_the_run(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_publish_plot_artifacts(plots_dir, publish_index, published):
+        calls.append((plots_dir, published))
+        return []
+
+    monkeypatch.setattr(
+        "rapthor.execution.artifacts.publish_plot_artifacts",
+        fake_publish_plot_artifacts,
+    )
+    field = type("Field", (), {"parset": {"dir_working": str(tmp_path)}})()
+
+    publish_plot_artifacts_for_field(field, publish_index=False)
+    publish_plot_artifacts_for_field(field)
+
+    assert [plots_dir for plots_dir, _ in calls] == [tmp_path / "plots"] * 2
+    assert calls[0][1] is calls[1][1] is field.published_plot_records
 
 
 def test_publish_plot_file_records_uses_operation_directory_in_artifact_key(tmp_path):

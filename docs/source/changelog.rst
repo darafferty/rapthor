@@ -47,6 +47,10 @@ This release includes the following changes:
       first cycle, so the outlier sources were left out of the model. The
       model images also keep a pixel beyond the farthest source, which could
       otherwise be left out, also in the first cycle.
+    - Plots are now published to the Prefect server only when they are new or
+      have changed. Earlier versions published every file in
+      ``dir_working/plots`` after every operation, which could fill the Prefect
+      server's disk on long runs.
 
 
 Version 3.0 (unreleased)
