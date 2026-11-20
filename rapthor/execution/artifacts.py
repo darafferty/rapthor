@@ -46,8 +46,14 @@ def publish_file_artifacts(
     in_run_context: Callable[[], bool] = in_prefect_run_context,
     publish_index: bool = False,
     root_name: Optional[str] = None,
+    published: Optional[dict] = None,
 ) -> list[dict]:
-    """Publish plot files as Prefect artifacts."""
+    """Publish plot files as Prefect artifacts.
+
+    ``published`` maps (path, mtime, size) to the records of earlier calls. An
+    unchanged file reuses its record instead of being published again, and new
+    records are added to it.
+    """
     files = sorted(Path(path) for path in file_paths if Path(path).is_file())
     if not files:
         return []
@@ -55,9 +61,18 @@ def publish_file_artifacts(
         return []
 
     writers = artifact_writers or _prefect_artifact_writers()
+    published = {} if published is None else published
     records = []
+    skipped = 0
     root_dir = Path(root_dir)
     for plot_file in files:
+        stat = plot_file.stat()
+        published_key = (plot_file, stat.st_mtime_ns, stat.st_size)
+        if published_key in published:
+            records.append(published[published_key])
+            skipped += 1
+            continue
+
         relative_path = _relative_artifact_path(plot_file, root_dir, include_root_name, root_name)
         artifact_key = _plot_artifact_key(relative_path)
         description = f"Rapthor plot output: {relative_path}"
@@ -87,16 +102,16 @@ def publish_file_artifacts(
             )
             artifact_type = "link"
 
-        records.append(
-            {
-                "artifact_id": artifact_id,
-                "artifact_key": artifact_key,
-                "artifact_type": artifact_type,
-                "file_url": file_url,
-                "path": str(plot_file),
-                "relative_path": relative_path,
-            }
-        )
+        record = {
+            "artifact_id": artifact_id,
+            "artifact_key": artifact_key,
+            "artifact_type": artifact_type,
+            "file_url": file_url,
+            "path": str(plot_file),
+            "relative_path": relative_path,
+        }
+        records.append(record)
+        published[published_key] = record
 
     if publish_index:
         writers.markdown(
@@ -104,7 +119,12 @@ def publish_file_artifacts(
             key="rapthor-plot-index",
             description="Index of Rapthor plot artifacts for this run.",
         )
-    log.info("Published %d Rapthor plot artifacts from %s", len(records), root_dir)
+    log.info(
+        "Published %d Rapthor plot artifacts from %s; skipped %d unchanged",
+        len(records) - skipped,
+        root_dir,
+        skipped,
+    )
     return records
 
 
@@ -255,6 +275,7 @@ def publish_plot_artifacts(
     artifact_writers: Optional[ArtifactWriters] = None,
     in_run_context: Callable[[], bool] = in_prefect_run_context,
     publish_index: bool = True,
+    published: Optional[dict] = None,
 ) -> list[dict]:
     """Publish every file below a Rapthor ``plots`` directory as a Prefect artifact."""
     plots_dir = Path(plots_dir)
@@ -264,6 +285,7 @@ def publish_plot_artifacts(
         artifact_writers=artifact_writers,
         in_run_context=in_run_context,
         publish_index=publish_index,
+        published=published,
     )
 
 
@@ -299,7 +321,15 @@ def publish_plot_artifacts_for_field(field: object, publish_index: bool = True) 
     if not working_dir:
         return []
 
-    return publish_plot_artifacts(Path(working_dir) / "plots", publish_index=publish_index)
+    # Called after every operation; keep records on the field so each plot is
+    # published once per run.
+    if not hasattr(field, "published_plot_records"):
+        field.published_plot_records = {}
+    return publish_plot_artifacts(
+        Path(working_dir) / "plots",
+        publish_index=publish_index,
+        published=field.published_plot_records,
+    )
 
 
 def publish_fits_image_artifacts_for_field(field: object) -> list[dict]:

@@ -66,6 +66,10 @@ This release includes the following changes:
       ``DATA`` column instead of :term:`data_colname`, and did not undo the
       array beam in it as in the concatenated data. A run whose concatenation
       an earlier version finished keeps its files.
+    - Plots are now published to the Prefect server only when they are new or
+      have changed. Earlier versions published every file in
+      ``dir_working/plots`` after every operation, which could fill the Prefect
+      server's disk on long runs.
 
 
 Version 3.0 (unreleased)
