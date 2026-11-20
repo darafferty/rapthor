@@ -5,7 +5,6 @@ import os
 import shutil
 from typing import Mapping, Optional
 
-from rapthor.execution.artifacts import publish_plot_file_records
 from rapthor.execution.calibrate.commands import (
     build_collect_h5parms_command,
     build_plot_solutions_command,
@@ -272,10 +271,6 @@ def run_plot_solutions(
     plot_records = [
         file_record(path) for path in sorted(glob.glob(os.path.join(plot_dir, "*.png")))
     ]
-    # Use the artifact keys of the copies that finalize() makes in plots/<operation>/
-    publish_plot_file_records(
-        plot_records, plot_dir, root_name=os.path.basename(os.path.normpath(pipeline_working_dir))
-    )
     return plot_records
 
 

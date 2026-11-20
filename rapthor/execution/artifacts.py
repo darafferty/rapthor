@@ -41,11 +41,9 @@ def publish_file_artifacts(
     file_paths: list[Path],
     root_dir: Path,
     *,
-    include_root_name: bool = False,
     artifact_writers: Optional[ArtifactWriters] = None,
     in_run_context: Callable[[], bool] = in_prefect_run_context,
     publish_index: bool = False,
-    root_name: Optional[str] = None,
     published: Optional[dict] = None,
 ) -> list[dict]:
     """Publish plot files as Prefect artifacts.
@@ -73,7 +71,7 @@ def publish_file_artifacts(
             skipped += 1
             continue
 
-        relative_path = _relative_artifact_path(plot_file, root_dir, include_root_name, root_name)
+        relative_path = _relative_artifact_path(plot_file, root_dir, include_root_name=False)
         artifact_key = _plot_artifact_key(relative_path)
         description = f"Rapthor plot output: {relative_path}"
         artifact_url = _data_url(plot_file)
@@ -289,28 +287,6 @@ def publish_plot_artifacts(
     )
 
 
-def publish_plot_file_records(
-    file_records: list[Mapping[str, object]],
-    root_dir: Path,
-    artifact_writers: Optional[ArtifactWriters] = None,
-    in_run_context: Callable[[], bool] = in_prefect_run_context,
-    root_name: Optional[str] = None,
-) -> list[dict]:
-    """Publish newly produced plot file records immediately.
-
-    Artifact paths start with ``root_name`` (default: the name of ``root_dir``).
-    """
-    paths = _file_record_paths(file_records)
-    return publish_file_artifacts(
-        paths,
-        Path(root_dir),
-        include_root_name=True,
-        artifact_writers=artifact_writers,
-        in_run_context=in_run_context,
-        root_name=root_name,
-    )
-
-
 def publish_plot_artifacts_for_field(field: object, publish_index: bool = True) -> list[dict]:
     """Publish plot artifacts for a completed Rapthor field, if possible."""
     parset = getattr(field, "parset", {})
@@ -329,38 +305,6 @@ def publish_plot_artifacts_for_field(field: object, publish_index: bool = True) 
         Path(working_dir) / "plots",
         publish_index=publish_index,
         published=field.published_plot_records,
-    )
-
-
-def publish_fits_image_artifacts_for_field(field: object) -> list[dict]:
-    """Publish FITS preview artifacts for finalized image products, if possible."""
-    parset = getattr(field, "parset", {})
-    if not isinstance(parset, dict):
-        return []
-
-    cluster = parset.get("cluster_specific", parset.get("cluster", {}))
-    if not isinstance(cluster, Mapping) or not _bool_setting_is_enabled(
-        cluster.get("prefect_publish_fits_previews")
-    ):
-        return []
-
-    working_dir = parset.get("dir_working")
-    if not working_dir:
-        return []
-
-    images_dir = Path(working_dir) / "images"
-    if not images_dir.is_dir():
-        return []
-
-    records = [
-        {"class": "File", "path": str(path)}
-        for path in sorted(images_dir.rglob("*"))
-        if path.is_file() and _is_fits_artifact(path)
-    ]
-    return publish_fits_image_artifacts(
-        records,
-        images_dir,
-        clip_percentile=float(cluster.get("prefect_fits_preview_clip_percentile", 99.9)),
     )
 
 
@@ -895,17 +839,14 @@ def _json_markdown(path: Path, relative_path: str) -> str:
     return f"# `{relative_path}`\n\n```json\n{content}\n```"
 
 
-def _relative_artifact_path(
-    path: Path, root_dir: Path, include_root_name: bool, root_name: Optional[str] = None
-) -> str:
+def _relative_artifact_path(path: Path, root_dir: Path, include_root_name: bool) -> str:
     try:
         relative_path = path.relative_to(root_dir).as_posix()
     except ValueError:
         relative_path = path.name
 
-    root_name = root_name or root_dir.name
-    if include_root_name and root_name:
-        return f"{root_name}/{relative_path}"
+    if include_root_name and root_dir.name:
+        return f"{root_dir.name}/{relative_path}"
     return relative_path
 
 
@@ -1228,16 +1169,6 @@ def _file_record_paths(file_records: list[Mapping[str, object]]) -> list[Path]:
         for record in file_records
         if record.get("class") == "File" and record.get("path")
     ]
-
-
-def _bool_setting_is_enabled(value: object, *, default: bool = False) -> bool:
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() in {"true", "yes", "1", "on"}
-    return bool(value)
 
 
 def _slug(value: str, max_length: int = 80) -> str:

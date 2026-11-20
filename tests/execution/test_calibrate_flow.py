@@ -12,11 +12,6 @@ import pytest
 import rapthor.execution.calibrate.collection as calibrate_collection
 import rapthor.execution.calibrate.flow as calibrate_module
 import rapthor.execution.calibrate.prediction as calibrate_prediction
-from rapthor.execution.artifacts import (
-    ArtifactWriters,
-    publish_plot_artifacts,
-    publish_plot_file_records,
-)
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
 from rapthor.execution.calibrate.commands import (
     PLOT_SOLUTIONS_MODULE,
@@ -2558,46 +2553,6 @@ def test_concurrent_plot_tasks_return_only_their_own_plots(
             },
         },
     ]
-
-
-def test_plot_task_and_operation_publish_each_plot_under_one_artifact_key(
-    tmp_path, monkeypatch, fake_calibrate_shell_operation_cls
-):
-    # A plot is published by its plot task and again from plots/calibrate_1/
-    # after the operation is finalized. Both must update the same artifact.
-    keys = []
-
-    def write(**kwargs):
-        keys.append(kwargs["key"])
-
-    publish_options = {
-        "artifact_writers": ArtifactWriters(image=write, link=write, markdown=write),
-        "in_run_context": lambda: True,
-    }
-    monkeypatch.setattr(
-        calibrate_collection,
-        "publish_plot_file_records",
-        partial(publish_plot_file_records, **publish_options),
-    )
-    pipeline_dir = tmp_path / "pipelines" / "calibrate_1"
-    pipeline_dir.mkdir(parents=True)
-    h5parm = pipeline_dir / "solutions.h5parm"
-    h5parm.write_text("h5parm")
-
-    plots = calibrate_collection.run_plot_solutions(
-        file_record(h5parm),
-        "phase",
-        str(pipeline_dir / "plots" / "solve1_phase"),
-        str(pipeline_dir),
-        ExecutionConfig(task_runner="sync"),
-        shell_operation_cls=fake_calibrate_shell_operation_cls,
-    )
-    Calibrate._copy_plots([plot["path"] for plot in plots], tmp_path / "plots" / "calibrate_1")
-    records = publish_plot_artifacts(tmp_path / "plots", publish_index=False, **publish_options)
-
-    assert [record["relative_path"] for record in records] == ["calibrate_1/phase_solutions.png"]
-    assert len(keys) == 2
-    assert keys[0] == keys[1]
 
 
 def test_run_calibrate_flow_supports_di_fulljones(

@@ -51,6 +51,17 @@ This release includes the following changes:
       have changed. Earlier versions published every file in
       ``dir_working/plots`` after every operation, which could fill the Prefect
       server's disk on long runs.
+    - FITS previews (:term:`prefect_publish_fits_previews`) are now published
+      only by the task that makes the image. Earlier versions also made and
+      published a second preview of every image in ``dir_working/images``
+      after every operation.
+    - Calibration solution plots and image diagnostics are now published only
+      from ``dir_working/plots``, when the operation that made them finishes.
+      Earlier versions also published them from the task that made them, so
+      each was stored twice. As a result, the plots of an operation that fails
+      are no longer published.
+    - The image diagnostics of the flux-scale normalization are now saved in
+      ``dir_working/plots/normalize_X``. Earlier versions deleted them.
 
 
 Version 3.0 (unreleased)

@@ -1680,6 +1680,14 @@ class TestImageNormalize:
         image_normalize.run()
         image_normalize.finalize()
 
+    def test_finalize_saves_diagnostics_for_publishing(self, image_normalize):
+        image_normalize.run()
+
+        plots_dir = Path(image_normalize.parset["dir_working"]) / "plots" / image_normalize.name
+        diagnostics_path = Path(image_normalize.outputs["sector_diagnostics"][0]["path"])
+        assert diagnostics_path.parent == plots_dir
+        assert diagnostics_path.is_file()
+
     def test_run(self, image_normalize):
         image_normalize.run()
         assert image_normalize.is_done()
