@@ -252,7 +252,7 @@ instead of starting its own. Start the scheduler and the workers:
 .. code-block:: console
 
     $ dask scheduler
-    $ dask worker tcp://127.0.0.1:8786 --nthreads 1
+    $ DASK_DISTRIBUTED__WORKER__DAEMON=False dask worker tcp://127.0.0.1:8786 --nthreads 1
 
 and give the address of the scheduler to Rapthor, either by setting
 :term:`dask_scheduler` in the parset or by exporting ``DASK_SCHEDULER``:
@@ -264,7 +264,9 @@ and give the address of the scheduler to Rapthor, either by setting
 
 Rapthor checks that the scheduler can be reached and that it has at least one
 worker before the run starts. Each worker should run one task at a time, so
-start the workers with ``--nthreads 1``.
+start the workers with ``--nthreads 1``. Start them non-daemonic, as above, so
+that tasks such as native Hebog source finding can start worker processes of
+their own; on a daemonic worker Hebog runs on threads, about half as fast.
 
 
 .. _running_on_cluster:
@@ -315,8 +317,9 @@ example to load the software or to start the commands inside a container:
     srun --nodes=1 --ntasks=1 --nodelist="$first_node" \
         dask scheduler --port 8786 --scheduler-file scheduler.json &
 
-    # Wait for the scheduler, then start one worker on each node
+    # Wait for the scheduler, then start one non-daemonic worker on each node
     while [ ! -s scheduler.json ]; do sleep 2; done
+    export DASK_DISTRIBUTED__WORKER__DAEMON=False
     srun --nodes="$SLURM_NNODES" --ntasks="$SLURM_NNODES" --ntasks-per-node=1 \
         dask worker --scheduler-file scheduler.json --nthreads 1 \
         --local-directory /local/scratch &
