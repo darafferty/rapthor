@@ -49,3 +49,91 @@ def test_operation_recovers_scratch_before_recreating_its_directory(tmp_path):
 
     assert Path(operation.pipeline_working_dir).resolve() == workspace
     assert (workdir / "result.txt").read_text() == "restart product"
+
+
+class _Chunk:
+    def __init__(self, name, time_slots):
+        self.name = name
+        self.time_slots = time_slots
+
+    def data_summary(self):
+        return {
+            "name": self.name,
+            "time_slots": self.time_slots,
+            "duration_seconds": self.time_slots * 10.0,
+            "channels": 2,
+            "baselines": 3,
+            "visibilities": self.time_slots * 6,
+        }
+
+
+class _DataOperation(FlowOperation):
+    records_data = True
+
+
+def _data_field(tmp_path, **cluster):
+    parset = {
+        "dir_working": str(tmp_path / "working"),
+        "cluster_specific": {
+            "debug_workflow": False,
+            "keep_temporary_files": False,
+            "batch_system": "single_machine",
+            "max_nodes": 2,
+            **cluster,
+        },
+    }
+    full_observation = SimpleNamespace(numsamples=60, timepersample=10.0)
+    return SimpleNamespace(
+        parset=parset,
+        full_observations=[full_observation],
+        observations=[_Chunk("a.ms_chunk1", 6), _Chunk("a.ms_chunk2", 6)],
+    )
+
+
+def test_operation_records_the_data_it_processed(tmp_path, caplog):
+    operation = _DataOperation(_data_field(tmp_path), name="calibrate", index=2)
+
+    with caplog.at_level("INFO", logger="rapthor:calibrate_2"):
+        operation.record_completed_run()
+
+    (record,) = [
+        json.loads(line)
+        for line in (tmp_path / "working" / "logs" / "data.jsonl").read_text().splitlines()
+    ]
+    assert record["operation"] == "calibrate_2"
+    assert record["max_nodes"] == 2
+    assert record["num_chunks"] == 2
+    assert record["duration_seconds"] == 120.0
+    assert record["data_fraction"] == 0.2
+    assert [chunk["name"] for chunk in record["chunks"]] == ["a.ms_chunk1", "a.ms_chunk2"]
+    assert "Processed 2.0 min of data (20% of the observations) in 2 chunks" in caplog.text
+
+
+def test_operation_logs_but_does_not_record_the_data_without_command_logs(tmp_path, caplog):
+    field = _data_field(tmp_path, prefect_log_commands=False)
+    operation = _DataOperation(field, name="image", index=1)
+
+    with caplog.at_level("INFO", logger="rapthor:image_1"):
+        operation.record_completed_run()
+
+    assert not (tmp_path / "working" / "logs" / "data.jsonl").exists()
+    assert "Processed 2.0 min of data" in caplog.text
+
+
+def test_operations_without_visibilities_do_not_record_data(tmp_path):
+    operation = FlowOperation(_data_field(tmp_path), name="mosaic", index=1)
+
+    operation.record_completed_run()
+
+    assert not (tmp_path / "working" / "logs" / "data.jsonl").exists()
+
+
+def test_the_operations_that_process_visibilities_record_their_data():
+    from rapthor.operations.calibrate.base import Calibrate
+    from rapthor.operations.concatenate import Concatenate
+    from rapthor.operations.image.base import Image
+    from rapthor.operations.mosaic import Mosaic
+    from rapthor.operations.predict import Predict
+
+    assert [cls.records_data for cls in (Calibrate, Predict, Image)] == [True] * 3
+    assert [cls.records_data for cls in (Concatenate, Mosaic)] == [False] * 2

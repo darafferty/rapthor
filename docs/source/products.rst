@@ -13,9 +13,10 @@ Rapthor produces the following output inside the working directory:
 
     * ``commands.jsonl`` - a list of every DP3, WSClean, or other command that was run, with its command line, run time, and resource use.
     * ``tasks.jsonl`` - a list of every step that was run, with its run time.
+    * ``data.jsonl`` - a list of every calibration, prediction, and imaging operation that was run, with the amount of data it processed.
     * ``diagnostics.txt`` - a summary of the selfcal, calibration, and image diagnostics of the run, written when the run finishes.
 
-    When operations are reset (see :ref:`resetting_rapthor`), their entries in ``commands.jsonl`` and ``tasks.jsonl`` are moved to ``*.reset-<time>.jsonl`` files and ``rapthor.log`` is renamed in the same way.
+    When operations are reset (see :ref:`resetting_rapthor`), their entries in ``commands.jsonl``, ``tasks.jsonl``, and ``data.jsonl`` are moved to ``*.reset-<time>.jsonl`` files and ``rapthor.log`` is renamed in the same way.
 
     See :ref:`monitoring_rapthor` for details.
 

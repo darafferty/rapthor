@@ -413,6 +413,16 @@ class ObservationStub:
         self.channels_are_regular = True
         self.parameters = {}
 
+    def data_summary(self):
+        return {
+            "name": "obs.ms",
+            "time_slots": self.numsamples,
+            "duration_seconds": self.numsamples * self.timepersample,
+            "channels": 1,
+            "baselines": 1,
+            "visibilities": self.numsamples,
+        }
+
 
 class SectorStub:
     def __init__(self, observations=None):
@@ -481,6 +491,7 @@ class FieldStub:
             ObservationStub("obs_0.ms", 59000.0, 10),
             ObservationStub("obs_1.ms", 59001.0, 12),
         ]
+        self.full_observations = self.observations
         self.make_image_cube = False
         self.make_residual_visibilities = False
         self.full_field_sector = SectorStub(self.observations)

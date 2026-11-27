@@ -236,7 +236,7 @@ class Operation(object):
         self.log.info("<-- Operation %s started", self.name)
 
         # Run current operation only if it hasn't run already.
-        success = self.is_done()
+        already_done = success = self.is_done()
         if not success:
             with Timer(self.log):
                 success, outputs = self.execute_workflow()
@@ -254,5 +254,16 @@ class Operation(object):
         if success:
             self.log.info("--> Operation %s completed", self.name)
             self.finalize()
+            if not already_done:
+                self.record_completed_run()
         else:
             raise RuntimeError(f"Operation {self.name} failed due to an error")
+
+    def record_completed_run(self):
+        """
+        Record a run of the operation, once it has run and been finalized.
+
+        It is not called when the operation was already done, so that a resumed run
+        records each operation once. Specializations should be defined in the
+        subclasses as needed
+        """

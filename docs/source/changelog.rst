@@ -29,6 +29,9 @@ This release includes the following changes:
       in seconds. Earlier versions passed the number of time slots, which DP3
       took as seconds, so the short baselines were averaged over fewer time
       slots than intended.
+    - The amount of data processed by each calibration, prediction and imaging
+      operation is recorded in ``logs/data.jsonl`` and given in the main log,
+      for benchmarking (see :ref:`monitoring_rapthor`).
     - The selfcal summary in ``logs/diagnostics.txt`` now describes the result
       of selfcal after a final cycle. Earlier versions reported that no selfcal
       was done whenever a final cycle followed it. The summary also no longer

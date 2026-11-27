@@ -63,6 +63,9 @@ class RecordingOperation(Operation):
             raise RuntimeError("finalizer failed")
         super().finalize()
 
+    def record_completed_run(self):
+        self.calls.append("record_completed_run")
+
 
 def _operation(tmp_path, **kwargs):
     return RecordingOperation(FieldStub(_operation_parset(tmp_path)), **kwargs)
@@ -154,6 +157,7 @@ def test_run_executes_workflow_stores_outputs_and_marks_done(tmp_path):
         "set_input_parameters",
         "execute_workflow",
         "finalize",
+        "record_completed_run",
     ]
     assert Path(operation.done_file).is_file()
     assert Path(operation.pipeline_outputs_file) == (

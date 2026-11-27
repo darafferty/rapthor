@@ -301,6 +301,8 @@ def test_archive_reset_logs_moves_records_to_a_file_per_attempt(tmp_path):
         log_file.write('not json\n{"operation": null}\n')
     tasks = [{"operation": "calibrate_1"}, {"operation": "image_1"}]
     _write_jsonl(tmp_path / "tasks.jsonl", tasks)
+    data = [{"operation": "calibrate_1"}, {"operation": "image_1"}]
+    _write_jsonl(tmp_path / "data.jsonl", data)
     (tmp_path / "rapthor.log").write_text("attempt 1\n")
 
     attempt = reset_module.archive_reset_logs(str(tmp_path), ["image_1", "mosaic_1"], RESET_TIME)
@@ -312,6 +314,8 @@ def test_archive_reset_logs_moves_records_to_a_file_per_attempt(tmp_path):
     assert _read_jsonl(tmp_path / f"commands.{attempt}.jsonl") == commands[1:]
     assert _read_jsonl(tmp_path / "tasks.jsonl") == tasks[:1]
     assert _read_jsonl(tmp_path / f"tasks.{attempt}.jsonl") == tasks[1:]
+    assert _read_jsonl(tmp_path / "data.jsonl") == data[:1]
+    assert _read_jsonl(tmp_path / f"data.{attempt}.jsonl") == data[1:]
     assert (tmp_path / f"rapthor.{attempt}.log").read_text() == "attempt 1\n"
     assert not (tmp_path / "rapthor.log").exists()
 

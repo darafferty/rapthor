@@ -857,6 +857,24 @@ class Observation(object):
 
         return low
 
+    def data_summary(self):
+        """
+        Return the amount of data in the observation, as plain values.
+
+        The visibilities are counted for each correlation, over the baselines
+        between the stations of the MS (without autocorrelations).
+        """
+        num_stations = len(self.stations)
+        num_baselines = num_stations * (num_stations - 1) // 2
+        return {
+            "name": self.name,
+            "time_slots": int(self.numsamples),
+            "duration_seconds": float(self.numsamples * self.timepersample),
+            "channels": int(self.numchannels),
+            "baselines": num_baselines,
+            "visibilities": int(self.numsamples * self.numchannels * num_baselines),
+        }
+
     def chunk_observation(self, mintime, prefer_high_el_periods=True, max_chunks=None):
         """
         Break existing observation into smaller observations (chunks).

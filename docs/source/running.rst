@@ -68,6 +68,15 @@ is in progress:
     operation and task it belongs to, its start and end times, its exit status
     and the CPU time and memory it used.
 
+``logs/data.jsonl``
+    One line for each calibration, prediction and imaging operation that was
+    run, with the amount of data it processed: the number of chunks, and the
+    time slots, duration and number of visibilities of each chunk and in total,
+    with the fraction of the observations they make up. Together with the run
+    times in ``logs/commands.jsonl``, it gives the processing time per amount of
+    data, for example to compare runs on different numbers of nodes. The same
+    amount is also given in the main log at the end of each of these operations.
+
 ``logs/diagnostics.txt``
     A summary of the selfcal, calibration and image diagnostics, written when
     the run finishes.
@@ -493,8 +502,8 @@ while using :term:`global_scratch_dir`, together with its link and recovery
 record (``.<operation>.scratch``) in ``dir_working/pipelines``. Files behind a
 link that does not point to such a workspace are left alone.
 
-The entries of the reset operations in ``logs/commands.jsonl`` and
-``logs/tasks.jsonl`` are moved to ``*.reset-<time>.jsonl`` files, named after
+The entries of the reset operations in ``logs/commands.jsonl``,
+``logs/tasks.jsonl`` and ``logs/data.jsonl`` are moved to ``*.reset-<time>.jsonl`` files, named after
 the UTC time of the reset, and ``logs/rapthor.log`` is renamed in the same way.
 The entries of the sky-model processing at the start of each cycle
 (``skymodels_X``) are normally moved together with the entries of the reset

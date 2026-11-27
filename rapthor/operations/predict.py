@@ -22,6 +22,8 @@ class Predict(FlowOperation):
     processing
     """
 
+    records_data = True
+
     def __init__(self, mode, field, index):
         if mode not in ["di", "dd"]:
             raise ValueError(f"Only di and dd mode are supported, chosen: {mode}")
