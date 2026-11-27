@@ -130,29 +130,37 @@ def _set_observation_data_fractions(field, data_fraction, solve_time):
 
 def _selfcal_report_lines(field):
     output_lines = ["Selfcal diagnostics:\n"]
-    if field.selfcal_state:
-        if field.selfcal_state.diverged:
-            output_lines.append(
-                f"  Selfcal diverged in cycle {field.cycle_number}. "
-                "The final cycle was therefore skipped.\n"
-            )
-        elif field.selfcal_state.failed:
-            output_lines.append(
-                f"  Selfcal failed due to excessively high noise in cycle {field.cycle_number}. "
-                "The final cycle was therefore skipped.\n"
-            )
-        elif field.do_final:
-            output_lines.append(
-                f"  Selfcal converged in cycle {field.cycle_number - 1} "
-                "and a further, final cycle was done.\n"
-            )
-        else:
-            output_lines.append(
-                f"  Selfcal converged in cycle {field.cycle_number}. "
-                "A final cycle was not done as it was not needed.\n"
-            )
-    else:
+    # The final cycles, which can be repeated, follow the last selfcal cycle
+    cycle_number = field.selfcal_cycle_number
+    final_cycle = "A final cycle was done." if field.do_final else "A final cycle was not done."
+    state = field.selfcal_state
+    if cycle_number is None:
         output_lines.append("  No selfcal performed.\n")
+    elif state is None:
+        output_lines.append(
+            f"  Selfcal convergence was not checked in its last cycle (cycle {cycle_number}). "
+            f"{final_cycle}\n"
+        )
+    elif state.diverged:
+        output_lines.append(
+            f"  Selfcal diverged in cycle {cycle_number}. The final cycle was therefore skipped.\n"
+        )
+    elif state.failed:
+        output_lines.append(
+            f"  Selfcal failed due to excessively high noise in cycle {cycle_number}. "
+            "The final cycle was therefore skipped.\n"
+        )
+    elif not state.converged:
+        output_lines.append(f"  Selfcal did not converge by cycle {cycle_number}. {final_cycle}\n")
+    elif field.do_final:
+        output_lines.append(
+            f"  Selfcal converged in cycle {cycle_number} and a further, final cycle was done.\n"
+        )
+    else:
+        output_lines.append(
+            f"  Selfcal converged in cycle {cycle_number}. "
+            "A final cycle was not done as it was not needed.\n"
+        )
     return output_lines
 
 
