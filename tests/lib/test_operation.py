@@ -63,6 +63,9 @@ class RecordingOperation(Operation):
             raise RuntimeError("finalizer failed")
         super().finalize()
 
+    def save_completed_run(self):
+        self.calls.append("save_completed_run")
+
     def record_completed_run(self):
         self.calls.append("record_completed_run")
 
@@ -156,6 +159,7 @@ def test_run_executes_workflow_stores_outputs_and_marks_done(tmp_path):
         "set_parset_parameters",
         "set_input_parameters",
         "execute_workflow",
+        "save_completed_run",
         "finalize",
         "record_completed_run",
     ]
@@ -289,6 +293,7 @@ def test_finalizer_failure_does_not_mark_operation_done_or_store_outputs(tmp_pat
         "set_parset_parameters",
         "set_input_parameters",
         "execute_workflow",
+        "save_completed_run",
         "finalize",
     ]
     assert not Path(operation.done_file).exists()

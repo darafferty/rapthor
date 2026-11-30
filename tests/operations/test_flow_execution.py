@@ -90,10 +90,18 @@ def _data_field(tmp_path, **cluster):
     )
 
 
+def _complete(operation):
+    """Complete an operation as a run does, once its workflow has run."""
+    operation.save_completed_run()
+    operation.outputs = {}
+    operation.finalize()
+
+
 def test_operation_records_the_data_it_processed(tmp_path, caplog):
     operation = _DataOperation(_data_field(tmp_path), name="calibrate", index=2)
 
     with caplog.at_level("INFO", logger="rapthor:calibrate_2"):
+        _complete(operation)
         operation.record_completed_run()
 
     (record,) = [
@@ -113,6 +121,7 @@ def test_operation_records_the_data_once_when_resumed_after_recording(tmp_path):
     """A resumed run records a done operation only if the run before it did not."""
     operation = _DataOperation(_data_field(tmp_path), name="calibrate", index=2)
     data_log = tmp_path / "working" / "logs" / "data.jsonl"
+    _complete(operation)
 
     operation.record_completed_run()
     operation.record_completed_run()
@@ -120,11 +129,43 @@ def test_operation_records_the_data_once_when_resumed_after_recording(tmp_path):
     assert len(data_log.read_text().splitlines()) == 1
 
 
+def test_resumed_run_records_the_data_the_operation_processed(tmp_path):
+    """A run stopped after an operation finished but before recording it is recorded
+    when resumed with the chunks and node count the operation used, not those of the
+    resumed run, whose settings can differ."""
+    operation = _DataOperation(_data_field(tmp_path), name="calibrate", index=2)
+    _complete(operation)
+    resumed_field = _data_field(tmp_path, max_nodes=4)
+    resumed_field.observations = [_Chunk(f"a.ms_chunk{index}", 3) for index in range(1, 5)]
+    resumed = _DataOperation(resumed_field, name="calibrate", index=2)
+
+    resumed.record_completed_run()
+
+    (record,) = [
+        json.loads(line)
+        for line in (tmp_path / "working" / "logs" / "data.jsonl").read_text().splitlines()
+    ]
+    assert record["max_nodes"] == 2
+    assert [chunk["name"] for chunk in record["chunks"]] == ["a.ms_chunk1", "a.ms_chunk2"]
+
+
+def test_operation_done_without_its_data_is_not_recorded(tmp_path):
+    """An operation that an earlier version of Rapthor finished did not save its data,
+    which cannot be recovered."""
+    operation = _DataOperation(_data_field(tmp_path), name="calibrate", index=2)
+    Path(operation.done_file).touch()
+
+    operation.record_completed_run()
+
+    assert not (tmp_path / "working" / "logs" / "data.jsonl").exists()
+
+
 def test_operation_logs_but_does_not_record_the_data_without_command_logs(tmp_path, caplog):
     field = _data_field(tmp_path, prefect_log_commands=False)
     operation = _DataOperation(field, name="image", index=1)
 
     with caplog.at_level("INFO", logger="rapthor:image_1"):
+        _complete(operation)
         operation.record_completed_run()
 
     assert not (tmp_path / "working" / "logs" / "data.jsonl").exists()
@@ -134,6 +175,7 @@ def test_operation_logs_but_does_not_record_the_data_without_command_logs(tmp_pa
 def test_operations_without_visibilities_do_not_record_data(tmp_path):
     operation = FlowOperation(_data_field(tmp_path), name="mosaic", index=1)
 
+    _complete(operation)
     operation.record_completed_run()
 
     assert not (tmp_path / "working" / "logs" / "data.jsonl").exists()

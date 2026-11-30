@@ -85,7 +85,8 @@ These files do not depend on the dashboards described below. They are written
 when :term:`prefect_log_commands` is set, which is the default. A resumed run
 adds to them. It also records in ``logs/data.jsonl`` any operation it skips that
 is not recorded there yet, as when a run stopped just after the operation
-finished. A reset moves the entries of the reset operations to separate files
+finished, with the data the operation processed (saved with it), even if the
+settings of the resumed run differ. A reset moves the entries of the reset operations to separate files
 (see :ref:`resetting_rapthor`).
 
 

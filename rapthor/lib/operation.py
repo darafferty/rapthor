@@ -245,6 +245,7 @@ class Operation(object):
                     # Preserve workflow results before finalizers update output records.
                     with open(self.pipeline_outputs_file, "w") as f:
                         f.write(json.dumps(self.outputs, cls=NpEncoder, indent=4, sort_keys=True))
+                    self.save_completed_run()
         else:
             self.log.info("Operation %s already done, skipping.", self.name)
             # Reloads outputs
@@ -257,6 +258,16 @@ class Operation(object):
             self.record_completed_run()
         else:
             raise RuntimeError(f"Operation {self.name} failed due to an error")
+
+    def save_completed_run(self):
+        """
+        Save what is recorded of a run of the operation, once it has run.
+
+        It is called before the operation is finalized and marked done, so that
+        record_completed_run can record the run from what was saved, also when the
+        operation is resumed (with settings that can differ). Specializations should
+        be defined in the subclasses as needed
+        """
 
     def record_completed_run(self):
         """
