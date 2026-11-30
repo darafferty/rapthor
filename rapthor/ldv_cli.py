@@ -190,20 +190,20 @@ def run_pipeline(
         raise
 
     # Collect outputs
-    final_cycle = get_final_cycle_number(tmp_dir)
+    final_cycle = get_final_cycle_number(working_dir)
     if final_cycle is None:
         return [], []
 
     primary_output_data = []
     primary_outputs = {
-        "images": tmp_dir / "images" / f"image_{final_cycle}",
-        "solutions": tmp_dir / "solutions" / f"calibrate_{final_cycle}",
-        "skymodels": tmp_dir / "skymodels" / f"calibrate_{final_cycle}",
+        "images": working_dir / "images" / f"image_{final_cycle}",
+        "solutions": working_dir / "solutions" / f"calibrate_{final_cycle}",
+        "skymodels": working_dir / "skymodels" / f"calibrate_{final_cycle}",
     }
     ancillary_output_data = []
     ancillary_outputs = {
-        "calibration_plots": tmp_dir / "plots" / f"calibrate_{final_cycle}",
-        "imaging_plots": tmp_dir / "plots" / f"image_{final_cycle}",
+        "calibration_plots": working_dir / "plots" / f"calibrate_{final_cycle}",
+        "imaging_plots": working_dir / "plots" / f"image_{final_cycle}",
     }
 
     for output_type, output_path in primary_outputs.items():
