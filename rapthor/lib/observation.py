@@ -16,6 +16,26 @@ from rapthor.lib import miscellaneous as misc
 from rapthor.lib.cluster import get_chunk_size
 
 
+def get_largest_divisor(number, limit):
+    """
+    Returns the largest divisor of a number that does not exceed a limit
+
+    Parameters
+    ----------
+    number : int
+        Number to divide
+    limit : float
+        Maximum allowed divisor
+
+    Returns
+    -------
+    divisor : int
+        Largest divisor of number not exceeding limit, or 1 if there is none
+    """
+    divisors = [step for step in range(1, int(number) + 1) if number % step == 0]
+    return max([step for step in divisors if step <= limit], default=1)
+
+
 class Observation(object):
     """
     The Observation object contains various MS-related parameters
@@ -434,6 +454,120 @@ class Observation(object):
             medium_smoothnessreffrequency
         ] * self.ntimechunks
 
+    def set_calibration_averaging_parameters(
+        self, parset, calibration_radius, solution_intervals, applied_solution_spacings=None
+    ):
+        """
+        Sets the time and frequency averaging steps used before the calibration solves
+
+        The steps are the largest ones for which the smearing at the calibrator
+        farthest from the phase center stays within the max_peak_smearing limit,
+        which do not exceed the observation and which divide every solution interval
+        exactly. DP3 counts the solution intervals of solves done on averaged data in
+        averaged time slots and channels, and solutions applied to averaged data must
+        still vary within their own intervals. Note: set_calibration_parameters()
+        must be called first
+
+        Parameters
+        ----------
+        parset : dict
+            Parset with processing parameters
+        calibration_radius : float
+            Distance in degrees of the farthest calibrator from the phase center
+        solution_intervals : list of str
+            Solution intervals ('fast', 'medium', 'slow', 'fulljones') of the
+            solutions that are solved for or applied on the averaged data
+        applied_solution_spacings : list of tuple, optional
+            Actual (time spacing in s, frequency spacing in Hz) of the solutions
+            in supplied files that are applied on the averaged data, for solutions
+            that were not solved with the planned solution intervals. A spacing
+            of None in either dimension (a missing axis or a single solution)
+            does not limit the averaging
+        """
+        timestep = 1
+        freqstep = 1
+        if parset["calibration_specific"]["average_visibilities"]:
+            target_timewidth_sec, target_bandwidth_hz = self.get_target_averaging_widths(
+                calibration_radius,
+                parset["imaging_specific"]["cellsize_arcsec"],
+                parset["calibration_specific"]["max_peak_smearing"],
+            )
+
+            # Direction-dependent solution intervals split the solution interval of
+            # the brighter calibrators into several shorter ones, which the averaged
+            # time slots must also fit. The full-Jones solutions are direction
+            # independent
+            solint_timesteps = [
+                self.parameters[f"solint_{interval}_timestep"][0] // n_solutions
+                for interval in solution_intervals
+                for n_solutions in self.parameters.get(
+                    f"{interval}_solutions_per_direction", [[1]]
+                )[0]
+            ]
+            solint_freqsteps = [
+                self.parameters[f"solint_{interval}_freqstep"][0] for interval in solution_intervals
+            ]
+
+            # The solutions of supplied files have their own grid, which the
+            # planned solution intervals need not match. A spacing of a whole
+            # number of time slots or channels is one more interval that the
+            # averaging must divide; any other spacing disables the averaging in
+            # that dimension, since no averaged step fits it (a step of 1). The
+            # planned interval of the same solutions is in the lists as well, so
+            # the common divisor below still divides the number of channels
+            def get_spacing_samples(spacing, sample_width):
+                samples = spacing / sample_width
+                rounded = round(samples)
+                if rounded >= 1 and math.isclose(samples, rounded, rel_tol=1e-3):
+                    return rounded
+                return 1
+
+            for time_spacing, freq_spacing in applied_solution_spacings or []:
+                if time_spacing is not None:
+                    solint_timesteps.append(get_spacing_samples(time_spacing, self.timepersample))
+                if freq_spacing is not None:
+                    solint_freqsteps.append(get_spacing_samples(freq_spacing, self.channelwidth))
+
+            # The frequency solution intervals divide the number of channels, so
+            # their divisors do too, as DP3 requires for averaging. The time step
+            # must not exceed the length of the (single) time chunk, i.e. the
+            # observation, as DP3 would average fewer time slots than Rapthor
+            # expects otherwise
+            timestep = get_largest_divisor(
+                math.gcd(*solint_timesteps),
+                min(target_timewidth_sec / self.timepersample, self.numsamples),
+            )
+            freqstep = get_largest_divisor(
+                math.gcd(*solint_freqsteps), target_bandwidth_hz / self.channelwidth
+            )
+            if not self.channels_are_regular:
+                # The steps are based on the width of the first channel, so later
+                # wider or more widely spaced channels would average to a larger
+                # bandwidth than the smearing limit allows
+                self.log.warning(
+                    "Irregular spacing of channel frequencies found. The data "
+                    "will not be averaged in frequency before calibration."
+                )
+                freqstep = 1
+
+            # DP3's BDA does not limit the minimum number of channels to the number
+            # of averaged channels, so it would add channels otherwise
+            averaged_numchannels = self.numchannels // freqstep
+            self.parameters["bda_minchannels"] = [
+                min(minchannels, averaged_numchannels)
+                for minchannels in self.parameters["bda_minchannels"]
+            ]
+            self.log.debug(
+                "Using averaging steps of %s channel%s and %s time slot%s for calibration",
+                freqstep,
+                "s" if freqstep > 1 else "",
+                timestep,
+                "s" if timestep > 1 else "",
+            )
+
+        self.parameters["calibration_timestep"] = [timestep] * self.ntimechunks
+        self.parameters["calibration_freqstep"] = [freqstep] * self.ntimechunks
+
     def get_max_solint_timesteps(self, solints_seconds: list, solve_max_factor: int) -> int:
         """
         Get the maximum solution interval that can be used based on the provided
@@ -536,8 +670,6 @@ class Observation(object):
             If True, use setup appropriate for case in which all DD
             solutions are preapplied before imaging is done
         """
-        mean_freq_hz = self.referencefreq
-        peak_smearing_rapthor = np.sqrt(1.0 - max_peak_smearing)
         chan_width_hz = self.channelwidth
         nchan = self.numchannels
         timestep_sec = self.timepersample
@@ -552,10 +684,9 @@ class Observation(object):
 
         # Get target time and frequency averaging steps.
         #
-        # Note: We limit the averaging to be not more than 2 MHz and 120 s to avoid
-        # extreme values for very small images (when solutions are preapplied). Also, due
-        # to a limitation in Dysco, we make sure to have at least 2 time slots after
-        # averaging, otherwise the output MS cannot be written with compression
+        # Note: due to a limitation in Dysco, we make sure to have at least 2 time
+        # slots after averaging, otherwise the output MS cannot be written with
+        # compression
         if self.numsamples == 1:
             raise RuntimeError(
                 "Only one time slot is availble for imaging, but at least "
@@ -563,38 +694,32 @@ class Observation(object):
                 "processed with the selfcal_data_fraction parameter or supply a "
                 "measurement set with more time slots."
             )
-        max_timewidth_sec = min(120, int(self.numsamples / 2) * timestep_sec)
         delta_theta_deg = max(width_ra, width_dec) / 2.0
-        resolution_deg = 3.0 * cellsize_arcsec / 3600.0  # assume normal sampling of restoring beam
-        target_timewidth_sec = min(
-            max_timewidth_sec,
-            self.get_target_timewidth(delta_theta_deg, resolution_deg, peak_smearing_rapthor),
+        target_timewidth_sec, target_bandwidth_hz = self.get_target_averaging_widths(
+            delta_theta_deg, cellsize_arcsec, max_peak_smearing
         )
-
-        target_bandwidth_hz = min(
-            2e6,
-            self.get_target_bandwidth(
-                mean_freq_hz, delta_theta_deg, resolution_deg, peak_smearing_rapthor
-            ),
-        )
-
-        if not preapply_dd_solutions:
-            # Preserve enough resolution to apply every relevant solution during
-            # imaging. Normal averaging affects all baselines, so use the smallest
-            # interval over all solve types.
-            target_timewidth_sec = min(target_timewidth_sec, min_solve_timestep)
-            target_bandwidth_hz = min(target_bandwidth_hz, min_solve_freqstep)
-
         self.log.debug("Target averaging timewidth for imaging is %.1f s", target_timewidth_sec)
         self.log.debug(
             "Target averaging bandwidth for imaging is %.1f MHz",
             target_bandwidth_hz / 1e6,
         )
 
-        # Find averaging steps for above target values
-        image_freqstep = max(1, min(int(round(target_bandwidth_hz / chan_width_hz)), nchan))
-        self.parameters["image_freqstep"] = self.get_nearest_freqstep(image_freqstep)
-        self.parameters["image_timestep"] = max(1, int(round(target_timewidth_sec / timestep_sec)))
+        # Find the averaging steps for the above target values. The steps are
+        # rounded down so that the smearing stays within the limit
+        timestep = min(int(target_timewidth_sec / timestep_sec), int(self.numsamples / 2))
+        freqstep = target_bandwidth_hz / chan_width_hz
+
+        if not preapply_dd_solutions:
+            # Preserve enough resolution to apply every relevant solution during
+            # imaging. Normal averaging affects all baselines, so use the smallest
+            # interval over all solve types. The intervals are converted to time
+            # slots and channels as for the solves, which round them
+            timestep = min(timestep, int(round(min_solve_timestep / timestep_sec)))
+            freqstep = min(freqstep, self.get_nearest_freqstep(min_solve_freqstep / chan_width_hz))
+
+        # The frequency step must divide the number of channels for DP3
+        self.parameters["image_freqstep"] = get_largest_divisor(nchan, freqstep)
+        self.parameters["image_timestep"] = max(1, timestep)
         self.log.debug(
             "Using averaging steps of %s channel%s and %s time slot%s "
             "for imaging if averaging visibilities is enabled.",
@@ -680,6 +805,46 @@ class Observation(object):
         self.parameters[f"solint_{solve_type}_timestep"] = [timestep] * self.ntimechunks
         self.parameters[f"solint_{solve_type}_freqstep"] = [freqstep] * self.ntimechunks
 
+    def get_target_averaging_widths(self, delta_theta, cellsize_arcsec, max_peak_smearing):
+        """
+        Returns the time and frequency widths to which the data can be averaged
+
+        The allowed reduction in peak flux density is split evenly between time
+        and bandwidth smearing. The widths are limited to 120 s and 2 MHz to avoid
+        extreme values for very small fields
+
+        Parameters
+        ----------
+        delta_theta : float
+            Distance from phase center in degrees at which the smearing is evaluated
+        cellsize_arcsec : float
+            Pixel size in arcsec for imaging
+        max_peak_smearing : float
+            Maximum allowed reduction in peak flux density due to smearing
+
+        Returns
+        -------
+        timewidth : float
+            Time width in seconds
+        bandwidth : float
+            Bandwidth in Hz
+        """
+        if delta_theta == 0.0:
+            # There is no smearing at the phase center
+            return 120, 2e6
+
+        reduction_factor = np.sqrt(1.0 - max_peak_smearing)
+        resolution = 3.0 * cellsize_arcsec / 3600.0  # assume normal sampling of restoring beam
+        timewidth = min(120, self.get_target_timewidth(delta_theta, resolution, reduction_factor))
+        bandwidth = min(
+            2e6,
+            self.get_target_bandwidth(
+                self.referencefreq, delta_theta, resolution, reduction_factor
+            ),
+        )
+
+        return timewidth, bandwidth
+
     def get_target_timewidth(self, delta_theta, resolution, reduction_factor):
         """
         Returns the time width for given peak flux density reduction factor
@@ -752,15 +917,28 @@ class Observation(object):
         delta_freq : float
             Bandwidth over which averaging will be done
         """
-        # Increase delta_freq until we drop below target reduction_factor
-        delta_freq = 1e-3 * freq
-        while (
-            self.get_bandwidth_smearing_factor(freq, delta_freq, delta_theta, resolution)
-            > reduction_factor
-        ):
-            delta_freq *= 1.1
 
-        return delta_freq
+        # The reduction factor decreases as the bandwidth increases. Double the
+        # bandwidth until it is too wide, then bisect, keeping the widest bandwidth
+        # that still meets the target reduction_factor (zero always meets it)
+        def meets_target(delta_freq):
+            return (
+                self.get_bandwidth_smearing_factor(freq, delta_freq, delta_theta, resolution)
+                >= reduction_factor
+            )
+
+        low = 0.0
+        high = 1e-3 * freq
+        while meets_target(high):
+            low, high = high, 2.0 * high
+        for _ in range(50):
+            middle = (low + high) / 2.0
+            if meets_target(middle):
+                low = middle
+            else:
+                high = middle
+
+        return low
 
     def chunk_observation(self, mintime, prefer_high_el_periods=True, max_chunks=None):
         """

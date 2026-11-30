@@ -23,6 +23,7 @@ from lsmtool.operations_lib import make_wcs
 from shapely.geometry import MultiPolygon, Point, Polygon
 
 from rapthor.lib import miscellaneous as misc
+from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA
 from rapthor.lib.observation import Observation
 from rapthor.lib.sector import Sector
 from rapthor.lib.strategy import default_calibration_strategy
@@ -176,6 +177,9 @@ class Field(object):
         self.apply_screens = False
         self.generate_screens = False
         self.apply_fulljones = False
+        # The (time in s, frequency in Hz) spacing of the solutions in the
+        # full-Jones file, set by scan_h5parms()
+        self.fulljones_solution_spacing = None
         self.apply_normalizations = self.normalize_h5parm is not None
         self.fast_phases_h5parm_filename = None
         self.medium1_phases_h5parm_filename = None
@@ -429,10 +433,46 @@ class Field(object):
                 cobs = obs.copy()
                 sector.observations.append(cobs)
 
-    def set_obs_parameters(self):
+    def set_obs_parameters(self, cycle_number=None):
         """
         Sets parameters for all observations from current parset and sky model
+
+        Parameters
+        ----------
+        cycle_number : int, optional
+            Index of the calibration cycle (counting starts from 1). Full-Jones
+            solutions from other cycles are not applied, so they do not limit the
+            calibration averaging. If None, any full-Jones solutions limit it.
         """
+        # Only the DD solves can be done on averaged data: the DI solves use model
+        # data predicted beforehand, which DP3 cannot average together with the data.
+        # However, the DI solutions of the cycle and any full-Jones solutions are
+        # applied to the averaged data before the DD solves, so their solution
+        # intervals limit the averaging as well
+        strategy = self.calibration_strategy or default_calibration_strategy()
+        solves = [*strategy.get("dd", []), *strategy.get("di", [])]
+        solution_intervals = {
+            CALIBRATION_SOLVE_METADATA[solve].solution_interval_family for solve in solves
+        }
+        applied_solution_spacings = []
+        if self.fulljones_h5parm_filename is not None:
+            # As for the calibration pre-apply, only a full-Jones file from the
+            # cycle or one without a cycle number is applied
+            fulljones_cycle_number = self.solution_cycle_number(
+                self.fulljones_h5parm_filename,
+                "fulljones_h5parm_cycle_number",
+                include_di_calibration=True,
+            )
+            if cycle_number is None or fulljones_cycle_number in (None, cycle_number):
+                solution_intervals.add("fulljones")
+                # A supplied full-Jones file (one without a cycle number) was not
+                # solved with the planned full-Jones intervals, so the averaging
+                # must fit the actual grid of its solutions as well
+                if fulljones_cycle_number is None and self.fulljones_solution_spacing is not None:
+                    applied_solution_spacings.append(self.fulljones_solution_spacing)
+        solution_intervals = sorted(solution_intervals)
+        calibration_radius = self.get_calibration_radius()
+
         ntimechunks = 0
         for obs in self.observations:
             obs.set_calibration_parameters(
@@ -445,6 +485,12 @@ class Field(object):
                 self.fulljones_timestep_sec,
                 self.target_flux,
                 self.generate_screens,
+            )
+            obs.set_calibration_averaging_parameters(
+                self.parset,
+                calibration_radius,
+                solution_intervals,
+                applied_solution_spacings=applied_solution_spacings,
             )
             ntimechunks += obs.ntimechunks
         self.ntimechunks = ntimechunks
@@ -1762,12 +1808,24 @@ class Field(object):
             by the calibration strategy. If this parameter is False or the
             steps cannot be derived, the existing values of these attributes are
             not altered.
+
+        For full-Jones solutions, the actual (time in s, frequency in Hz)
+        spacing of the phase solutions is always recorded in
+        ``fulljones_solution_spacing``, with None for a missing axis or a
+        single solution, since the calibration averaging must fit the grid of
+        supplied solutions.
         """
         filename = str(filename)
 
         def get_timestep(soltab):
             if soltab.time.size > 1:
                 return np.min(soltab.time[1:] - soltab.time[:-1])
+            else:
+                return None
+
+        def get_freqstep(soltab):
+            if "freq" in soltab.getAxesNames() and soltab.freq.size > 1:
+                return np.min(soltab.freq[1:] - soltab.freq[:-1])
             else:
                 return None
 
@@ -1801,6 +1859,11 @@ class Field(object):
                     )
                 phase_soltab = solset.getSoltab("phase000")
                 is_fulljones = "pol" in phase_soltab.axesNames and phase_soltab.pol.size == 4
+                if is_fulljones:
+                    self.fulljones_solution_spacing = (
+                        get_timestep(phase_soltab),
+                        get_freqstep(phase_soltab),
+                    )
                 if derive_solution_timesteps:
                     if is_fulljones:
                         self.fulljones_timestep_sec = (
@@ -1845,6 +1908,8 @@ class Field(object):
         derive_solution_timesteps : bool
             If True, attempt to derive the solution time steps from the
             solutions in ``h5parm_filename`` and ``fulljones_h5parm_filename``.
+            The solution spacing of ``fulljones_h5parm_filename`` is recorded
+            in ``fulljones_solution_spacing`` either way.
         """
         self.dd_apply_amplitudes = False
         self.di_apply_amplitudes = False
@@ -1878,6 +1943,7 @@ class Field(object):
             )
         else:
             self.apply_fulljones = False
+            self.fulljones_solution_spacing = None
 
     def check_selfcal_progress(self):
         """

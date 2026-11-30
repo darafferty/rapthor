@@ -8,6 +8,22 @@ Version 3.1 (unreleased)
 
 This release includes the following changes:
 
+    - The visibilities can now be averaged before the direction-dependent
+      calibration solves, which speeds up calibration and reduces memory usage 
+      (see :term:`average_visibilities <average_visibilities (calibration)>`).
+      Averaging is limited by the time and bandwidth smearing at the calibrator
+      source farthest from the phase center (see :term:`max_peak_smearing
+      <max_peak_smearing (calibration)>`) and by the solution intervals. It is
+      enabled by default. The DP3 memory check before each calibration cycle
+      takes the averaging into account.
+    - The time and frequency averaging steps for imaging (see
+      :term:`average_visibilities <average_visibilities (imaging)>`) are now
+      rounded down, so that the smearing stays within :term:`max_peak_smearing
+      <max_peak_smearing (imaging)>`. Earlier versions rounded the steps to the
+      nearest whole number of time slots and channels, and never averaged to
+      less than 0.1% of the observing frequency (150 kHz at 150 MHz), so the
+      data could be smeared more than requested. Imaging may therefore now
+      average less than before.
     - The maximum time interval of the baseline-dependent averaging for imaging
       (see :term:`bda_timebase <bda_timebase (imaging)>`) is now passed to DP3
       in seconds. Earlier versions passed the number of time slots, which DP3
