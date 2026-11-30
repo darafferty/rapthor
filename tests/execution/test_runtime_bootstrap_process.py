@@ -119,12 +119,13 @@ prefect_imported_before_bootstrap = "prefect" in sys.modules
 with bootstrapped_runtime(
     ExecutionConfig(prefect_api_mode="ephemeral", task_runner="sync")
 ):
-    from prefect.settings import PREFECT_HOME
+    from prefect.settings import PREFECT_API_URL, PREFECT_HOME
 
     resolved_home = Path(PREFECT_HOME.value())
     environment_home = Path(os.environ["PREFECT_HOME"])
     result = {
         "prefect_imported_before_bootstrap": prefect_imported_before_bootstrap,
+        "resolved_api_url": PREFECT_API_URL.value(),
         "resolved_home": resolved_home.as_posix(),
         "environment_home": environment_home.as_posix(),
         "outer_home": sys.argv[1],
@@ -267,6 +268,62 @@ def test_ephemeral_prefect_resolves_isolated_home_before_import(tmp_path):
     assert result["resolved_home"] != result["outer_home"]
 
 
+@pytest.mark.parametrize("profile_location", ["prefect_home", "profiles_path"])
+def test_ephemeral_prefect_ignores_saved_profile_api_url(tmp_path, profile_location):
+    pytest.importorskip("prefect")
+
+    script = tmp_path / "prefect_home_resolution.py"
+    script.write_text(PREFECT_HOME_RESOLUTION_SCRIPT)
+    prefect_home = tmp_path / "outer-prefect-home"
+    prefect_home.mkdir()
+    env = _isolated_runtime_environment(prefect_home)
+    if profile_location == "prefect_home":
+        profiles_path = prefect_home / "profiles.toml"
+    else:
+        profiles_path = tmp_path / "site-profiles.toml"
+        env["PREFECT_PROFILES_PATH"] = profiles_path.as_posix()
+    profile_api_url = "http://site-prefect.invalid:4200/api"
+    profiles_path.write_text(
+        f'active = "site"\n\n[profiles.site]\nPREFECT_API_URL = "{profile_api_url}"\n'
+    )
+
+    # Check that Prefect uses the saved profile outside Rapthor's bootstrap
+    outside = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from prefect.settings import PREFECT_API_URL; print(PREFECT_API_URL.value())",
+        ],
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=180,
+        check=False,
+    )
+    assert outside.returncode == 0, outside.stdout + outside.stderr
+    assert outside.stdout.strip().splitlines()[-1] == profile_api_url
+
+    completed = subprocess.run(
+        [sys.executable, script.as_posix(), prefect_home.as_posix()],
+        cwd=Path(__file__).parents[2],
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=180,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    result = _extract_smoke_result(completed.stdout)
+
+    assert result["prefect_imported_before_bootstrap"] is False
+    assert result["resolved_api_url"] is None
+
+
+@pytest.mark.prefect
+@pytest.mark.serial
 def test_ephemeral_prefect_events_worker_starts_when_imported_after_bootstrap(tmp_path):
     pytest.importorskip("dask.distributed")
     pytest.importorskip("prefect")
@@ -302,6 +359,7 @@ def test_ephemeral_prefect_events_worker_starts_when_imported_after_bootstrap(tm
 def _isolated_runtime_environment(prefect_home):
     env = os.environ.copy()
     env.pop("PREFECT_API_URL", None)
+    env.pop("PREFECT_PROFILES_PATH", None)
     env.pop("DASK_SCHEDULER", None)
     env["PREFECT_HOME"] = prefect_home.as_posix()
     env["PREFECT_LOGGING_LEVEL"] = "WARNING"
