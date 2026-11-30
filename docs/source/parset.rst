@@ -144,7 +144,8 @@ The available options are described below under their respective sections.
     input_h5parm
         Full path to an H5parm file with scalar phase or diagonal slow-gain
         calibration solutions (default = None). This file is used if no
-        calibration is to be done. With an image-only DI strategy, Rapthor
+        calibration is to be done: once Rapthor calibrates, its own solutions
+        replace this file. With an image-only DI strategy, Rapthor
         pre-applies this file during imaging preparation. With an image-only DD
         strategy, Rapthor applies this file during imaging and therefore needs
         matching sky-model patches or a facet layout.
@@ -163,15 +164,25 @@ The available options are described below under their respective sections.
             an input sky model.
 
     input_fulljones_h5parm
-        Full path to an H5parm file with DI full-Jones solutions (default =
-        None). This file is used if no calibration is to be done. Rapthor
-        pre-applies full-Jones solutions during imaging preparation, separately
-        from the scalar phase or diagonal slow-gain products supplied through
-        :term:`input_h5parm`.
+        Full path to an H5parm file with direction-independent full-Jones
+        solutions (default = None). This file is used if no full-Jones
+        calibration is to be done: it is used in every cycle until a
+        ``full_jones`` solve in the calibration strategy (see :doc:`strategy`)
+        replaces it. The solutions are applied to the data before the
+        direction-dependent solves, separately from the scalar phase or
+        diagonal slow-gain products supplied through :term:`input_h5parm`. If
+        the visibilities are averaged before calibration (see
+        :term:`average_visibilities <average_visibilities (calibration)>`), the
+        averaging is limited so that it fits the time and frequency spacing of
+        the solutions in this file.
 
     input_normalization_h5parm
         Full path to an H5parm file with flux-scale normalization solutions (default =
-        None). This file is used if no calibration is to be done.
+        None). This file is used if no flux-scale normalization is to be done: it
+        is used in every cycle until a cycle with :term:`do_normalize` replaces it.
+        Before imaging, the corrections are applied to the data. During calibration
+        and when sources are subtracted, the data are left unchanged and the
+        corrections scale the predicted model to the flux scale of the data instead.
 
     facet_layout
         Full path to a text file that defines the facet layout (default = None). This file
@@ -458,6 +469,70 @@ The available options are described below under their respective sections.
         to be done, the identical parameter in the ``[imaging]`` section should
         also be enabled.
 
+    average_visibilities (calibration)
+        Average the input visibilities in time and frequency before the
+        direction-dependent calibration solves (default = ``True``). Averaging
+        makes the solves faster and lowers their memory use. Rapthor chooses the
+        largest averaging for which:
+
+        - the reduction in peak flux density due to time and bandwidth smearing
+          at the calibrator farthest from the phase center is no more than
+          :term:`max_peak_smearing <max_peak_smearing (calibration)>`. As for
+          imaging, the resolution is taken to be three times
+          :term:`cellsize_arcsec`, and the averaging is never more than 120 s or
+          2 MHz. If the only calibrator lies at the phase center, these limits
+          are the only ones that apply. The distance is measured to the center
+          of each calibrator patch, so sources in the outermost patch can lie
+          slightly farther out;
+        - every solution interval is a whole number multiple of the averaged
+          time slots and averaged channels, so an averaged time slot is never
+          longer than the shortest solution interval and an averaged channel
+          is never wider than the narrowest one. This applies to the solves done in the cycle
+          (including the shorter intervals of brighter calibrators when
+          direction-dependent solution intervals are used) and to the
+          direction-independent and full-Jones solutions that are applied to the
+          data before the direction-dependent solves. For full-Jones solutions
+          supplied through :term:`input_fulljones_h5parm`, the averaged time
+          slots and channels must also divide the time and frequency spacing of
+          the solutions in the file. If that spacing is not a whole number of
+          time slots or channels of the input data, the data are not averaged
+          in that dimension;
+        - the number of channels in the input data is a whole number multiple of
+          the number of channels averaged together, and the averaging is no
+          longer than the observation. If the channels of the input data are not
+          evenly spaced or do not all have the same width, the data are not
+          averaged in frequency.
+
+        Solution intervals that share no common factor can therefore prevent
+        averaging altogether. The averaging is done before any other step of the
+        calibration, so image-based prediction (see :term:`use_image_based_predict`)
+        and baseline-dependent averaging (see
+        :term:`bda_timebase <bda_timebase (calibration)>`) work on the averaged
+        data. If :term:`correct_time_frequency_smearing
+        <correct_time_frequency_smearing (calibration)>` is enabled, the model
+        visibilities predicted from the sky model include the smearing caused by
+        the averaging. Image-based prediction does not correct for smearing.
+
+        .. note::
+
+            The visibilities are not averaged:
+
+            - when :term:`use_wsclean_predict` is enabled, since DP3 cannot
+              average the model data predicted by WSClean (a warning is logged);
+            - for direction-independent calibration, which solves against model
+              visibilities that were predicted beforehand;
+            - for the generation of screens (see :term:`dde_mode`), which does
+              not use the DP3 calibration steps.
+
+    max_peak_smearing (calibration)
+        Maximum desired reduction in the peak flux density of the calibrator farthest
+        from the phase center due to bandwidth smearing (at the mean observing frequency) and
+        time smearing (default = 0.15 = 15% reduction in peak flux), when
+        :term:`average_visibilities <average_visibilities (calibration)>` is
+        enabled. Higher values result in shorter run times but more smearing of
+        the calibrators away from the phase center. The value must be at least 0
+        and less than 1.
+
 .. _parset_imaging_options:
 
 ``[imaging]``
@@ -550,10 +625,14 @@ The available options are described below under their respective sections.
         input observations have different stations, as they cannot then be concatenated
         in time.
 
-    average_visibilities
+    average_visibilities (imaging)
         Perform averaging of the input visibilities for imaging (default = ``True``),
         determined by the maximum allowed before smearing effects become important (see
-        :term:`max_peak_smearing`).
+        :term:`max_peak_smearing <max_peak_smearing (imaging)>`). The averaging
+        steps are the largest whole numbers of time slots and channels for which
+        the time and bandwidth smearing stay within the limit. The number of
+        channels averaged together must also divide the number of channels in
+        the input data.
 
         .. note::
 
@@ -723,12 +802,15 @@ The available options are described below under their respective sections.
     sector_width_dec_deg_list
         List of image  widths, in degrees (default = ``[]``).
 
-    max_peak_smearing
-        Max desired peak flux density reduction at center of the image edges due to
-        bandwidth smearing (at the mean frequency) and time smearing (default = 0.15 = 15%
-        reduction in peak flux). Higher values result in shorter run times but more
-        smearing away from the image centers. Note this option is not considered if
-        :term:`average_visibilities` = ``False``.
+    max_peak_smearing (imaging)
+        Max desired peak flux density reduction at the middle of the image edges
+        farthest from the image center due to bandwidth smearing (at the mean
+        observing frequency) and time smearing (default = 0.15 = 15% reduction
+        in peak flux). Higher values result in shorter run times but more
+        smearing away from the image center. The averaging steps are rounded
+        down, so the reduction does not exceed this value. The value must be at
+        least 0 and less than 1. Note this option is not considered if
+        :term:`average_visibilities <average_visibilities (imaging)>` = ``False``.
 
     correct_time_frequency_smearing (imaging)
         Correct for time and frequency smearing during imaging (default =
@@ -852,13 +934,22 @@ for how these options are used.
 
         The estimate uses decimal GB and a conservative current DP3 peak-memory model
         of 80 bytes per visibility sample. It includes the original data buffer,
-        visibility copies, weights, and weighted data, and uses the unaveraged channel
-        count because calibration BDA is baseline-dependent. By default, Rapthor logs
-        likely out-of-memory configurations but continues processing.
+        visibility copies, weights, and weighted data. When the visibilities are
+        averaged before the direction-dependent solves (see
+        :term:`average_visibilities <average_visibilities (calibration)>`), the
+        check before each calibration cycle uses the averaged number of channels
+        and time slots. The preflight check runs before the averaging is known, so
+        it uses the unaveraged data. Baseline-dependent averaging is not taken into
+        account. By default, Rapthor logs likely out-of-memory configurations but
+        continues processing.
 
-        The estimated peak memory is calculated as follows::
+        The estimated peak memory is calculated as follows, where ``timestep``
+        and ``freqstep`` are the averaging steps in time slots and channels (1
+        when the data are not averaged)::
 
             baselines = nstations * (nstations + 1) // 2
+            channels = nchannels // freqstep
+            sampling_interval_seconds = time_per_sample_seconds * timestep
             time_steps = ceil(solution_interval_seconds / sampling_interval_seconds)
             samples = baselines * channels * time_steps * (directions + 1)
 

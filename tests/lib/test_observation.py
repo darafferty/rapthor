@@ -3,6 +3,7 @@ Test cases for the `rapthor.lib.observation` module.
 """
 
 import math
+import warnings
 from logging import Logger
 from unittest import mock
 
@@ -12,6 +13,10 @@ import pytest
 
 from rapthor.execution.pipeline.lifecycle import chunk_observations
 from rapthor.lib.observation import Observation
+
+# Time and channel widths of the test MS, for parametrizations that need them
+TIMEPERSAMPLE = 10.0139008
+CHANNELWIDTH = 24414.0625
 
 
 @pytest.fixture
@@ -382,6 +387,266 @@ class TestObservation:
         assert params["fast_smoothnessreffrequency"] == [fast_reference_frequency]
         assert params["medium_smoothnessreffrequency"] == [medium_reference_frequency]
 
+    @staticmethod
+    def set_averaging_test_parameters(
+        observation,
+        calibration_parset,
+        *,
+        timesteps,
+        freqsteps,
+        calibrator_fluxes=(1.0,),
+        dd_interval_factor=1,
+    ):
+        """Set the solution intervals in time slots and channels.
+
+        The full-Jones intervals default to 1 time slot and 1 channel.
+        """
+        settings = calibration_parset["calibration_specific"]
+        settings.update(
+            {
+                "average_visibilities": True,
+                "max_peak_smearing": 0.15,
+                "dd_interval_factor": dd_interval_factor,
+            }
+        )
+        for solve_type in ["fast", "medium", "slow", "fulljones"]:
+            settings[f"{solve_type}_freqstep_hz"] = (
+                freqsteps.get(solve_type, 1) * observation.channelwidth
+            )
+        calibration_parset["imaging_specific"] = {"cellsize_arcsec": 1.5}
+        observation.set_calibration_parameters(
+            calibration_parset,
+            -1,  # not used, since chunk_by_time is False
+            list(calibrator_fluxes),
+            timesteps["fast"] * observation.timepersample,
+            timesteps["medium"] * observation.timepersample,
+            timesteps["slow"] * observation.timepersample,
+            timesteps.get("fulljones", 1) * observation.timepersample,
+            target_flux=min(calibrator_fluxes),
+        )
+
+    def test_set_calibration_averaging_parameters_disabled(self, observation, calibration_parset):
+        """Without average_visibilities, the data are not averaged before calibration."""
+        steps = {"fast": 6, "medium": 6, "slow": 6}
+        freqsteps = {"fast": 8, "medium": 8, "slow": 8}
+        self.set_averaging_test_parameters(
+            observation, calibration_parset, timesteps=steps, freqsteps=freqsteps
+        )
+        calibration_parset["calibration_specific"]["average_visibilities"] = False
+
+        observation.set_calibration_averaging_parameters(
+            calibration_parset, 0.3, ["fast", "medium", "slow"]
+        )
+
+        assert observation.parameters["calibration_timestep"] == [1]
+        assert observation.parameters["calibration_freqstep"] == [1]
+
+    @pytest.mark.parametrize(
+        "calibration_radius, expected_timestep, expected_freqstep",
+        [
+            # Smearing allows 3.3 time slots and 14 channels; the solution
+            # intervals allow at most 8 channels.
+            pytest.param(0.3, 3, 8, id="time-smearing-limited"),
+            # Smearing allows 1.4 time slots and 5.9 channels; 5 channels would
+            # not divide the 8 channels of the data and solution intervals.
+            pytest.param(0.7, 1, 4, id="frequency-smearing-limited"),
+            # A single calibrator at the phase center gives no smearing limit.
+            pytest.param(0.0, 6, 8, id="calibrator-at-phase-center"),
+        ],
+    )
+    def test_set_calibration_averaging_parameters_limits_smearing(
+        self,
+        observation,
+        calibration_parset,
+        calibration_radius,
+        expected_timestep,
+        expected_freqstep,
+    ):
+        """The averaging is as large as the smearing at the farthest calibrator allows."""
+        steps = {"fast": 6, "medium": 6, "slow": 6}
+        freqsteps = {"fast": 8, "medium": 8, "slow": 8}
+        self.set_averaging_test_parameters(
+            observation, calibration_parset, timesteps=steps, freqsteps=freqsteps
+        )
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # e.g. a division by zero at radius 0
+            observation.set_calibration_averaging_parameters(
+                calibration_parset, calibration_radius, ["fast", "medium", "slow"]
+            )
+
+        assert observation.parameters["calibration_timestep"] == [expected_timestep]
+        assert observation.parameters["calibration_freqstep"] == [expected_freqstep]
+
+    @pytest.mark.parametrize(
+        "solution_intervals, expected_timestep, expected_freqstep",
+        [
+            # Every averaged step must fit the 4 and 6 time slot and the 2 and 8
+            # channel solution intervals exactly.
+            pytest.param(["fast", "slow"], 2, 2, id="fast-and-slow"),
+            # Solves that are not done do not limit the averaging.
+            pytest.param(["slow"], 6, 8, id="slow-only"),
+            # Applied full-Jones solutions have 1 time slot and 1 channel intervals.
+            pytest.param(["slow", "fulljones"], 1, 1, id="fulljones"),
+        ],
+    )
+    def test_set_calibration_averaging_parameters_fits_solution_intervals(
+        self,
+        observation,
+        calibration_parset,
+        solution_intervals,
+        expected_timestep,
+        expected_freqstep,
+    ):
+        """The averaging divides the solution interval of every solve that is done."""
+        self.set_averaging_test_parameters(
+            observation,
+            calibration_parset,
+            timesteps={"fast": 4, "medium": 5, "slow": 6},
+            freqsteps={"fast": 2, "medium": 1, "slow": 8},
+        )
+
+        # A radius of 0.05 degrees allows 12 time slots and 82 channels.
+        observation.set_calibration_averaging_parameters(
+            calibration_parset, 0.05, solution_intervals
+        )
+
+        assert observation.parameters["calibration_timestep"] == [expected_timestep]
+        assert observation.parameters["calibration_freqstep"] == [expected_freqstep]
+
+    def test_set_calibration_averaging_parameters_fits_the_observation(
+        self, observation, calibration_parset
+    ):
+        """The averaging never exceeds the 6 time slots of the observation."""
+        self.set_averaging_test_parameters(
+            observation,
+            calibration_parset,
+            timesteps={"fast": 10, "medium": 10, "slow": 10},
+            freqsteps={"fast": 8, "medium": 8, "slow": 8},
+        )
+
+        # A radius of 0.05 degrees allows 12 time slots, so 10 would be chosen
+        observation.set_calibration_averaging_parameters(
+            calibration_parset, 0.05, ["fast", "medium", "slow"]
+        )
+
+        assert observation.parameters["calibration_timestep"] == [5]
+
+    def test_set_calibration_averaging_parameters_keeps_irregular_channels(
+        self, observation, calibration_parset
+    ):
+        """Irregular channels are not averaged, as the first channel may be the narrowest."""
+        self.set_averaging_test_parameters(
+            observation,
+            calibration_parset,
+            timesteps={"fast": 6, "medium": 6, "slow": 6},
+            freqsteps={"fast": 8, "medium": 8, "slow": 8},
+        )
+        observation.channels_are_regular = False
+
+        # A radius of 0.05 degrees allows 12 time slots and 82 channels
+        observation.set_calibration_averaging_parameters(
+            calibration_parset, 0.05, ["fast", "medium", "slow"]
+        )
+
+        assert observation.parameters["calibration_timestep"] == [6]
+        assert observation.parameters["calibration_freqstep"] == [1]
+
+    def test_set_calibration_averaging_parameters_limits_bda_channels(
+        self, observation, calibration_parset
+    ):
+        """BDA cannot keep more channels than the averaged data have."""
+        self.set_averaging_test_parameters(
+            observation,
+            calibration_parset,
+            timesteps={"fast": 6, "medium": 6, "slow": 6},
+            freqsteps={"fast": 1, "medium": 8, "slow": 8},
+        )
+        # The 1-channel fast interval keeps all 8 channels in BDA
+        assert observation.parameters["bda_minchannels"] == [8]
+
+        observation.set_calibration_averaging_parameters(calibration_parset, 0.05, ["medium"])
+
+        assert observation.parameters["calibration_freqstep"] == [8]
+        assert observation.parameters["bda_minchannels"] == [1]
+
+    def test_set_calibration_averaging_parameters_fits_direction_dependent_intervals(
+        self, observation, calibration_parset
+    ):
+        """The averaging divides the shorter intervals of bright calibrators."""
+        self.set_averaging_test_parameters(
+            observation,
+            calibration_parset,
+            timesteps={"fast": 3, "medium": 3, "slow": 3},
+            freqsteps={"fast": 8, "medium": 8, "slow": 8},
+            calibrator_fluxes=(1.0, 2.0),
+            dd_interval_factor=2,
+        )
+        # The 6 time slot interval has 2 solutions for the bright calibrator.
+        assert observation.parameters["solint_fast_timestep"] == [6]
+        assert observation.parameters["fast_solutions_per_direction"] == [[1, 2]]
+
+        observation.set_calibration_averaging_parameters(calibration_parset, 0.05, ["fast"])
+
+        assert observation.parameters["calibration_timestep"] == [3]
+
+    @pytest.mark.parametrize(
+        "applied_solution_spacings, expected_timestep, expected_freqstep",
+        [
+            # The planned intervals alone allow 6 time slots (the observation) and
+            # 8 channels.
+            pytest.param([], 6, 8, id="no-supplied-solutions"),
+            # The averaged time slots must divide the 4 time slots of the supplied
+            # solutions, even though the planned full-Jones interval is 60.
+            pytest.param([(4 * TIMEPERSAMPLE, None)], 4, 8, id="whole-time-slots"),
+            pytest.param(
+                [(4 * TIMEPERSAMPLE * (1 + 1e-4), None)], 4, 8, id="nearly-whole-time-slots"
+            ),
+            # A spacing that is not a whole number of time slots or channels
+            # disables the averaging in that dimension.
+            pytest.param([(2.5 * TIMEPERSAMPLE, None)], 1, 8, id="fraction-of-a-time-slot"),
+            pytest.param([(None, 2 * CHANNELWIDTH)], 6, 2, id="whole-channels"),
+            # No averaged channel fits both the 3-channel grid and the 8 channels
+            # of the data.
+            pytest.param([(None, 3 * CHANNELWIDTH)], 6, 1, id="three-channel-grid"),
+            pytest.param([(None, 2.5 * CHANNELWIDTH)], 6, 1, id="fraction-of-a-channel"),
+            pytest.param(
+                [(2 * TIMEPERSAMPLE, 4 * CHANNELWIDTH), (3 * TIMEPERSAMPLE, 2 * CHANNELWIDTH)],
+                1,
+                2,
+                id="two-files",
+            ),
+        ],
+    )
+    def test_set_calibration_averaging_parameters_fits_supplied_solutions(
+        self,
+        observation,
+        calibration_parset,
+        applied_solution_spacings,
+        expected_timestep,
+        expected_freqstep,
+    ):
+        """The averaging divides the actual grid of supplied (pre-applied) solutions."""
+        self.set_averaging_test_parameters(
+            observation,
+            calibration_parset,
+            timesteps={"fast": 12, "medium": 12, "slow": 12, "fulljones": 60},
+            freqsteps={"fast": 8, "medium": 8, "slow": 8, "fulljones": 8},
+        )
+        assert np.isclose(observation.timepersample, TIMEPERSAMPLE)
+        assert np.isclose(observation.channelwidth, CHANNELWIDTH)
+
+        # A radius of 0.05 degrees allows 12 time slots and 82 channels.
+        observation.set_calibration_averaging_parameters(
+            calibration_parset,
+            0.05,
+            ["fast", "fulljones"],
+            applied_solution_spacings=applied_solution_spacings,
+        )
+
+        assert observation.parameters["calibration_timestep"] == [expected_timestep]
+        assert observation.parameters["calibration_freqstep"] == [expected_freqstep]
+
     def test_set_prediction_parameters(self, observation, test_ms):
         observation.set_prediction_parameters("sector_1", ["patch_a", "patch_b"])
 
@@ -397,7 +662,7 @@ class TestObservation:
 
     @pytest.mark.parametrize(
         "preapply_dd_solutions, expected_image_timestep, expected_image_freqstep",
-        [(False, 2, 1), (True, 3, 8)],
+        [(False, 2, 1), (True, 2, 8)],
     )
     def test_set_imaging_parameters(
         self,
@@ -416,8 +681,10 @@ class TestObservation:
             width_dec=0.8,
             # Without preapplied DD solutions, imaging must preserve the fast-solve
             # cadence so solutions can still be applied accurately. That caps the
-            # image timestep at 20 s / 10.0139008 s ~= 2 slots. With preapplied DD
-            # solutions, the smearing limit is the active constraint, giving 3 slots.
+            # image timestep at the solution interval of 20 s / 10.0139008 s =
+            # 1.997, which the solves round to 2 slots. With preapplied DD
+            # solutions, the smearing limit of 27.0 s is the active constraint,
+            # which is rounded down to 2 slots.
             min_solve_timestep=20.0,
             min_solve_timestep_short_baselines=60.0,
             min_solve_freqstep=observation.channelwidth,
@@ -458,6 +725,73 @@ class TestObservation:
         maxinterval = observation.parameters["image_bda_maxinterval"]
         assert math.floor(maxinterval / observation.timepersample) == time_slots
 
+    def test_set_imaging_parameters_rounds_the_averaging_steps_down(self, observation):
+        """The averaging steps never exceed the widths allowed by the smearing limit."""
+        # At 150 MHz, 1.5 degrees from the center, with 1.5 arcsec pixels and 15%
+        # smearing, the targets are 75.4 kHz and 6.7 s. The nearest steps of 2
+        # channels (97.7 kHz) and 3 time slots (6 s) would smear the peak by 18%
+        observation.referencefreq = 150e6
+        observation.channelwidth = 48828.125
+        observation.numchannels = 40
+        observation.timepersample = 2.0
+        observation.numsamples = 1800
+        max_peak_smearing = 0.15
+        cellsize_arcsec = 1.5
+        radius_deg = 1.5
+
+        observation.set_imaging_parameters(
+            sector_name="sector_1",
+            cellsize_arcsec=cellsize_arcsec,
+            max_peak_smearing=max_peak_smearing,
+            width_ra=2 * radius_deg,
+            width_dec=2 * radius_deg,
+            min_solve_timestep=1e9,
+            min_solve_timestep_short_baselines=1e9,
+            min_solve_freqstep=1e9,
+            min_solve_freqstep_short_baselines=1e9,
+            preapply_dd_solutions=True,
+        )
+
+        freqstep = observation.parameters["image_freqstep"]
+        timestep = observation.parameters["image_timestep"]
+        assert (freqstep, timestep) == (1, 3)
+        # Each of time and bandwidth smearing gets half of the allowed reduction
+        reduction_factor = np.sqrt(1.0 - max_peak_smearing)
+        resolution = 3.0 * cellsize_arcsec / 3600.0
+        assert (
+            observation.get_bandwidth_smearing_factor(
+                observation.referencefreq,
+                freqstep * observation.channelwidth,
+                radius_deg,
+                resolution,
+            )
+            >= reduction_factor
+        )
+        assert timestep * observation.timepersample <= observation.get_target_timewidth(
+            radius_deg, resolution, reduction_factor
+        )
+
+    def test_get_target_averaging_widths_splits_smearing(self, observation):
+        """Time and bandwidth smearing each get half of the allowed peak reduction."""
+        delta_theta = 0.6
+        resolution = 3.0 * 3.0 / 3600.0  # three 3-arcsec pixels across the beam
+        reduction_factor = np.sqrt(1.0 - 0.1)
+
+        timewidth, bandwidth = observation.get_target_averaging_widths(delta_theta, 3.0, 0.1)
+
+        assert timewidth == pytest.approx(
+            observation.get_target_timewidth(delta_theta, resolution, reduction_factor)
+        )
+        assert bandwidth == pytest.approx(
+            observation.get_target_bandwidth(
+                observation.referencefreq, delta_theta, resolution, reduction_factor
+            )
+        )
+
+    def test_get_target_averaging_widths_caps_small_fields(self, observation):
+        """Very small fields are capped at 120 s and 2 MHz of averaging."""
+        assert observation.get_target_averaging_widths(1e-4, 3.0, 0.1) == (120, 2e6)
+
     @pytest.mark.parametrize(
         "freqstep, expected",
         [(1, 1), (2, 2), (3, 4), (5, 4), (6, 8), (7, 8), (8, 8), (9, 8)],
@@ -495,28 +829,36 @@ class TestObservation:
             expected_reduction_factor,
         )
 
-    def test_get_target_bandwidth(self, observation):
-        """The target bandwidth is the first 10% step below the requested reduction."""
-        freq = 150.0
-        delta_theta = 1.0
-        resolution = 0.01
-        reduction_factor = 0.9
-
+    @pytest.mark.parametrize(
+        "freq, delta_theta, resolution, reduction_factor",
+        [
+            pytest.param(150.0, 1.0, 0.01, 0.9, id="generic"),
+            # HBA at 1, 1.5 and 2.5 degrees with 1.5-arcsec pixels: the widths
+            # (about 114, 76 and 45 kHz) are below 0.1% of the frequency
+            pytest.param(150e6, 1.0, 4.5 / 3600, np.sqrt(0.85), id="hba-1deg"),
+            pytest.param(150e6, 1.5, 4.5 / 3600, np.sqrt(0.85), id="hba-1.5deg"),
+            pytest.param(150e6, 2.5, 4.5 / 3600, np.sqrt(0.85), id="hba-2.5deg"),
+        ],
+    )
+    def test_get_target_bandwidth(
+        self, observation, freq, delta_theta, resolution, reduction_factor
+    ):
+        """The target bandwidth is the widest that gives the requested reduction."""
         target_bandwidth = observation.get_target_bandwidth(
             freq, delta_theta, resolution, reduction_factor
         )
-        previous_step = target_bandwidth / 1.1
 
-        assert (
-            observation.get_bandwidth_smearing_factor(
-                freq, target_bandwidth, delta_theta, resolution
-            )
-            <= reduction_factor
+        reduction = observation.get_bandwidth_smearing_factor(
+            freq, target_bandwidth, delta_theta, resolution
         )
-        assert (
-            observation.get_bandwidth_smearing_factor(freq, previous_step, delta_theta, resolution)
-            > reduction_factor
-        )
+        assert reduction >= reduction_factor
+        assert reduction == pytest.approx(reduction_factor, rel=1e-6)
+
+    def test_get_target_bandwidth_at_one_degree_for_hba(self, observation):
+        """The smearing limit at 1 degree is about 114 kHz at 150 MHz."""
+        target_bandwidth = observation.get_target_bandwidth(150e6, 1.0, 4.5 / 3600, np.sqrt(0.85))
+
+        assert target_bandwidth == pytest.approx(114e3, rel=0.01)
 
     @pytest.mark.parametrize(
         "solints_seconds, solve_max_factor, expected_max",

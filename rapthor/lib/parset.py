@@ -289,6 +289,13 @@ class Parset:
                     f"The option {opt!r} must be one of {', '.join(map(repr, valid_values))}"
                 )
 
+        max_peak_smearing = options["max_peak_smearing"]
+        if not 0.0 <= max_peak_smearing < 1.0:
+            raise ValueError(
+                "The max_peak_smearing parameter in the [calibration] section is "
+                f"{max_peak_smearing}; it must be >= 0 and < 1"
+            )
+
         dd_smoothness_factor = options["dd_smoothness_factor"]
         if dd_smoothness_factor < 1:
             raise ValueError(
@@ -370,6 +377,13 @@ class Parset:
 
         if len(options["dd_psf_grid"]) != 2:
             raise ValueError("The option 'dd_psf_grid' must be a list of length 2 (e.g. '[3, 3]')")
+
+        max_peak_smearing = options["max_peak_smearing"]
+        if not 0.0 <= max_peak_smearing < 1.0:
+            raise ValueError(
+                "The max_peak_smearing parameter in the [imaging] section is "
+                f"{max_peak_smearing}; it must be >= 0 and < 1"
+            )
 
         if (
             settings["imaging"]["correct_time_frequency_smearing"]
