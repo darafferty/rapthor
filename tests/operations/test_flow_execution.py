@@ -109,6 +109,17 @@ def test_operation_records_the_data_it_processed(tmp_path, caplog):
     assert "Processed 2.0 min of data (20% of the observations) in 2 chunks" in caplog.text
 
 
+def test_operation_records_the_data_once_when_resumed_after_recording(tmp_path):
+    """A resumed run records a done operation only if the run before it did not."""
+    operation = _DataOperation(_data_field(tmp_path), name="calibrate", index=2)
+    data_log = tmp_path / "working" / "logs" / "data.jsonl"
+
+    operation.record_completed_run()
+    operation.record_completed_run()
+
+    assert len(data_log.read_text().splitlines()) == 1
+
+
 def test_operation_logs_but_does_not_record_the_data_without_command_logs(tmp_path, caplog):
     field = _data_field(tmp_path, prefect_log_commands=False)
     operation = _DataOperation(field, name="image", index=1)

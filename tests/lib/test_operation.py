@@ -208,10 +208,13 @@ def test_run_reuses_outputs_when_done(tmp_path, has_pipeline_outputs):
 
     operation.run()
 
+    # A done operation is recorded again, in case a stopped run did not record it
+    # (recording is safe to repeat)
     assert operation.calls == [
         "set_parset_parameters",
         "set_input_parameters",
         "finalize",
+        "record_completed_run",
     ]
     assert operation.outputs == persisted_outputs
     assert json.loads(Path(operation.outputs_file).read_text()) == persisted_outputs

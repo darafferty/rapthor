@@ -38,7 +38,7 @@ def test_data_log_record_sums_the_chunks():
 def test_write_data_log_record_appends_to_the_run_logs(tmp_path):
     pipeline_dir = tmp_path / "pipelines" / "image_1"
     pipeline_dir.mkdir(parents=True)
-    first = data_log_record("image_1", [_chunk("a.ms", 4, 24)], 32.0, 1)
+    first = data_log_record("calibrate_1", [_chunk("a.ms", 4, 24)], 32.0, 1)
     second = data_log_record("image_1", [_chunk("a.ms", 4, 24)], 32.0, 1)
 
     write_data_log_record(pipeline_dir, first)
@@ -53,3 +53,34 @@ def test_write_data_log_record_needs_a_pipeline_working_directory(tmp_path):
     record = data_log_record("image_1", [_chunk("a.ms", 4, 24)], 32.0, 1)
 
     assert write_data_log_record(tmp_path / "image_1", record) is None
+
+
+def test_write_data_log_record_records_each_operation_once(tmp_path):
+    """A resumed run records the operations it skips, without duplicating any."""
+    pipeline_dir = tmp_path / "pipelines" / "image_1"
+    pipeline_dir.mkdir(parents=True)
+    record = data_log_record("image_1", [_chunk("a.ms", 4, 24)], 32.0, 1)
+
+    write_data_log_record(pipeline_dir, record)
+    log_path = write_data_log_record(pipeline_dir, {**record, "timestamp": "later"})
+
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line) for line in lines] == [record]
+
+
+def test_write_data_log_record_follows_a_partly_written_record(tmp_path):
+    """A run stopped while writing a record leaves it partly written: it is not
+    taken as a record, and the next record starts on a line of its own."""
+    pipeline_dir = tmp_path / "pipelines" / "image_1"
+    pipeline_dir.mkdir(parents=True)
+    record = data_log_record("image_1", [_chunk("a.ms", 4, 24)], 32.0, 1)
+    log_path = tmp_path / "logs" / "data.jsonl"
+    log_path.parent.mkdir()
+    partly_written = json.dumps(record, sort_keys=True)[:40]
+    log_path.write_text(partly_written, encoding="utf-8")
+
+    write_data_log_record(pipeline_dir, record)
+
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == partly_written
+    assert [json.loads(line) for line in lines[1:]] == [record]
