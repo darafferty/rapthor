@@ -213,9 +213,8 @@ def run_pipeline(
             tar.add(output_path, arcname=output_type)
 
         # Copy the new tar file to shared_dir
-        shutil.copy2(tar_path, shared_dir)
-        output_tar_path = shared_dir / tar_path.name
-        primary_output_data.append(str(output_tar_path))
+        output_tar_path = shutil.copy2(tar_path, shared_dir)
+        primary_output_data.append(output_tar_path)
 
     for output_type, output_path in ancillary_outputs.items():
         # Tar the directory
@@ -224,8 +223,7 @@ def run_pipeline(
             tar.add(output_path, arcname=output_type)
 
         # Copy the new tar file to shared_dir
-        shutil.copy2(tar_path, shared_dir)
-        output_tar_path = shared_dir / tar_path.name
+        output_tar_path = shutil.copy2(tar_path, shared_dir)
         ancillary_output_data.append(output_tar_path)
 
     return primary_output_data, ancillary_output_data
@@ -234,7 +232,7 @@ def run_pipeline(
 def create_dataproduct_structure(key, location):
     """Create the required json output structure for a single dataproduct (filename)"""
 
-    filename = os.path.basename(location)
+    filename = location.name
     structure = {
         "path": key,
         "metadata": {
@@ -279,7 +277,7 @@ def create_dataproduct_structure(key, location):
 
 def create_location_structure(location, i):
     """Create the required json output structure for a single dataproduct (location)"""
-    filename = os.path.basename(location)
+    filename = location.name
 
     structure = {
         "size": os.path.getsize(location),
@@ -295,7 +293,7 @@ def create_location_structure(location, i):
 
 def create_ancillary_structure(location, i):
     """Encapsulate the ancillary file in its required json structure"""
-    filename = os.path.basename(location)
+    filename = location.name
 
     structure = {
         "location": location,
