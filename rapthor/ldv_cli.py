@@ -1,22 +1,38 @@
-"""Command-line entry point for the LDV executer service."""
+"""Command-line entry point for the LDV executer service wrapper for Rapthor."""
 
 from __future__ import annotations
 
 import json
+import optparse
 import os
 import shutil
+import subprocess
 import sys
 import tarfile
+from collections.abc import Sequence
 from pathlib import Path
-
-from rapthor.cli import _run_pipeline
+from typing import Any
 
 ALLOWED_RAPTHOR_SECTIONS = ["global", "calibration", "imaging", "cluster"]
 
 
-def parse_inputs(input_file: str, error_file: str):
-    """Parse input JSON file and return working directory and inputs as a dict"""
-    shared_dir = Path(input_file).parent
+def parse_inputs(input_file: Path, error_file: Path) -> (Path, dict[str, Any]):
+    """
+    Parse input JSON file and return working directory and inputs as a dict
+
+    Parameters
+    ----------
+    input_file : Path
+        Filename of JSON file with input parameters
+    error_file : Path
+        Filename of file to which error messages are written
+
+    Returns
+    -------
+    shared_dir, inputs : Path, dict
+        The path of the shared working directory and the inputs dict
+    """
+    shared_dir = input_file.parent
     try:
         # Read input file as json
         with open(input_file, "r") as file:
@@ -29,9 +45,10 @@ def parse_inputs(input_file: str, error_file: str):
         with open(error_file, "w") as f:
             f.write(f"Error: {str(e)}")
         print(f"Error occurred: {str(e)}", file=sys.stderr)
+        raise
 
 
-def untar_input_dataproducts(input_data: list, tmp_dir: Path) -> None:
+def untar_input_dataproducts(input_data: Sequence[str], tmp_dir: Path) -> None:
     """Untar input data products"""
     os.makedirs(tmp_dir, exist_ok=True)
 
@@ -39,18 +56,57 @@ def untar_input_dataproducts(input_data: list, tmp_dir: Path) -> None:
     for item in input_data:
         # Check if the item is a tar file
         if item.endswith(".tar"):
-            # Open the tar file and extract its contents to 'out'
+            # Open the tar file and extract its contents
             with tarfile.open(item, "r") as tar:
                 tar.extractall(path=tmp_dir)
         else:
-            # Copy the file to the 'out' directory
+            # Copy the file to the temp directory
             shutil.copy2(item, tmp_dir)
 
 
-def make_rapthor_parset(inputs: dict, tmp_dir: Path, error_file: Path) -> Path:
-    """Make a Rapthor-compatible JSON parset file from the inputs"""
-    rapthor_inputs = inputs.copy()
+def copy_prefetched_skymodels(inputs: dict[str, Any], tmp_dir: Path) -> dict[str, Any]:
+    """Copy prefetched sky models to the temp dir and return dict with entries"""
+    # Set the various parameters for input sky models needed when run without internet
+    # access (see rapthor/execution/image/catalog_preparation.py)
+    skymodel_inputs = {"imaging": {}}
+    if inputs.get("photometry_skymodel"):
+        skymodel_inputs["imaging"]["photometry_skymodel"] = shutil.copy2(
+            inputs.get("photometry_skymodel"), tmp_dir
+        )
+    else:
+        raise ValueError("Photometry sky model was not provided")
+    if inputs.get("astrometry_skymodel"):
+        skymodel_inputs["imaging"]["astrometry_skymodel"] = shutil.copy2(
+            inputs.get("astrometry_skymodel"), tmp_dir
+        )
+    else:
+        raise ValueError("Astrometry sky model was not provided")
+    if inputs.get("normalization_skymodels") and inputs.get("normalization_reference_frequencies"):
+        if not isinstance(
+            inputs.get("normalization_reference_frequencies"), list
+        ) or not isinstance(inputs.get("normalization_skymodels"), list):
+            raise ValueError("Normalization sky models and frequencies must be lists")
+        copied_models = []
+        for model in inputs.get("normalization_skymodels"):
+            copied_models.append(shutil.copy2(model, tmp_dir))
+        skymodel_inputs["imaging"]["normalization_skymodels"] = copied_models
+        skymodel_inputs["imaging"]["normalization_reference_frequencies"] = inputs.get(
+            "normalization_reference_frequencies"
+        )
+    else:
+        raise ValueError("Normalization sky models and their frequencies were not provided")
 
+    return skymodel_inputs
+
+
+def make_rapthor_parset(inputs: dict[str, Any], tmp_dir: Path, error_file: Path) -> Path:
+    """Make a Rapthor-compatible JSON parset file from the inputs"""
+    if "settings" in inputs:
+        rapthor_inputs = inputs["settings"].copy()
+    else:
+        rapthor_inputs = inputs.copy()
+
+    # Remove any non-Rapthor entries
     for k, v in inputs.items():
         if k not in ALLOWED_RAPTHOR_SECTIONS:
             rapthor_inputs.pop(k)
@@ -60,6 +116,7 @@ def make_rapthor_parset(inputs: dict, tmp_dir: Path, error_file: Path) -> Path:
             with open(error_file, "w") as f:
                 f.write(f"Error: {error_msg}")
             print(f"Error occurred: {error_msg}", file=sys.stderr)
+            raise ValueError(error_msg)
 
     # Add any missing sections
     for section in ALLOWED_RAPTHOR_SECTIONS:
@@ -72,43 +129,65 @@ def make_rapthor_parset(inputs: dict, tmp_dir: Path, error_file: Path) -> Path:
     # Add path to working directory
     rapthor_inputs["global"]["dir_working"] = str(tmp_dir)
 
-    # allow_internet_access should always be false
+    # Add entries for prefetched sky models
     allow_internet_access = rapthor_inputs["cluster"].get("allow_internet_access", False)
     if not allow_internet_access:
-        # Set the various parameters for input sky models needed when run without internet
-        # access (see rapthor/execution/image/catalog_preparation.py)
-        rapthor_inputs["imaging"]["photometry_skymodel"] = inputs.get("photometry_skymodel", None)
-        rapthor_inputs["imaging"]["astrometry_skymodel"] = inputs.get("astrometry_skymodel", None)
-        rapthor_inputs["imaging"]["normalization_skymodels"] = [
-            ", ".join(inputs.get("normalization_skymodels", []))
-        ]
-        rapthor_inputs["imaging"]["normalization_reference_frequencies"] = [
-            ", ".join(inputs.get("normalization_reference_frequencies", []))
-        ]
+        try:
+            rapthor_inputs.update(copy_prefetched_skymodels(inputs, tmp_dir))
+        except ValueError as e:
+            # Log error to the error file
+            with open(error_file, "w") as f:
+                f.write(f"Error: {str(e)}")
+            print(f"Error occurred: {str(e)}", file=sys.stderr)
+            raise
 
-    rapthor_parset = tmp_dir / "inputs.json"
+    rapthor_parset = tmp_dir / "rapthor_inputs.json"
     with open(rapthor_parset, "w") as handle:
         json.dump(rapthor_inputs, handle)
 
     return rapthor_parset
 
 
-def get_final_cycle_number(working_dir: Path):
-    """Determines the final cycle number from the pipeline outputs"""
+def get_final_cycle_number(working_dir: Path) -> int:
+    """Returns the final cycle number, determined from the pipeline outputs"""
     image_dir = working_dir / "images"
     images = image_dir.glob("image_*")
     if images:
-        final_cycle_number = max([int(im.name.split("_")[1]) for im in images])
+        final_cycle_number = max([int(im.name.split("_")[-1]) for im in images])
         return final_cycle_number
     else:
         return None
 
 
 def run_pipeline(
-    parset_file: Path, shared_dir: Path, tmp_dir: Path, output_sas_id: str
-) -> (list, list):
+    parset_file: Path,
+    shared_dir: Path,
+    working_dir: Path,
+    error_file: Path,
+    singularity_file: Path,
+    output_sas_id: str,
+) -> (Sequence[Path], Sequence[Path]):
     """Run the Rapthor pipeline, tar the outputs, and return output filenames"""
-    _run_pipeline(parset_file, logging_level="debug")
+    # Build the command to run
+    command = [
+        "singularity",
+        "--bind",
+        str(working_dir),
+        str(singularity_file),
+        "rapthor",
+        "-v",
+        str(parset_file),
+    ]
+    print(command)
+
+    # Run the command
+    try:
+        subprocess.run(command, check=True)
+    except subprocess.CalledProcessError as e:
+        with open(error_file, "w") as f:
+            f.write(f"Error: {str(e)}")
+        print(f"Error occurred: {str(e)}", file=sys.stderr)
+        raise
 
     # Collect outputs
     final_cycle = get_final_cycle_number(tmp_dir)
@@ -229,7 +308,9 @@ def create_ancillary_structure(location, i):
     return structure
 
 
-def create_outputs_metadata(primary_output_data: list, ancillary_output_data: list) -> dict:
+def create_outputs_metadata(
+    primary_output_data: Sequence[Path], ancillary_output_data: Sequence[Path]
+) -> dict[str, str]:
     """Creates the required outputs json for Poppy, based on the tarred files."""
     outputs = {}
 
@@ -268,13 +349,13 @@ def create_outputs_metadata(primary_output_data: list, ancillary_output_data: li
     return outputs
 
 
-def write_outputs(output_file: str, outputs: str) -> None:
+def write_outputs(output_file: Path, outputs: str) -> None:
     """Write the outputs to the output JSON file"""
     with open(output_file, "w") as file:
         file.write(json.dumps(outputs, indent=4))
 
 
-def main(input_file: str, output_file: str, error_file: str) -> None:
+def main(input_file: Path, output_file: Path, error_file: Path, singularity_file: Path) -> None:
     """Set up the pipeline inputs, run the pipeline, and handle the outputs"""
     # Read the input parameters
     shared_dir, inputs = parse_inputs(input_file, error_file)
@@ -292,7 +373,7 @@ def main(input_file: str, output_file: str, error_file: str) -> None:
     # Run the pipeline
     output_sas_id = inputs.get("output_sas_id")
     primary_output_data, ancillary_output_data = run_pipeline(
-        rapthor_parset, shared_dir, tmp_dir, output_sas_id
+        rapthor_parset, shared_dir, tmp_dir, error_file, singularity_file, output_sas_id
     )
 
     # Cleanup - remove the tmp_dir
@@ -306,13 +387,23 @@ def main(input_file: str, output_file: str, error_file: str) -> None:
     write_outputs(output_file, outputs)
 
 
+def _build_parser() -> optparse.OptionParser:
+    parser = optparse.OptionParser(
+        prog="rapthor_ldv",
+    )
+    parser.add_option("--input", help="filename of input JSON file")
+    parser.add_option("--output", help="filename of output JSON file")
+    parser.add_option("--error", help="filename of output file with error messages")
+    parser.add_option("--singularity", help="filename of Singularity image")
+    return parser
+
+
 if __name__ == "__main__":
     """
     This (python) pipeline can be run with bash on a headnode, or as slurm job on processing nodes.
     """
     # Parse the input arguments
-    input_file = sys.argv[1]
-    output_file = sys.argv[2]
-    error_file = sys.argv[3]
+    parser = _build_parser()
+    options, args = parser.parse_args()
 
-    main(input_file, output_file, error_file)
+    main(Path(options.input), Path(options.output), Path(options.error), Path(options.singularity))
