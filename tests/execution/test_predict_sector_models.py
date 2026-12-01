@@ -75,6 +75,31 @@ def test_add_sector_models_sums_sector_model_data_into_model_column(test_ms, tmp
     assert np.allclose(_read_column(output_ms, "MODEL_DATA"), 5.0 + 0.0j)
 
 
+def test_add_sector_models_copies_the_input_column(test_ms, tmp_path, monkeypatch):
+    msin = _copy_ms(test_ms, tmp_path / "input.ms")
+    model = _copy_ms(test_ms, tmp_path / "input.ms.sector_1_modeldata")
+    _write_data_column(msin, 10.0 + 0.0j)
+    with pt.table(str(msin), readonly=False, ack=False) as table:
+        description = table.getcoldesc("DATA")
+        description["name"] = "CORRECTED_DATA"
+        table.addcols(description)
+        table.putcol("CORRECTED_DATA", np.full_like(table.getcol("DATA"), 7.0 + 0.0j))
+    _write_data_column(model, 2.0 + 0.0j)
+    monkeypatch.setattr(sector_model_addition, "get_nchunks", lambda *args, **kwargs: 1)
+
+    add_sector_models(
+        str(msin),
+        [str(model)],
+        msin_column="CORRECTED_DATA",
+        output_dir=str(tmp_path),
+    )
+
+    # The output holds the data of the input column in DATA, as the solves read DATA
+    output_ms = tmp_path / "input.ms.sector_1_di.ms"
+    assert np.allclose(_read_column(output_ms, "DATA"), 7.0 + 0.0j)
+    assert np.allclose(_read_column(output_ms, "MODEL_DATA"), 2.0 + 0.0j)
+
+
 def test_subtract_get_nchunks(test_ms):
     with (
         patch("psutil.virtual_memory") as mock_memory,
