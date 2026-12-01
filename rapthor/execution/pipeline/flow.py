@@ -336,7 +336,11 @@ def run_pipeline_steps(
         else:
             selfcal_state = None
 
-    field.selfcal_state = selfcal_state
+    if not final:
+        # The final cycles do not check convergence, so they keep the result of selfcal
+        # for the report
+        field.selfcal_state = selfcal_state
+        field.selfcal_cycle_number = cycle_number
     field.cycle_number = cycle_number
     return field
 
