@@ -305,8 +305,6 @@ class Predict(FlowOperation):
         Finalize this operation
         """
         if self.mode == "dd":
-            self.field.data_colname = "DATA"
-
             if self.field.peel_outliers:
                 self._handle_peeled_outliers()
 
@@ -331,6 +329,9 @@ class Predict(FlowOperation):
         # From now on, use imaged sources only in the sky models for selfcal, since
         # sources outside of imaged areas have been peeled
         self.field.imaged_sources_only = True
+
+        # The peeled data are written to DATA
+        self.field.data_colname = "DATA"
 
         for sector in self.field.sectors:
             for obs in sector.observations:
@@ -365,6 +366,8 @@ class Predict(FlowOperation):
                     )
                 else:
                     obs.ms_imaging_filename = obs.ms_filename
+        # The subtracted data are written to DATA
+        self.field.imaging_data_colname = "DATA" if use_subtracted else self.field.data_colname
 
     def _set_di_predict_filenames(self):
         """

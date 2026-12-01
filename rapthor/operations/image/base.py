@@ -381,6 +381,11 @@ class Image(FlowOperation):
             return [obs.ms_imaging_filename for obs in sector.observations]
         return sector.get_obs_parameters("ms_filename")
 
+    def _sector_observation_data_colname(self):
+        if self.do_predict:
+            return self.field.imaging_data_colname
+        return self.field.data_colname
+
     def _collect_sector_input_values(self):
         """Set per-sector imaging parameters and collect flow input lists."""
         values = {
@@ -544,7 +549,7 @@ class Image(FlowOperation):
             "obs_original_filename": [
                 DirectoryRecord(name).to_json() for name in sector_inputs["obs_original_filename"]
             ],
-            "data_colname": self.field.data_colname,
+            "data_colname": self._sector_observation_data_colname(),
             "prepare_filename": sector_inputs["prepare_filename"],
             "concat_filename": sector_inputs["concat_filename"],
             "residual_filename": sector_inputs["residual_filename"],
