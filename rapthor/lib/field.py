@@ -193,6 +193,7 @@ class Field(object):
         self.di_slow_gains_h5parm_filename = None
         self.calibration_diagnostics = []
         self.selfcal_state = None
+        self.selfcal_cycle_number = None
 
         # Set strategy parameter defaults
         self.fast_timestep_sec = 32.0

@@ -522,6 +522,29 @@ def test_run_pipeline_steps_stops_after_selfcal_converges():
     assert field.cycle_number == 1
 
 
+def test_run_pipeline_steps_final_cycles_keep_the_selfcal_result():
+    """The final cycles do not check convergence, so they keep the result of selfcal."""
+    field = RecordingField(selfcal_result=SelfcalState(converged=True))
+    steps = [
+        _single_step({"dd": ["fast_phase"]}, do_check=False),
+        _single_step({"dd": ["fast_phase"]}, do_check=True),
+    ]
+    run_pipeline_steps(field, steps, operation_factories=RECORDING_FACTORIES)
+
+    for final_cycle_number in (1, 2):
+        field.cycle_number += 1
+        run_pipeline_steps(
+            field,
+            [_single_step({"dd": ["fast_phase"]}, do_check=False)],
+            final_cycle_number=final_cycle_number,
+            operation_factories=RECORDING_FACTORIES,
+        )
+
+    assert field.selfcal_state.converged is True
+    assert field.selfcal_cycle_number == 2
+    assert field.cycle_number == 4
+
+
 @pytest.mark.parametrize(
     "selfcal_state, expected_flag",
     [

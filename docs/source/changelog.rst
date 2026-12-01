@@ -29,6 +29,12 @@ This release includes the following changes:
       in seconds. Earlier versions passed the number of time slots, which DP3
       took as seconds, so the short baselines were averaged over fewer time
       slots than intended.
+    - The selfcal summary in ``logs/diagnostics.txt`` now describes the result
+      of selfcal after a final cycle. Earlier versions reported that no selfcal
+      was done whenever a final cycle followed it. The summary also no longer
+      reports convergence when selfcal stopped at its last cycle without
+      converging, and gives the cycle in which selfcal stopped when the final
+      cycle is repeated.
 
 
 Version 3.0 (unreleased)
