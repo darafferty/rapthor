@@ -40,6 +40,14 @@ This release includes the following changes:
       dashboard and its run time is recorded in ``dir_working/logs/tasks.jsonl``.
     - Runs that use Prefect's temporary local API/server no longer log
       "Service 'EventsWorker' failed" errors.
+    - Calibration, prediction and imaging now always read the input data from
+      the column set by :term:`data_colname`, and read ``DATA`` only from the
+      data that Rapthor wrote. Earlier versions read the ``DATA`` column of the
+      input data after a direction-dependent prediction in the final cycles,
+      and in later selfcal cycles when the outliers were not peeled but the
+      prediction was needed for two or more imaging sectors, reweighting or
+      peeling of bright sources. The full-Jones calibration read the ``DATA``
+      column of the input data whenever the outliers were not peeled.
 
 
 Version 3.0 (unreleased)
