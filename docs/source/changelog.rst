@@ -40,6 +40,13 @@ This release includes the following changes:
       dashboard and its run time is recorded in ``dir_working/logs/tasks.jsonl``.
     - Runs that use Prefect's temporary local API/server no longer log
       "Service 'EventsWorker' failed" errors.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      model images now cover the outlier sources whenever they are included in
+      the calibration, such as in the first final cycle. Earlier versions
+      made the model images only as large as the imaging sectors after the
+      first cycle, so the outlier sources were left out of the model. The
+      model images also keep a pixel beyond the farthest source, which could
+      otherwise be left out, also in the first cycle.
 
 
 Version 3.0 (unreleased)

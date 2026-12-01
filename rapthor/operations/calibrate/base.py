@@ -10,6 +10,7 @@ import numpy as np
 
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
 from rapthor.execution.calibrate.flow import calibrate_flow
+from rapthor.execution.calibrate.prediction import covering_image_size
 from rapthor.lib import miscellaneous as misc
 from rapthor.lib.records import DirectoryRecord, FileRecord
 from rapthor.operations.calibrate.plan import (
@@ -862,17 +863,7 @@ class Calibrate(FlowOperation):
                 # Sky model generated externally. Use the cellsize defined for imaging and
                 # analyze the sky model to find its extent
                 cellsize = self.parset["imaging_specific"]["cellsize_arcsec"] / 3600  # deg/pixel
-                source_dict = {
-                    name: [ra, dec]
-                    for name, ra, dec in zip(
-                        skymodel.getColValues("Name"),
-                        skymodel.getColValues("RA"),
-                        skymodel.getColValues("Dec"),
-                    )
-                }
-                _, source_distances = self.field.get_source_distances(source_dict)  # deg
-                radius = int(np.max(source_distances) / cellsize)  # pixels
-                size = [radius * 2, radius * 2]  # pixels
+                size = covering_image_size(skymodel, center_coords, cellsize)  # pixels
         else:
             # Sky model generated in previous cycle's imaging step. Use the center and size
             # of the bounding box of all imaging sectors (note that this bounding box
@@ -883,9 +874,15 @@ class Calibrate(FlowOperation):
                 self.field.sector_bounds_mid_ra,
                 self.field.sector_bounds_mid_dec,
             ]  # deg
+            # The sky model can also hold sources outside of the imaging sectors (the
+            # outliers, restored when the data are used again from the start, as in the
+            # first final cycle), so widen the image to cover them
             size = [
-                int(self.field.sector_bounds_width_ra / cellsize),
-                int(self.field.sector_bounds_width_dec / cellsize),
+                max(int(bounds_width / cellsize), covering_size)
+                for bounds_width, covering_size in zip(
+                    [self.field.sector_bounds_width_ra, self.field.sector_bounds_width_dec],
+                    covering_image_size(skymodel, center_coords, cellsize),
+                )
             ]  # pixels
 
         # Convert RA and Dec to strings (required by WSClean)
