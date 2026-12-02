@@ -432,8 +432,8 @@ class TestPredict:
 
         if with_params:
             observation.parameters = {
-                "solint_fast_timestep": [2],
-                "solint_slow_freqstep_separate": [3],
+                "solint_fast_timestep": 2,
+                "solint_slow_freqstep_separate": 3,
             }
             observation.timepersample = 5
             observation.channelwidth = 7
@@ -453,10 +453,10 @@ class TestPredict:
         if mode == "dd":
             if with_params:
                 expected_sec = [
-                    observation.parameters["solint_fast_timestep"][0] * observation.timepersample
+                    observation.parameters["solint_fast_timestep"] * observation.timepersample
                 ]
                 expected_hz = [
-                    observation.parameters["solint_slow_freqstep_separate"][0]
+                    observation.parameters["solint_slow_freqstep_separate"]
                     * observation.channelwidth
                 ]
             else:

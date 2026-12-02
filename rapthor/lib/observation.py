@@ -278,19 +278,16 @@ class Observation(object):
 
         # Each observation is calibrated as one time chunk: observations are chunked
         # beforehand for multi-node runs and data fractions
-        self.ntimechunks = 1
         if self.antenna == "LBA":
             # For LBA, use the MS files with non-calibrator sources subtracted
-            self.parameters["timechunk_filename"] = [self.ms_predict_nc_filename] * self.ntimechunks
+            self.parameters["timechunk_filename"] = self.ms_predict_nc_filename
         else:
             # For other data, use the primary MS files
-            self.parameters["timechunk_filename"] = [self.ms_filename] * self.ntimechunks
-        self.parameters["predict_di_output_filename"] = [
-            self.ms_predict_di_filename
-        ] * self.ntimechunks
-        self.parameters["starttime"] = [misc.convert_mjd2mvt(self.starttime)]
+            self.parameters["timechunk_filename"] = self.ms_filename
+        self.parameters["predict_di_output_filename"] = self.ms_predict_di_filename
+        self.parameters["starttime"] = misc.convert_mjd2mvt(self.starttime)
         # Extend to the end of the observation (0 means to the end of the MS)
-        self.parameters["ntimes"] = [0 if self.goesto_endofms else self.numsamples]
+        self.parameters["ntimes"] = 0 if self.goesto_endofms else self.numsamples
 
         # Find solution intervals for fast-phase and gain solves.
         # The solve is split into time chunks instead of frequency chunks, since
@@ -317,18 +314,18 @@ class Observation(object):
         # to ensure that they match the smallest interval used in the solves (since
         # maxinterval cannot exceed solint in DP3 calibration)
         min_timestep = min(
-            self.parameters["solint_fast_timestep"][0],
-            self.parameters["solint_slow_timestep"][0],
+            self.parameters["solint_fast_timestep"],
+            self.parameters["solint_slow_timestep"],
         )
         bda_maxinterval = max(1.0, int(min_timestep / solve_max_factor) * self.timepersample)  # sec
-        self.parameters["bda_maxinterval"] = [bda_maxinterval] * self.ntimechunks
+        self.parameters["bda_maxinterval"] = bda_maxinterval
 
         min_freqstep = min(
-            self.parameters["solint_fast_freqstep"][0],
-            self.parameters["solint_slow_freqstep"][0],
+            self.parameters["solint_fast_freqstep"],
+            self.parameters["solint_slow_freqstep"],
         )
         bda_minchannels = max(1, int(self.numchannels / min_freqstep))  # channels
-        self.parameters["bda_minchannels"] = [bda_minchannels] * self.ntimechunks
+        self.parameters["bda_minchannels"] = bda_minchannels
 
         # Define the direction-dependent solution interval list for the fast and
         # slow solves (the full-Jones solve is direction-independent so is not included).
@@ -350,7 +347,7 @@ class Observation(object):
         else:
             smoothness_dd_factors = [1] * len(calibrator_fluxes)
         for solve_type in ["fast", "medium", "slow"]:
-            solint = self.parameters[input_solint_keys[solve_type]][0]  # number of time slots
+            solint = self.parameters[input_solint_keys[solve_type]]  # number of time slots
 
             if solve_max_factor > 1:
                 # Find the initial estimate for the number of solutions, relative to that
@@ -373,20 +370,16 @@ class Observation(object):
                     while solint % n_sols:
                         n_sols -= 1
                     solutions_per_direction.append(n_sols)
-                self.parameters[f"{solve_type}_solutions_per_direction"] = [
-                    solutions_per_direction
-                ] * self.ntimechunks
+                self.parameters[f"{solve_type}_solutions_per_direction"] = solutions_per_direction
 
             else:
-                self.parameters[f"{solve_type}_solutions_per_direction"] = [
-                    [1] * len(calibrator_fluxes)
-                ] * self.ntimechunks
+                self.parameters[f"{solve_type}_solutions_per_direction"] = [1] * len(
+                    calibrator_fluxes
+                )
 
             # Set the smoothness_dd_factors so that brighter sources have smaller
             # smoothing factors
-            self.parameters[f"{solve_type}_smoothness_dd_factors"] = [
-                smoothness_dd_factors
-            ] * self.ntimechunks
+            self.parameters[f"{solve_type}_smoothness_dd_factors"] = smoothness_dd_factors
 
         # Set the smoothnessreffrequency for the fast solves, if not set by the user
         fast_smoothnessreffrequency = parset["calibration_specific"]["fast_smoothnessreffrequency"]
@@ -396,17 +389,13 @@ class Observation(object):
             elif self.antenna == "LBA":
                 # Select a frequency at the midpoint of the frequency coverage of this observation
                 fast_smoothnessreffrequency = (self.startfreq + self.endfreq) / 2.0
-        self.parameters["fast_smoothnessreffrequency"] = [
-            fast_smoothnessreffrequency
-        ] * self.ntimechunks
+        self.parameters["fast_smoothnessreffrequency"] = fast_smoothnessreffrequency
         medium_smoothnessreffrequency = parset["calibration_specific"][
             "medium_smoothnessreffrequency"
         ]
         if medium_smoothnessreffrequency is None:
             medium_smoothnessreffrequency = fast_smoothnessreffrequency
-        self.parameters["medium_smoothnessreffrequency"] = [
-            medium_smoothnessreffrequency
-        ] * self.ntimechunks
+        self.parameters["medium_smoothnessreffrequency"] = medium_smoothnessreffrequency
 
     def set_calibration_averaging_parameters(
         self, parset, calibration_radius, solution_intervals, applied_solution_spacings=None
@@ -452,14 +441,12 @@ class Observation(object):
             # time slots must also fit. The full-Jones solutions are direction
             # independent
             solint_timesteps = [
-                self.parameters[f"solint_{interval}_timestep"][0] // n_solutions
+                self.parameters[f"solint_{interval}_timestep"] // n_solutions
                 for interval in solution_intervals
-                for n_solutions in self.parameters.get(
-                    f"{interval}_solutions_per_direction", [[1]]
-                )[0]
+                for n_solutions in self.parameters.get(f"{interval}_solutions_per_direction", [1])
             ]
             solint_freqsteps = [
-                self.parameters[f"solint_{interval}_freqstep"][0] for interval in solution_intervals
+                self.parameters[f"solint_{interval}_freqstep"] for interval in solution_intervals
             ]
 
             # The solutions of supplied files have their own grid, which the
@@ -507,10 +494,9 @@ class Observation(object):
             # DP3's BDA does not limit the minimum number of channels to the number
             # of averaged channels, so it would add channels otherwise
             averaged_numchannels = self.numchannels // freqstep
-            self.parameters["bda_minchannels"] = [
-                min(minchannels, averaged_numchannels)
-                for minchannels in self.parameters["bda_minchannels"]
-            ]
+            self.parameters["bda_minchannels"] = min(
+                self.parameters["bda_minchannels"], averaged_numchannels
+            )
             self.log.debug(
                 "Using averaging steps of %s channel%s and %s time slot%s for calibration",
                 freqstep,
@@ -519,8 +505,8 @@ class Observation(object):
                 "s" if timestep > 1 else "",
             )
 
-        self.parameters["calibration_timestep"] = [timestep] * self.ntimechunks
-        self.parameters["calibration_freqstep"] = [freqstep] * self.ntimechunks
+        self.parameters["calibration_timestep"] = timestep
+        self.parameters["calibration_freqstep"] = freqstep
 
     def set_prediction_parameters(self, sector_name, patch_names):
         """
@@ -733,8 +719,8 @@ class Observation(object):
         )
         freqstep = max(1, self.get_nearest_freqstep(target_freqstep / self.channelwidth))
 
-        self.parameters[f"solint_{solve_type}_timestep"] = [timestep] * self.ntimechunks
-        self.parameters[f"solint_{solve_type}_freqstep"] = [freqstep] * self.ntimechunks
+        self.parameters[f"solint_{solve_type}_timestep"] = timestep
+        self.parameters[f"solint_{solve_type}_freqstep"] = freqstep
 
     def get_target_averaging_widths(self, delta_theta, cellsize_arcsec, max_peak_smearing):
         """

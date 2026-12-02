@@ -172,10 +172,10 @@ class Predict(FlowOperation):
                     and "solint_slow_freqstep_separate" in obs.parameters
                 ):
                     obs_solint_sec.append(
-                        obs.parameters["solint_fast_timestep"][0] * obs.timepersample
+                        obs.parameters["solint_fast_timestep"] * obs.timepersample
                     )
                     obs_solint_hz.append(
-                        obs.parameters["solint_slow_freqstep_separate"][0] * obs.channelwidth
+                        obs.parameters["solint_slow_freqstep_separate"] * obs.channelwidth
                     )
                 else:
                     obs_solint_sec.append(0)
