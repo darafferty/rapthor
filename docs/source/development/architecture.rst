@@ -253,6 +253,16 @@ task that runs an external command also writes its output to
    * - Concatenate
      - ``concatenate_1``
      - ``concatenate_epoch_N`` joins the frequency bands of one epoch.
+   * - (none)
+     - (pipeline flow)
+     - ``process_skymodels_X`` applies the settings of the cycle from the
+       strategy, updates the sky models from the images of the previous cycle
+       (or reads the initial sky model), groups them into calibration patches
+       and defines the sectors. It is not an operation because it changes the
+       run state itself, so it runs in the pipeline flow in the ``rapthor``
+       command and not on a worker. It has no files under
+       ``dir_working/pipelines``, and its run time is recorded in
+       ``dir_working/logs/tasks.jsonl`` under ``skymodels_X``.
    * - Calibrate
      - ``calibrate_dd_X``, ``calibrate_di_X``
      - ``solve_chunk_N`` runs DP3 on one time chunk. For each solve in the
@@ -288,14 +298,6 @@ normalization run is also named ``image_X`` in the dashboard, but its files
 are kept under ``normalize_X`` in the working directory. When there is more
 than one imaging sector, the image task names start with the sector name, for
 example ``sector_2_wsclean_image``.
-
-The pipeline flow itself runs one task per cycle, ``process_skymodels_X``.
-It applies the settings of the cycle from the strategy, updates the sky models
-from the images of the previous cycle (or reads the initial sky model), groups
-them into calibration patches and defines the sectors. Because it changes the
-run state, it runs in the ``rapthor`` command and not on a worker. Its run time
-is recorded in ``dir_working/logs/tasks.jsonl`` under the operation
-``skymodels_X``.
 
 Tasks carry a tag that names the tool they run (``dp3``, ``wsclean``,
 ``pybdsf``, ``casacore``, ``fpack`` or ``python``), plus any tags set with

@@ -375,8 +375,9 @@ def test_reset_archives_the_skymodel_records_of_reset_cycles(working_dir, monkey
     assert _reset(monkeypatch, "2", "y", "q") == 0
 
     assert _read_jsonl(logs_dir / "tasks.jsonl") == tasks[:2]
-    [archive] = logs_dir.glob("tasks.reset-*.jsonl")
-    assert _read_jsonl(archive) == tasks[2:]
+    archives = list(logs_dir.glob("tasks.reset-*.jsonl"))
+    assert len(archives) == 1
+    assert _read_jsonl(archives[0]) == tasks[2:]
 
 
 def test_archive_reset_logs_archives_each_record_once_after_an_interrupted_reset(

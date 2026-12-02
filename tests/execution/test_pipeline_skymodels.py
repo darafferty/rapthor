@@ -16,8 +16,8 @@ class RecordingField:
         self.working_dir = str(working_dir)
         self.error = error
         self.calls = []
-        # A lock cannot be pickled, so the task fails if the field is ever
-        # serialized for a worker
+        # Add a lock, which cannot be pickled. The task will fail if this
+        # field is ever serialized for a worker.
         self.lock = threading.Lock()
 
     def update(self, step, index, final_cycle_number=0):
@@ -53,7 +53,9 @@ def test_update_field_runs_a_recorded_task_on_the_same_field(tmp_path, prefect_s
     # The task changes the field of the pipeline, not a copy of it
     assert field.calls == [(STEP, 2, 0)]
     assert field.num_patches == 4
-    [record] = _task_records(tmp_path)
+    records = _task_records(tmp_path)
+    assert len(records) == 1
+    record = records[0]
     assert record["operation"] == "skymodels_2"
     assert record["task_name"] == "process_skymodels"
     assert record["task_run_name"] == "process_skymodels_2"
@@ -72,6 +74,8 @@ def test_update_field_records_a_failed_task(tmp_path, prefect_server):
     with pytest.raises(ValueError, match="bad sky model"):
         pipeline()
 
-    [record] = _task_records(tmp_path)
+    records = _task_records(tmp_path)
+    assert len(records) == 1
+    record = records[0]
     assert record["status"] == "failed"
     assert record["error"] == "bad sky model"

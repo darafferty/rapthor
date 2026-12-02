@@ -1070,7 +1070,9 @@ def test_pipeline_flow_runs_no_selfcal_image_only_strategy(prefect_server):
     assert field.cycle_number == 1
     # The field is updated for the cycle in the sky-model processing task
     tasks_log = Path(parset["dir_working"]) / "logs" / "tasks.jsonl"
-    [record] = [json.loads(line) for line in tasks_log.read_text().splitlines()]
+    lines = tasks_log.read_text().splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
     assert record["task_run_name"] == "process_skymodels_1"
     assert parset["generate_initial_skymodel"] is False
     assert parset["download_initial_skymodel"] is False

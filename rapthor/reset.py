@@ -119,7 +119,7 @@ def _reset_start(pipelines, selected):
 
 def skymodel_records(pipelines, start):
     """
-    Return the names of the sky-model processing records reset from position start.
+    Return the names of the sky-model processing records reset from position 'start'.
 
     The sky-model processing of a cycle has no operation directory, and its records
     in the logs are named skymodels_<cycle>. They are reset with the operations
