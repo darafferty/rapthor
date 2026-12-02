@@ -130,7 +130,8 @@ def make_rapthor_parset(inputs: dict[str, Any], tmp_dir: Path, error_file: Path)
     rapthor_inputs["global"]["dir_working"] = str(tmp_dir)
 
     # Add entries for prefetched sky models
-    allow_internet_access = rapthor_inputs["cluster"].get("allow_internet_access", False)
+    # allow_internet_access = rapthor_inputs["cluster"].get("allow_internet_access", False)
+    allow_internet_access = True  # Temporary setting for testing
     if not allow_internet_access:
         try:
             rapthor_inputs.update(copy_prefetched_skymodels(inputs, tmp_dir))
@@ -171,6 +172,7 @@ def run_pipeline(
     # Build the command to run
     command = [
         "singularity",
+        "run",
         "--bind",
         str(working_dir),
         str(singularity_file),
