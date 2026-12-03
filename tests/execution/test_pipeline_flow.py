@@ -65,6 +65,10 @@ class RecordingField:
     selfcal_result: SelfcalState = field(default_factory=SelfcalState)
     updates: list[tuple] = field(default_factory=list)
 
+    @property
+    def working_dir(self):
+        return self.parset["dir_working"]
+
     def update(self, step, index, final_cycle_number=0):
         self.__dict__.update(step)
         self.cycle_number_seen = index
@@ -1064,6 +1068,12 @@ def test_pipeline_flow_runs_no_selfcal_image_only_strategy(prefect_server):
     assert field is lifecycle.field
     assert field.final_cycle_number_seen == 1
     assert field.cycle_number == 1
+    # The field is updated for the cycle in the sky-model processing task
+    tasks_log = Path(parset["dir_working"]) / "logs" / "tasks.jsonl"
+    lines = tasks_log.read_text().splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["task_run_name"] == "process_skymodels_1"
     assert parset["generate_initial_skymodel"] is False
     assert parset["download_initial_skymodel"] is False
     assert [
