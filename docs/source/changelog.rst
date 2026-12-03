@@ -63,6 +63,36 @@ This release includes the following changes:
       ``DATA`` column instead of :term:`data_colname`, and did not undo the
       array beam in it as in the concatenated data. A run whose concatenation
       an earlier version finished keeps its files.
+    - When only part of an observation is used (see
+      :term:`selfcal_data_fraction` and :term:`final_data_fraction`), it is now
+      used in time ranges of whole solution intervals and at least 10 minutes,
+      spread over the observation: the number nearest to the requested
+      fraction, but at least one. The amount used does not depend on the number
+      of nodes, so that more nodes do not image more data, but calibrate the
+      same data sooner: when there are fewer ranges than nodes, each range is
+      split into as many chunks of whole solution intervals as fit on the
+      nodes at once.
+    - The data are chunked in time for each selfcal cycle, using the longest
+      solution interval of the solves done in that cycle (now including the
+      medium-phase solve). Earlier versions used the longest fast-phase,
+      slow-gain or full-Jones interval of all selfcal cycles, whether or not
+      those solves were done. All selfcal cycles still use the same data,
+      chosen with the longest interval of any selfcal cycle, so that their
+      images can be compared, but cycles that solve only for phases can split
+      them into more chunks and spread them over more nodes. A cycle that does
+      not calibrate keeps the chunks of the cycle before it. When a cycle needs
+      different chunks from the cycle before it, it starts again from the
+      input data and peels the outliers again if an earlier cycle peeled them.
+    - Chunks now hold whole numbers of the longest solution interval of the
+      cycle, counted in samples as DP3 counts them, so that only the end of an
+      observation holds a partial longest interval with fewer samples. When a
+      node would otherwise be idle, a partial interval gets a chunk of its own,
+      which gives the same solutions, as DP3 solves it on its own either way.
+      Shorter solution intervals can still be cut at the chunk edges: with
+      8-second samples, for example, a 15-sample medium-phase interval is not a
+      whole number of 4-sample fast-phase intervals. Earlier versions split the
+      data into chunks with equal numbers of samples, so the last solution
+      interval of most chunks was partial.
 
 
 Version 3.0 (unreleased)

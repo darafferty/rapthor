@@ -94,7 +94,7 @@ when it has converged, or when it has diverged or failed. Once it has
 converged, a final cycle is done with the fraction of the data set by
 :term:`final_data_fraction`. The final cycle is skipped if self calibration
 diverged or failed, or if the last self calibration cycle already used the
-same settings and the same fraction of the data.
+same settings and the same data.
 
 The operations are described in detail in :ref:`operations`. The way Rapthor
 is put together, and where its parts run, is described in :ref:`architecture`.

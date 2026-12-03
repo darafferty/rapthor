@@ -318,7 +318,6 @@ def _pipeline_parset(**updates):
         "download_initial_skymodel": False,
         "generate_initial_skymodel_radius": 3.0,
         "generate_initial_skymodel_data_fraction": 0.25,
-        "selfcal_data_fraction": 0.5,
         "final_data_fraction": 1.0,
         "ntimes_to_repeat_final_cycle": 0,
         "input_h5parm": "input-solutions.h5",
@@ -361,6 +360,7 @@ class RecordingPipelineLifecycle:
             validate_strategy=self.validate_strategy,
             preflight_execution=self.preflight_execution,
             chunk_observations=self.chunk_observations,
+            rechunk_observations=self.rechunk_observations,
             do_final_pass=self.do_final_pass,
             make_report=self.make_report,
         )
@@ -405,14 +405,26 @@ class RecordingPipelineLifecycle:
             supported_features=self.supported_features,
         )
 
-    def chunk_observations(self, field, steps, data_fraction):
+    def chunk_observations(self, field, steps, data_fraction=None, shared_steps=None):
         field.events.append(
             {
                 "operation": "chunk",
                 "step_count": len(steps),
+                "shared_step_count": len(shared_steps or steps),
                 "data_fraction": data_fraction,
             }
         )
+
+    def rechunk_observations(self, field, steps, index):
+        field.events.append(
+            {
+                "operation": "rechunk",
+                # The cycle number, as recorded by the operations
+                "index": index + 1,
+                "step_count": len(steps),
+            }
+        )
+        return steps[index]
 
     def do_final_pass(self, field, selfcal_steps, final_step):
         field.events.append(
@@ -880,7 +892,8 @@ def test_run_pipeline_lifecycle_runs_initial_selfcal_and_repeated_final_cycles()
     chunk_events = [event for event in field.events if event["operation"] == "chunk"]
     assert [(event["step_count"], event["data_fraction"]) for event in chunk_events] == [
         (0, parset["generate_initial_skymodel_data_fraction"]),
-        (1, parset["selfcal_data_fraction"]),
+        # Selfcal chooses its own amount of data
+        (1, None),
         (1, parset["final_data_fraction"]),
     ]
     assert field.events[-1]["operation"] == "report"
@@ -906,11 +919,61 @@ def test_run_pipeline_repeats_final_cycle_on_the_data_of_the_cycle_before():
     )
 
     assert field.updates == [(1, 0, True), (2, 1, True), (3, 2, True), (4, 3, True)]
-    # The data is chunked once for all selfcal cycles and once for the first final cycle
+    # The data is chunked for the only selfcal cycle run and for the first final cycle
     chunks = [event["data_fraction"] for event in field.events if event["operation"] == "chunk"]
-    assert chunks == [parset["selfcal_data_fraction"], parset["final_data_fraction"]]
+    assert chunks == [None, parset["final_data_fraction"]]
     calibrated = [event["index"] for event in field.events if event["operation"] == "calibrate"]
     assert calibrated == [1, 2, 3, 4]
+
+
+def test_run_pipeline_chunks_each_selfcal_cycle_before_it_starts():
+    """The first selfcal cycle is chunked sharing the chunks of all of selfcal.
+    Each later cycle is passed to the re-chunk hook before it starts, and runs with
+    the step that the hook returns. The flow leaves the strategy unchanged."""
+    parset = _pipeline_parset()
+    selfcal_steps = [
+        _single_step({"dd": ["fast_phase"]}, peel_outliers=True),
+        _single_step({"dd": ["fast_phase", "medium_phase"]}, peel_outliers=False),
+        _single_step({"dd": ["fast_phase", "medium_phase", "slow_gains"]}, peel_outliers=False),
+    ]
+    strategy_steps = [*selfcal_steps, _image_step()]
+    original_strategy = copy.deepcopy(strategy_steps)
+    lifecycle = RecordingPipelineLifecycle(
+        parset=parset, strategy_steps=strategy_steps, final_pass=False
+    )
+
+    def rechunk_and_peel_again(field, steps, index):
+        lifecycle.rechunk_observations(field, steps, index)
+        # Stand in for new chunks of the input data, which are peeled again
+        return {**steps[index], "peel_outliers": True}
+
+    field = run_pipeline(
+        "input.parset",
+        operation_factories=RECORDING_FACTORIES,
+        lifecycle_hooks=replace(lifecycle.hooks(), rechunk_observations=rechunk_and_peel_again),
+    )
+
+    events = [
+        (event["operation"], event.get("index"), event.get("data_fraction"))
+        for event in field.events
+        if event["operation"] in {"chunk", "rechunk", "calibrate"}
+    ]
+    assert events == [
+        ("chunk", None, None),
+        ("calibrate", 1, None),
+        ("rechunk", 2, None),
+        ("calibrate", 2, None),
+        ("rechunk", 3, None),
+        ("calibrate", 3, None),
+    ]
+    # The first cycle is chunked for its own solves, sharing the chunks of all selfcal
+    # steps; the later cycles receive all of the steps with their index
+    chunks = [event for event in field.events if event["operation"] == "chunk"]
+    assert [(event["step_count"], event["shared_step_count"]) for event in chunks] == [(1, 3)]
+    rechunks = [event for event in field.events if event["operation"] == "rechunk"]
+    assert [event["step_count"] for event in rechunks] == [3, 3]
+    assert field.updates == [(1, 0, True), (2, 0, True), (3, 0, True)]
+    assert strategy_steps == original_strategy
 
 
 def test_run_pipeline_refuses_to_start_with_a_locked_working_directory():

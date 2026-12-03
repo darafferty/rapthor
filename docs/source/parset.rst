@@ -127,14 +127,34 @@ The available options are described below under their respective sections.
         making a custom strategy file.
 
     selfcal_data_fraction
-        Fraction of data to use (default = 0.2). If less than one, the input data are
-        divided by time into chunks that sum to the requested fraction, spaced out evenly
-        over the full time range. Using a low value (0.2 or so) is strongly recommended
-        for typical 8-hour, full-bandwidth observations.
+        Fraction of data to use (default = 0.2). Using a low value (0.2 or so) is
+        strongly recommended for typical 8-hour, full-bandwidth observations. If less
+        than one, the data are used in time ranges of at least 10 minutes, each a
+        whole number of the longest solution interval of all selfcal cycles (see
+        :term:`calibration_strategy`), spaced out evenly over the observation,
+        preferring its high-elevation part. The number of ranges is the one nearest to
+        the requested fraction, but at least one: with 10-minute solves, for example,
+        20% of an 8-hour observation is ten ranges. When the ranges would cover the
+        observation, all of it is used. The fraction used does not depend on the
+        number of nodes (see :term:`max_nodes`), so that more nodes do not image more
+        data, but calibrate the same data sooner (see below).
+
+        All selfcal cycles use the same data, so that the convergence check compares
+        images of the same data: the ranges are chosen with the longest solution
+        interval of all selfcal cycles. When there are fewer ranges than nodes, each
+        cycle splits each range into as many chunks of whole solution intervals of its
+        own solves as fit on the nodes at once, so cycles that solve only for phases,
+        such as the first cycles of the default strategy, can use more, shorter
+        chunks. When a cycle's chunks differ from those of the cycle before it, the
+        data are chunked (and the outliers peeled) again. A cycle that does not
+        calibrate keeps the chunks of the cycle before it, whose solutions it applies.
 
     final_data_fraction
-        A final data fraction can be specified (default = 1.0) such that a final
-        processing pass (i.e., after selfcal finishes) is done with a different fraction.
+        Fraction of the data to use in the final processing pass, i.e., after selfcal
+        finishes (default = 1.0). When it is less than one, time ranges are used as in
+        self calibration (see :term:`selfcal_data_fraction`), with the number of ranges
+        nearest to the requested fraction, so that the fraction used can differ from
+        the requested one.
 
     ntimes_to_repeat_final_cycle
         Number of times to repeat the final cycle, if done (default = 0). Setting this
@@ -934,11 +954,19 @@ for how these options are used.
         When :term:`batch_system` is ``slurm`` or ``slurm_static``, the number
         of nodes of the cluster to use. The default is 0, which results in a
         value of 1 for ``single_machine`` and 12 for the Slurm batch systems.
-        Set this to the number of nodes in your Slurm job. When all of the data
-        are used (a data fraction of 1), each observation is split in time
-        into up to this many balanced chunks, subject to the minimum calibration
-        duration and two samples per chunk, so that the nodes can work on them
-        at the same time.
+        Set this to the number of nodes in your Slurm job. Each observation is
+        split in time into chunks that the nodes can work on at the same time.
+        When all of an observation is used, it is split into up to this many
+        balanced chunks; when only part of it is used, each of its time ranges
+        is a chunk, or is split into several when there are fewer ranges than
+        nodes (see :term:`selfcal_data_fraction`). Each chunk holds a whole number of the longest calibration solution intervals of the
+        cycle (only the chunk at the end of the observation may also hold part of
+        one) and at least two samples, so cycles that solve only for phases can
+        use more chunks than cycles that also solve for slow gains. All selfcal
+        cycles use the same data, chosen with the longest solution interval of
+        any of them, and cycles that split them into the same chunks share
+        them, so that the data are not chunked (and the outliers peeled) again
+        between them.
 
     local_dask_workers
         Number of Dask workers to start when Rapthor uses the ``single_machine``
