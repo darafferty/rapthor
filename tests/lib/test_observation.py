@@ -99,24 +99,21 @@ class TestObservation:
         assert np.isclose(observation.high_el_endtime, observation.endtime)
 
     def check_single_timechunk(self, observation, test_ms):
-        """Check if the observation has a single time chunk."""
-        assert observation.ntimechunks == 1
+        """Check that the whole observation is calibrated as one time chunk."""
         params = observation.parameters
-        assert params["timechunk_filename"] == [test_ms]
-        assert params["predict_di_output_filename"] == [None]
-        assert params["starttime"] == ["29Mar2013/13:59:52.907"]
-        assert params["ntimes"] == [0]
+        assert params["timechunk_filename"] == test_ms
+        assert params["predict_di_output_filename"] is None
+        assert params["starttime"] == "29Mar2013/13:59:52.907"
+        assert params["ntimes"] == 0
 
     def test_set_calibration_parameters_basic(self, observation, test_ms, calibration_parset):
         """
         Basic set_calibration_parameters() test.
         All solution intervals and all DD factors are 1.
         """
-        n_observations = -1  # Not used in this test, since chunk_by_time is False.
         calibrator_fluxes = [1.0]
         observation.set_calibration_parameters(
             calibration_parset,
-            n_observations,
             calibrator_fluxes,
             observation.timepersample,
             observation.timepersample,
@@ -129,18 +126,18 @@ class TestObservation:
         params = observation.parameters
 
         for solve_type in ["fast", "medium", "slow", "fulljones"]:
-            assert params[f"solint_{solve_type}_timestep"] == [1]
-            assert params[f"solint_{solve_type}_freqstep"] == [1]
+            assert params[f"solint_{solve_type}_timestep"] == 1
+            assert params[f"solint_{solve_type}_freqstep"] == 1
 
-        assert params["bda_maxinterval"] == [observation.timepersample]
-        assert params["bda_minchannels"] == [observation.numchannels]
+        assert params["bda_maxinterval"] == observation.timepersample
+        assert params["bda_minchannels"] == observation.numchannels
 
         for solve_type in ["fast", "medium", "slow"]:
-            assert params[f"{solve_type}_solutions_per_direction"] == [[1]]
-            assert params[f"{solve_type}_smoothness_dd_factors"] == [[1]]
+            assert params[f"{solve_type}_solutions_per_direction"] == [1]
+            assert params[f"{solve_type}_smoothness_dd_factors"] == [1]
 
-        assert params["fast_smoothnessreffrequency"] == [self.hba_reference_frequency]
-        assert params["medium_smoothnessreffrequency"] == [self.hba_reference_frequency]
+        assert params["fast_smoothnessreffrequency"] == self.hba_reference_frequency
+        assert params["medium_smoothnessreffrequency"] == self.hba_reference_frequency
 
     def test_set_calibration_parameters_solint(self, observation, test_ms):
         """
@@ -184,11 +181,9 @@ class TestObservation:
             }
         }
 
-        n_observations = -1  # Not used in this test, since chunk_by_time is False.
         calibrator_fluxes = [1.0]
         observation.set_calibration_parameters(
             parset,
-            n_observations,
             calibrator_fluxes,
             time_factor["fast"] * observation.timepersample,
             time_factor["medium"] * observation.timepersample,
@@ -205,15 +200,15 @@ class TestObservation:
             if solve_type != "fulljones":
                 expected_timestep *= dd_interval_factor
             expected_freqstep = expected_freq_factor[solve_type]
-            assert params[f"solint_{solve_type}_timestep"] == [expected_timestep]
-            assert params[f"solint_{solve_type}_freqstep"] == [expected_freqstep]
+            assert params[f"solint_{solve_type}_timestep"] == expected_timestep
+            assert params[f"solint_{solve_type}_freqstep"] == expected_freqstep
 
         # The fast solution interval is the smallest, so bda_maxinterval and
         # bda_minchannels should be based on that.
         expected_bda_maxinterval = time_factor["fast"] * observation.timepersample
         expected_bda_minchannels = observation.numchannels / expected_freq_factor["fast"]
-        assert params["bda_maxinterval"] == [expected_bda_maxinterval]
-        assert params["bda_minchannels"] == [expected_bda_minchannels]
+        assert params["bda_maxinterval"] == expected_bda_maxinterval
+        assert params["bda_minchannels"] == expected_bda_minchannels
 
     @pytest.mark.parametrize("generate_screens", [True, False])
     def test_set_calibration_parameters_multiple_fluxes(
@@ -224,11 +219,9 @@ class TestObservation:
         parset["calibration_specific"]["dd_interval_factor"] = 4
         parset["calibration_specific"]["dd_smoothness_factor"] = 2
 
-        n_observations = -1  # Not used in this test, since chunk_by_time is False.
         calibrator_fluxes = [1.0, 1.5, 2.5, 5.0]
         observation.set_calibration_parameters(
             parset,
-            n_observations,
             calibrator_fluxes,
             observation.timepersample,
             observation.timepersample,
@@ -245,118 +238,17 @@ class TestObservation:
             solutions_per_direction = params[f"{solve_type}_solutions_per_direction"]
             smoothness_dd_factors = params[f"{solve_type}_smoothness_dd_factors"]
 
-            # There is one list for each time chunk.
-            assert len(solutions_per_direction) == 1
-            assert len(smoothness_dd_factors) == 1
-
             if generate_screens:
                 # When generate_screens is True, the dd factors are always 1.
                 # The solutions per direction and smoothness factors are then also all 1.
-                assert solutions_per_direction[0] == [1, 1, 1, 1]
-                assert smoothness_dd_factors[0] == [1, 1, 1, 1]
+                assert solutions_per_direction == [1, 1, 1, 1]
+                assert smoothness_dd_factors == [1, 1, 1, 1]
             else:
                 # The dd_interval_factor limits the solutions per direction to 4.
-                assert solutions_per_direction[0] == [1, 2, 2, 4]
+                assert solutions_per_direction == [1, 2, 2, 4]
                 # The dd_smoothness factor limits the minimum value to 1.0/2.0.
                 # The inner list is an np.array instead of a plain list now.
-                assert (smoothness_dd_factors[0] == [1.0, 1.0 / 1.5, 1.0 / 2.0, 1.0 / 2.0]).all()
-
-    @pytest.mark.parametrize("chunk_size, expected_n_chunks", [(1, 6), (2, 3), (4, 2), (42, 1)])
-    def test_set_calibration_parameters_time_chunking(
-        self, observation, test_ms, calibration_parset, chunk_size, expected_n_chunks
-    ):
-        """Test set_calibration_parameters() with time chunking enabled."""
-
-        # Set expected values for the get_chunk_size() call.
-        dd_interval_factor = 5
-        cluster_specific_parameters = "mock cluster specific parameters"
-        n_observations = 42
-
-        parset = calibration_parset
-        parset["calibration_specific"]["dd_interval_factor"] = dd_interval_factor
-        parset["cluster_specific"] = cluster_specific_parameters
-
-        calibrator_fluxes = [1.0]
-
-        with mock.patch("rapthor.lib.observation.get_chunk_size") as mock_get_chunk_size:
-            mock_get_chunk_size.return_value = chunk_size
-            observation.set_calibration_parameters(
-                parset,
-                n_observations,
-                calibrator_fluxes,
-                observation.timepersample,
-                observation.timepersample,
-                observation.timepersample,
-                observation.timepersample,
-                chunk_by_time=True,
-            )
-            mock_get_chunk_size.assert_called_once_with(
-                cluster_specific_parameters,
-                observation.numsamples,
-                n_observations,
-                dd_interval_factor,
-            )
-
-        assert observation.ntimechunks == expected_n_chunks
-
-        params = observation.parameters
-
-        assert len(params["timechunk_filename"]) == expected_n_chunks
-        assert len(params["predict_di_output_filename"]) == expected_n_chunks
-        assert len(params["starttime"]) == expected_n_chunks
-        assert len(params["ntimes"]) == expected_n_chunks
-
-        for i in range(expected_n_chunks):
-            assert params["timechunk_filename"][i] == test_ms
-            assert params["predict_di_output_filename"][i] is None
-
-        start_times = [
-            "29Mar2013/13:59:52.907",
-            "29Mar2013/14:00:02.921",
-            "29Mar2013/14:00:12.935",
-            "29Mar2013/14:00:22.949",
-            "29Mar2013/14:00:32.962",
-            "29Mar2013/14:00:42.976",
-        ]
-
-        if chunk_size == 1:  # Expecting 6 chunks of 1 time sample each.
-            assert params["starttime"] == start_times
-            assert params["ntimes"] == [1, 1, 1, 1, 1, 0]
-        elif chunk_size == 2:  # Expecting 3 chunks of 2 time samples each.
-            assert params["starttime"] == [
-                start_times[0],
-                start_times[chunk_size],
-                start_times[chunk_size * 2],
-            ]
-            assert params["ntimes"] == [chunk_size, chunk_size, 0]
-        elif chunk_size == 4:  # Expecting 2 chunks, with 4 and 2 time samples.
-            assert params["starttime"] == [start_times[0], start_times[chunk_size]]
-            assert params["ntimes"] == [chunk_size, 0]
-        elif chunk_size == 42:  # Expecting 1 chunk with all time samples.
-            assert params["starttime"] == [start_times[0]]
-            assert params["ntimes"] == [0]
-        else:
-            assert False, f"Error in test: invalid chunk_size value: {chunk_size}"
-
-        for solve_type in ["fast", "medium", "slow"]:
-            assert (
-                params[f"solint_{solve_type}_timestep"] == [dd_interval_factor] * expected_n_chunks
-            )
-            assert params[f"solint_{solve_type}_freqstep"] == [1] * expected_n_chunks
-            assert params[f"{solve_type}_smoothness_dd_factors"] == [[1]] * expected_n_chunks
-
-        # fulljones time steps are not multiplied by dd_interval_factor
-        assert params["solint_fulljones_timestep"] == [1] * expected_n_chunks
-        assert params["solint_fulljones_freqstep"] == [1] * expected_n_chunks
-
-        assert (
-            params["fast_smoothnessreffrequency"]
-            == [self.hba_reference_frequency] * expected_n_chunks
-        )
-        assert (
-            params["medium_smoothnessreffrequency"]
-            == [self.hba_reference_frequency] * expected_n_chunks
-        )
+                assert (smoothness_dd_factors == [1.0, 1.0 / 1.5, 1.0 / 2.0, 1.0 / 2.0]).all()
 
     def test_set_calibration_parameters_smoothness_ref_frequency(
         self, observation, test_ms, calibration_parset
@@ -369,11 +261,9 @@ class TestObservation:
         parset["calibration_specific"]["fast_smoothnessreffrequency"] = fast_reference_frequency
         parset["calibration_specific"]["medium_smoothnessreffrequency"] = medium_reference_frequency
 
-        n_observations = -1  # Not used in this test, since chunk_by_time is False.
         calibrator_fluxes = [1.0]
         observation.set_calibration_parameters(
             parset,
-            n_observations,
             calibrator_fluxes,
             observation.timepersample,
             observation.timepersample,
@@ -384,8 +274,8 @@ class TestObservation:
         self.check_single_timechunk(observation, test_ms)
 
         params = observation.parameters
-        assert params["fast_smoothnessreffrequency"] == [fast_reference_frequency]
-        assert params["medium_smoothnessreffrequency"] == [medium_reference_frequency]
+        assert params["fast_smoothnessreffrequency"] == fast_reference_frequency
+        assert params["medium_smoothnessreffrequency"] == medium_reference_frequency
 
     @staticmethod
     def set_averaging_test_parameters(
@@ -416,7 +306,6 @@ class TestObservation:
         calibration_parset["imaging_specific"] = {"cellsize_arcsec": 1.5}
         observation.set_calibration_parameters(
             calibration_parset,
-            -1,  # not used, since chunk_by_time is False
             list(calibrator_fluxes),
             timesteps["fast"] * observation.timepersample,
             timesteps["medium"] * observation.timepersample,
@@ -438,8 +327,8 @@ class TestObservation:
             calibration_parset, 0.3, ["fast", "medium", "slow"]
         )
 
-        assert observation.parameters["calibration_timestep"] == [1]
-        assert observation.parameters["calibration_freqstep"] == [1]
+        assert observation.parameters["calibration_timestep"] == 1
+        assert observation.parameters["calibration_freqstep"] == 1
 
     @pytest.mark.parametrize(
         "calibration_radius, expected_timestep, expected_freqstep",
@@ -475,8 +364,8 @@ class TestObservation:
                 calibration_parset, calibration_radius, ["fast", "medium", "slow"]
             )
 
-        assert observation.parameters["calibration_timestep"] == [expected_timestep]
-        assert observation.parameters["calibration_freqstep"] == [expected_freqstep]
+        assert observation.parameters["calibration_timestep"] == expected_timestep
+        assert observation.parameters["calibration_freqstep"] == expected_freqstep
 
     @pytest.mark.parametrize(
         "solution_intervals, expected_timestep, expected_freqstep",
@@ -511,8 +400,8 @@ class TestObservation:
             calibration_parset, 0.05, solution_intervals
         )
 
-        assert observation.parameters["calibration_timestep"] == [expected_timestep]
-        assert observation.parameters["calibration_freqstep"] == [expected_freqstep]
+        assert observation.parameters["calibration_timestep"] == expected_timestep
+        assert observation.parameters["calibration_freqstep"] == expected_freqstep
 
     def test_set_calibration_averaging_parameters_fits_the_observation(
         self, observation, calibration_parset
@@ -530,7 +419,7 @@ class TestObservation:
             calibration_parset, 0.05, ["fast", "medium", "slow"]
         )
 
-        assert observation.parameters["calibration_timestep"] == [5]
+        assert observation.parameters["calibration_timestep"] == 5
 
     def test_set_calibration_averaging_parameters_keeps_irregular_channels(
         self, observation, calibration_parset
@@ -549,8 +438,8 @@ class TestObservation:
             calibration_parset, 0.05, ["fast", "medium", "slow"]
         )
 
-        assert observation.parameters["calibration_timestep"] == [6]
-        assert observation.parameters["calibration_freqstep"] == [1]
+        assert observation.parameters["calibration_timestep"] == 6
+        assert observation.parameters["calibration_freqstep"] == 1
 
     def test_set_calibration_averaging_parameters_limits_bda_channels(
         self, observation, calibration_parset
@@ -563,12 +452,12 @@ class TestObservation:
             freqsteps={"fast": 1, "medium": 8, "slow": 8},
         )
         # The 1-channel fast interval keeps all 8 channels in BDA
-        assert observation.parameters["bda_minchannels"] == [8]
+        assert observation.parameters["bda_minchannels"] == 8
 
         observation.set_calibration_averaging_parameters(calibration_parset, 0.05, ["medium"])
 
-        assert observation.parameters["calibration_freqstep"] == [8]
-        assert observation.parameters["bda_minchannels"] == [1]
+        assert observation.parameters["calibration_freqstep"] == 8
+        assert observation.parameters["bda_minchannels"] == 1
 
     def test_set_calibration_averaging_parameters_fits_direction_dependent_intervals(
         self, observation, calibration_parset
@@ -583,12 +472,12 @@ class TestObservation:
             dd_interval_factor=2,
         )
         # The 6 time slot interval has 2 solutions for the bright calibrator.
-        assert observation.parameters["solint_fast_timestep"] == [6]
-        assert observation.parameters["fast_solutions_per_direction"] == [[1, 2]]
+        assert observation.parameters["solint_fast_timestep"] == 6
+        assert observation.parameters["fast_solutions_per_direction"] == [1, 2]
 
         observation.set_calibration_averaging_parameters(calibration_parset, 0.05, ["fast"])
 
-        assert observation.parameters["calibration_timestep"] == [3]
+        assert observation.parameters["calibration_timestep"] == 3
 
     @pytest.mark.parametrize(
         "applied_solution_spacings, expected_timestep, expected_freqstep",
@@ -644,8 +533,8 @@ class TestObservation:
             applied_solution_spacings=applied_solution_spacings,
         )
 
-        assert observation.parameters["calibration_timestep"] == [expected_timestep]
-        assert observation.parameters["calibration_freqstep"] == [expected_freqstep]
+        assert observation.parameters["calibration_timestep"] == expected_timestep
+        assert observation.parameters["calibration_freqstep"] == expected_freqstep
 
     def test_set_prediction_parameters(self, observation, test_ms):
         observation.set_prediction_parameters("sector_1", ["patch_a", "patch_b"])
@@ -859,32 +748,6 @@ class TestObservation:
         target_bandwidth = observation.get_target_bandwidth(150e6, 1.0, 4.5 / 3600, np.sqrt(0.85))
 
         assert target_bandwidth == pytest.approx(114e3, rel=0.01)
-
-    @pytest.mark.parametrize(
-        "solints_seconds, solve_max_factor, expected_max",
-        [
-            # timepersample in test MS is 10.0139008 seconds
-            ([20, 120, 600, 600], 1, 60),  # Default case
-            ([20, 120, 600, 600], 2, 120),  # Increased solve_max_factor
-            ([10, 10, 10, 10], 1, 1),  # All solints the same
-            ([0.5, 0.5, 0.5, 0.5], 1, 1),  # All solints < 1 should return 1
-            (
-                [10.0139008, 10.0139008, 10.0139008, 10.0139008],
-                1,
-                1,
-            ),  # Exact match to timepersample
-            ([10, 10.014, 10, 10], 1, 2),  # Max solint above timepersample
-        ],
-    )
-    def test_get_max_solint_timesteps(
-        self, observation, solints_seconds, solve_max_factor, expected_max
-    ):
-        """
-        Test the get_max_solint_timesteps method of the Observation class.
-        """
-        max_solint = observation.get_max_solint_timesteps(solints_seconds, solve_max_factor)
-        assert max_solint == expected_max
-        assert isinstance(max_solint, int)
 
 
 @pytest.fixture

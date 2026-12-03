@@ -474,11 +474,9 @@ class Field(object):
         solution_intervals = sorted(solution_intervals)
         calibration_radius = self.get_calibration_radius()
 
-        ntimechunks = 0
         for obs in self.observations:
             obs.set_calibration_parameters(
                 self.parset,
-                len(self.observations),
                 self.calibrator_fluxes,
                 self.fast_timestep_sec,
                 self.medium_timestep_sec,
@@ -493,8 +491,8 @@ class Field(object):
                 solution_intervals,
                 applied_solution_spacings=applied_solution_spacings,
             )
-            ntimechunks += obs.ntimechunks
-        self.ntimechunks = ntimechunks
+        # Each observation is calibrated as one time chunk
+        self.ntimechunks = len(self.observations)
 
     def get_obs_parameters(self, parameter):
         """
@@ -508,9 +506,9 @@ class Field(object):
         Returns
         -------
         parameters : list
-            List of parameters of each observation
+            List of parameters, with one entry for each observation
         """
-        return sum([obs.parameters[parameter] for obs in self.observations], [])
+        return [obs.parameters[parameter] for obs in self.observations]
 
     def make_skymodels(
         self,
