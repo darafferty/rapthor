@@ -9,6 +9,11 @@ from rapthor.lib.strategy import default_calibration_strategy
 
 log = logging.getLogger("rapthor")
 
+# The smallest fraction of each observation that selfcal uses (as the default data
+# fraction of earlier versions), when selfcal_data_minutes is less, so that the
+# selfcal images of long observations are about as deep as before
+MIN_SELFCAL_DATA_FRACTION = 0.2
+
 # The shortest time range used when only part of an observation is used, so that the
 # data are spread over the observation in ranges of a whole number of solution
 # intervals, but not in many short ranges (as earlier versions also selected 600 s at a
@@ -66,8 +71,9 @@ def chunk_observations(field, steps, data_fraction=None, shared_steps=None):
     steps : list of dict
         The strategy steps whose solution intervals set the chunks
     data_fraction : float, optional
-        The fraction of each observation to use. If None, the selfcal_data_fraction
-        is used
+        The fraction of each observation to use. If None, selfcal's amount is used:
+        the selfcal_data_minutes of each observation, or MIN_SELFCAL_DATA_FRACTION of
+        it if that is more, or all of a shorter one
     shared_steps : list of dict, optional
         The strategy steps that use the same data, chosen with their longest solution
         interval, so that their images can be compared (see rechunk_observations). If
@@ -232,12 +238,22 @@ def _target_timesteps(field, data_fraction):
     """
     Return the amount of data to use of each observation, in time slots.
 
-    If data_fraction is None, the selfcal_data_fraction is used. The chunks round the
-    amount to whole solution intervals.
+    If data_fraction is None, selfcal's amount is returned: the selfcal_data_minutes of
+    each observation, or MIN_SELFCAL_DATA_FRACTION of it if that is more. The chunks
+    round it to whole solution intervals, and use all of an observation that is
+    shorter.
     """
-    if data_fraction is None:
-        data_fraction = field.parset["selfcal_data_fraction"]
-    return [data_fraction * obs.numsamples for obs in field.full_observations]
+    # The amounts are chosen for all the observations together, so that a rule over
+    # their combined data (such as one reaching a target noise) can replace this one
+    if data_fraction is not None:
+        return [data_fraction * obs.numsamples for obs in field.full_observations]
+    return [
+        max(
+            field.parset["selfcal_data_minutes"] * 60 / obs.timepersample,
+            MIN_SELFCAL_DATA_FRACTION * obs.numsamples,
+        )
+        for obs in field.full_observations
+    ]
 
 
 def _observation_chunk_times(

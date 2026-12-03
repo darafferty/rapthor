@@ -149,13 +149,13 @@ def test_removed_dir_local_is_invalid_and_does_not_configure_scratch(parset_scen
 
 
 def test_fraction_out_of_range(parset_scenario):
-    option = "selfcal_data_fraction"
+    option = "final_data_fraction"
     value = 1.1
     _append_to_parset(parset_scenario.parset, f"\n{option} = {value}\n")
 
     with pytest.raises(
         ValueError,
-        match=f"The {option} parameter is {value}; it must be > 0 and <= 1",
+        match=f"The {option} parameter is {value}. It must be > 0 and <= 1",
     ):
         prepare_run_from_parset(str(parset_scenario.parset))
 
@@ -171,6 +171,31 @@ def test_max_peak_smearing_out_of_range(parset_scenario, section, value):
         "it must be >= 0 and < 1",
     ):
         prepare_run_from_parset(str(parset_scenario.parset))
+
+
+@pytest.mark.parametrize("value", [0, -5])
+def test_selfcal_data_minutes_must_be_positive(parset_scenario, value):
+    _append_to_parset(parset_scenario.parset, f"\nselfcal_data_minutes = {value}\n")
+
+    with pytest.raises(
+        ValueError, match=f"The selfcal_data_minutes parameter is {value}. It must be > 0"
+    ):
+        prepare_run_from_parset(str(parset_scenario.parset))
+
+
+def test_removed_selfcal_data_fraction_is_invalid_and_ignored(parset_scenario, caplog):
+    """Rapthor chooses the data of each selfcal cycle, so the option is ignored."""
+    option = "selfcal_data_fraction"
+    _append_to_parset(parset_scenario.parset, f"\n{option} = 0.4\n")
+    caplog.set_level("WARNING", logger="rapthor:parset")
+
+    parset = prepare_run_from_parset(str(parset_scenario.parset))
+
+    assert any(
+        f"Option '{option}' in section [global] is invalid" in message
+        for message in caplog.messages
+    )
+    assert option not in parset
 
 
 def test_invalid_idg_mode(parset_scenario):

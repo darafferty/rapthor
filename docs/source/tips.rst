@@ -4,12 +4,13 @@ Tips for running Rapthor
 ========================
 
 Processing a subset of the data
-    To speed up processing, it is recommended that only a small fraction of the full
-    dataset be used for self calibration. Rapthor will internally perform self calibration
-    on 20% of the full data by default, but this number can be set with the
-    :term:`selfcal_data_fraction` parameter. Once self calibration converges, Rapthor will
-    by default perform a final cycle using 100% of the input data (the final fraction can
-    be set using the :term:`final_data_fraction` parameter).
+    To speed up processing, Rapthor uses only part of the data for self calibration:
+    by default, about 30 minutes of each observation, or 20% if that is more (96
+    minutes of a typical 8-hour observation), or all of a shorter one, rounded to
+    whole solution intervals. The time can be set with the
+    :term:`selfcal_data_minutes` parameter. Once self calibration converges,
+    Rapthor will by default perform a final cycle using 100% of the input data (the
+    final fraction can be set using the :term:`final_data_fraction` parameter).
 
 Number of directions / calibration patches
     Increasing the number of directions (also referred to as calibration patches and

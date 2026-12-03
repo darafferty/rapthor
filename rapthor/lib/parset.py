@@ -235,22 +235,16 @@ class Parset:
         """
         # Global options
         options = settings["global"]
-        selfcal_data_fraction = options["selfcal_data_fraction"]
-        if not 0.0 < selfcal_data_fraction <= 1.0:
+        selfcal_data_minutes = options["selfcal_data_minutes"]
+        if not selfcal_data_minutes > 0:
             raise ValueError(
-                f"The selfcal_data_fraction parameter is {selfcal_data_fraction}; "
-                f"it must be > 0 and <= 1"
+                f"The selfcal_data_minutes parameter is {selfcal_data_minutes}. It must be > 0"
             )
         final_data_fraction = options["final_data_fraction"]
         if not 0.0 < final_data_fraction <= 1.0:
             raise ValueError(
                 f"The final_data_fraction parameter is {final_data_fraction}. "
                 f"It must be > 0 and <= 1"
-            )
-        if final_data_fraction < selfcal_data_fraction:
-            log.warning(
-                f"The final_data_fraction ({final_data_fraction}) "
-                f"is less than selfcal_data_fraction ({selfcal_data_fraction})"
             )
         if options["generate_initial_skymodel"] and options["download_initial_skymodel"]:
             raise ValueError(
