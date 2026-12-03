@@ -625,9 +625,8 @@ class Observation(object):
         if self.numsamples == 1:
             raise RuntimeError(
                 "Only one time slot is availble for imaging, but at least "
-                "two are required. Please increase the fraction of data "
-                "processed with the selfcal_data_fraction parameter or supply a "
-                "measurement set with more time slots."
+                "two are required. Please supply a measurement set with more "
+                "time slots."
             )
         delta_theta_deg = max(width_ra, width_dec) / 2.0
         target_timewidth_sec, target_bandwidth_hz = self.get_target_averaging_widths(

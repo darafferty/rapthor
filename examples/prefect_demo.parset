@@ -19,7 +19,6 @@ input_skymodel = tests/resources/integration_true_sky.txt
 apparent_skymodel = tests/resources/integration_apparent_sky.txt
 regroup_input_skymodel = False
 strategy = examples/prefect_demo_strategy.py
-selfcal_data_fraction = 1.0
 final_data_fraction = 1.0
 input_h5parm = None
 input_fulljones_h5parm = None

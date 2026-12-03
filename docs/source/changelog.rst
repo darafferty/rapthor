@@ -187,15 +187,19 @@ This release includes the following changes:
       model images at their own resolution. It resampled them to the resolution
       of the longest baseline when their cells were smaller than needed, which
       changed the model by up to 1%.
-    - When only part of an observation is used (see
-      :term:`selfcal_data_fraction` and :term:`final_data_fraction`), it is now
-      used in time ranges of whole solution intervals and at least 10 minutes,
-      spread over the observation: the number nearest to the requested
-      fraction, but at least one. The amount used does not depend on the number
-      of nodes, so that more nodes do not image more data, but calibrate the
-      same data sooner: when there are fewer ranges than nodes, each range is
-      split into as many chunks of whole solution intervals as fit on the
-      nodes at once.
+    - The data used by self calibration are now set as a time with
+      :term:`selfcal_data_minutes` (30 minutes of each observation by default),
+      or 20% of the observation if that is more, and the
+      ``selfcal_data_fraction`` option is ignored with a warning. All of a
+      shorter observation is used. When only part of an observation is used, it
+      is used in time ranges of whole solution intervals and at least 10
+      minutes, spread over the observation: the number nearest to the
+      requested time, but at least one. The time used does not depend on the
+      number of nodes, so that more nodes do not image more data, but calibrate
+      the same data sooner: when there are fewer ranges than nodes, each range
+      is split into as many chunks of whole solution intervals as fit on the
+      nodes at once. A :term:`final_data_fraction` below 1 is rounded in the
+      same way.
     - The data are chunked in time for each selfcal cycle, using the longest
       solution interval of the solves done in that cycle (now including the
       medium-phase solve). Earlier versions used the longest fast-phase,

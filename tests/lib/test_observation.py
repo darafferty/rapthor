@@ -1129,7 +1129,6 @@ def test_selfcal_cycles_chunk_the_whole_observation_for_their_own_solves(
     slow-gain cycle chunks (and peels) again."""
     obs, sample_times = make_chunking_observation(69)
     field.full_observations = [obs]
-    field.parset["selfcal_data_fraction"] = 1.0
     field.parset["cluster_specific"]["max_nodes"] = 3
     field.dd_interval_factor = 1
     phase_only = {
@@ -1494,35 +1493,54 @@ def test_selfcal_uses_about_96_minutes_whatever_the_number_of_nodes(
 
 
 @pytest.mark.parametrize(
-    "num_samples, data_fraction, solve_time, max_nodes, expected_sizes",
+    "num_samples, minutes, max_nodes, expected_ranges",
     [
-        pytest.param(
-            15, 1.0, 600, 3, [10, 5], id="15_minutes_with_a_partial_solve_on_a_spare_node"
-        ),
-        pytest.param(13, 1.0, 600, 3, [10, 3], id="13_minutes_with_a_short_partial_solve"),
-        pytest.param(40, 0.75, 1200, 3, [20, 20], id="whole_ranges_would_cover_it"),
-        pytest.param(15, 1.0, 120, 7, [2] * 6 + [3], id="2_minute_solves_on_seven_nodes"),
+        pytest.param(120, 30, 1, 3, id="2h_uses_30_minutes_on_one_node"),
+        pytest.param(120, 30, 3, 3, id="2h_uses_30_minutes_on_three_nodes"),
+        pytest.param(120, 30, 5, 3, id="2h_uses_30_minutes_on_five_nodes"),
+        pytest.param(480, 30, 3, 10, id="8h_uses_20_percent"),
+        pytest.param(480, 120, 1, 12, id="8h_uses_120_minutes"),
     ],
 )
-def test_chunking_uses_all_of_an_observation_in_chunks_of_whole_solves(
-    field,
-    make_chunking_observation,
-    num_samples,
-    data_fraction,
-    solve_time,
-    max_nodes,
-    expected_sizes,
+def test_selfcal_uses_the_minutes_or_20_percent_if_more(
+    field, make_chunking_observation, num_samples, minutes, max_nodes, expected_ranges
 ):
-    """All of an observation, or of one that the ranges nearest to the requested
-    fraction would cover (two 20-minute ranges for 30 minutes of a 40-minute one), is
-    used in chunks of whole solution intervals on up to one chunk per node, however
-    short (2 minutes for 2-minute solves on seven nodes, with a 1-minute partial one at
-    the end), and a partial interval at the end on a spare node."""
+    """Selfcal uses selfcal_data_minutes of each observation, or 20% if that is more:
+    30 minutes of a 2-hour observation, but 96 minutes of an 8-hour one, in 10-minute
+    ranges of the 10-minute solves, on any number of nodes."""
+    obs, sample_times = make_chunking_observation(num_samples, timepersample=60)
+    field.full_observations = [obs]
+    field.parset["selfcal_data_minutes"] = minutes
+    field.parset["cluster_specific"]["max_nodes"] = max_nodes
+
+    chunk_observations(field, [_full_jones_step(600)])
+
+    chunks = samples_in_chunks(sample_times, field.observations)
+    assert [len(chunk) for chunk in chunks] == [10] * expected_ranges
+
+
+@pytest.mark.parametrize(
+    "num_samples, solve_time, max_nodes, expected_sizes",
+    [
+        pytest.param(15, 600, 3, [10, 5], id="15_minutes_with_a_partial_solve_on_a_spare_node"),
+        pytest.param(13, 600, 3, [10, 3], id="13_minutes_with_a_short_partial_solve"),
+        pytest.param(40, 1200, 3, [20, 20], id="whole_ranges_would_cover_it"),
+        pytest.param(15, 120, 7, [2] * 6 + [3], id="2_minute_solves_on_seven_nodes"),
+    ],
+)
+def test_selfcal_uses_all_of_a_shorter_observation(
+    field, make_chunking_observation, num_samples, solve_time, max_nodes, expected_sizes
+):
+    """An observation shorter than 30 minutes, or than the ranges nearest to it (two
+    20-minute ranges for 30 minutes of a 40-minute one), is used whole, in chunks of
+    whole solution intervals on up to one chunk per node, however short (2 minutes for
+    2-minute solves on seven nodes, with a 1-minute partial one at the end), and a
+    partial interval at the end on a spare node."""
     obs, sample_times = make_chunking_observation(num_samples, timepersample=60)
     field.full_observations = [obs]
     field.parset["cluster_specific"]["max_nodes"] = max_nodes
 
-    chunk_observations(field, [_full_jones_step(solve_time)], data_fraction=data_fraction)
+    chunk_observations(field, [_full_jones_step(solve_time)])
 
     chunks = samples_in_chunks(sample_times, field.observations)
     assert [len(chunk) for chunk in chunks] == expected_sizes
@@ -1558,18 +1576,18 @@ def test_selected_ranges_hold_whole_solves_of_at_least_10_minutes(field, make_ch
 
 
 @pytest.mark.parametrize(
-    "selfcal_data_fraction, max_nodes, first_sizes, second_sizes",
+    "selfcal_data_minutes, max_nodes, first_sizes, second_sizes",
     [
-        pytest.param(0.8, 1, [30] * 3, [30] * 3, id="96_minutes_on_one_node"),
-        pytest.param(0.8, 3, [30] * 3, [30] * 3, id="96_minutes_on_three_nodes"),
-        pytest.param(0.8, 5, [30] * 3, [30] * 3, id="96_minutes_on_five_nodes"),
-        pytest.param(0.25, 1, [30], [30], id="30_minutes_on_one_node"),
-        pytest.param(0.25, 3, [10] * 3, [30], id="30_minutes_on_three_nodes"),
-        pytest.param(0.25, 5, [6] * 5, [30], id="30_minutes_on_five_nodes"),
+        pytest.param(96, 1, [30] * 3, [30] * 3, id="96_minutes_on_one_node"),
+        pytest.param(96, 3, [30] * 3, [30] * 3, id="96_minutes_on_three_nodes"),
+        pytest.param(96, 5, [30] * 3, [30] * 3, id="96_minutes_on_five_nodes"),
+        pytest.param(30, 1, [30], [30], id="30_minutes_on_one_node"),
+        pytest.param(30, 3, [10] * 3, [30], id="30_minutes_on_three_nodes"),
+        pytest.param(30, 5, [6] * 5, [30], id="30_minutes_on_five_nodes"),
     ],
 )
 def test_selfcal_cycles_use_the_same_data_in_chunks_of_their_own_solves(
-    field, make_chunking_observation, selfcal_data_fraction, max_nodes, first_sizes, second_sizes
+    field, make_chunking_observation, selfcal_data_minutes, max_nodes, first_sizes, second_sizes
 ):
     """In a 2-hour observation, the data are chosen in 30-minute ranges of the longest
     (30-minute) solves of any cycle, three for 96 minutes and one for 30, so that the
@@ -1580,7 +1598,7 @@ def test_selfcal_cycles_use_the_same_data_in_chunks_of_their_own_solves(
     The slow-gain cycle chunks (and peels) the same data again when they differ."""
     obs, sample_times = make_chunking_observation(120, timepersample=60)
     field.full_observations = [obs]
-    field.parset["selfcal_data_fraction"] = selfcal_data_fraction
+    field.parset["selfcal_data_minutes"] = selfcal_data_minutes
     field.parset["cluster_specific"]["max_nodes"] = max_nodes
     steps = [_full_jones_step(120), _full_jones_step(1800)]
 
@@ -1634,7 +1652,7 @@ def test_selfcal_cycles_share_the_chunks_of_the_intervals_inherited_from_earlier
 @pytest.mark.parametrize(
     "num_samples, final_data_fraction, expected",
     [
-        pytest.param(480, 0.2, False, id="same_data"),
+        pytest.param(15, 1.0, False, id="same_data"),
         pytest.param(480, 1.0, True, id="more_data"),
     ],
 )
@@ -1642,7 +1660,7 @@ def test_final_pass_is_needed_for_different_data(
     field, make_chunking_observation, num_samples, final_data_fraction, expected
 ):
     """A final step like the last selfcal step needs a final pass only if it uses other
-    data: all 8 hours rather than 96 minutes (20%)."""
+    data: all 8 hours rather than 96 minutes (20%), but not a 15-minute observation."""
     obs, _ = make_chunking_observation(num_samples, timepersample=60)
     field.full_observations = [obs]
     field.parset["cluster_specific"]["max_nodes"] = 1
