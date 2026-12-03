@@ -81,6 +81,7 @@
  'download_overwrite_skymodel': False,
  'facet_layout': None,
  'final_data_fraction': 1.0,
+ 'selfcal_data_minutes': 30,
  'ntimes_to_repeat_final_cycle': 0,
  'imaging_specific': {'apply_diagonal_solutions': True,
                       'bda_timebase': 20000.0,
@@ -145,6 +146,5 @@
  'mss': ['${input_ms}'],
  'separation_tolerance_arcsec': 0.05,
  'regroup_input_skymodel': True,
- 'selfcal_data_fraction': 0.2,
  'strategy': 'selfcal',
  'dde_mode': 'faceting'}

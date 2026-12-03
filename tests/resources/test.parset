@@ -6,7 +6,6 @@ data_colname = DATA
 input_skymodel = resources/test_true_sky.txt
 apparent_skymodel = resources/test_apparent_sky.txt
 regroup_input_skymodel = True
-selfcal_data_fraction = 0.2
 
 [calibration]
 fast_freqstep_hz = 1e6

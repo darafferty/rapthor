@@ -20,7 +20,6 @@ input_skymodel =
 apparent_skymodel = 
 regroup_input_skymodel = True
 strategy = 
-selfcal_data_fraction = 0.2
 input_h5parm = None
 input_fulljones_h5parm = None
 facet_layout = None
