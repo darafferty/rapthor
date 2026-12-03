@@ -1,20 +1,28 @@
 """Scheduler-independent process lifecycle helpers."""
 
 import logging
+import math
 import os
 
-import numpy as np
+from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA
+from rapthor.lib.strategy import default_calibration_strategy
 
 log = logging.getLogger("rapthor")
+
+# The shortest time range used when only part of an observation is used, so that the
+# data are spread over the observation in ranges of a whole number of solution
+# intervals, but not in many short ranges (as earlier versions also selected 600 s at a
+# time without calibration)
+MIN_RANGE_SECONDS = 600.0
 
 
 def do_final_pass(field, selfcal_steps, final_step):
     """
     Check the processing state to determine whether a final pass is needed.
 
-    A final pass is needed when selfcal was not done, when the final data
-    fraction or QUV settings require another pass, or when the final strategy
-    step differs from the last selfcal step.
+    A final pass is needed when selfcal was not done, when the final strategy step
+    differs from the last selfcal step, or when the final cycle would use other data
+    or the QUV settings require another pass.
     """
     if not selfcal_steps:
         return True
@@ -27,34 +35,95 @@ def do_final_pass(field, selfcal_steps, final_step):
         return False
 
     if final_step == selfcal_steps[field.cycle_number - 1]:
-        return (
-            not np.isclose(
-                field.parset["final_data_fraction"],
-                field.parset["selfcal_data_fraction"],
-            )
-            or field.make_quv_images
+        final_plan = _chunk_plan(
+            field, [final_step], field.parset["final_data_fraction"], shared=False
         )
+        return not _is_chunked_as_planned(field.observations, final_plan) or field.make_quv_images
 
     return True
 
 
-def chunk_observations(field, steps, data_fraction):
+def chunk_observations(field, steps, data_fraction=None, shared_steps=None):
     """
-    Chunk observations in time for calibration, data-fraction, or multi-node runs.
+    Chunk observations in time, choosing the data to use and spreading them over the
+    nodes.
 
-    The resulting data fraction may differ from observation to observation
-    depending on the length of each observation and the largest requested
-    calibration solution interval.
+    Of each observation, about the requested amount of data is used, in time ranges of
+    whole solution intervals of the longest solve of the steps that share their data
+    (see shared_steps). When the observation is shorter, or the ranges would cover it,
+    all of it is used, in up to one chunk for each node. Otherwise, time ranges spread
+    evenly over the observation are used, each of at least MIN_RANGE_SECONDS: the
+    nearest whole number to the requested amount, but at least one. For example, 32
+    minutes of 30-minute solves is one range, rather than two. The amount of data, and
+    so the imaging time, does not depend on the number of nodes: more nodes calibrate
+    the same data sooner, as each range can be split into chunks of whole solution
+    intervals of the steps' own longest solve, as many as there are nodes.
+
+    Parameters
+    ----------
+    field : Field object
+        The Field object for this run
+    steps : list of dict
+        The strategy steps whose solution intervals set the chunks
+    data_fraction : float, optional
+        The fraction of each observation to use. If None, the selfcal_data_fraction
+        is used
+    shared_steps : list of dict, optional
+        The strategy steps that use the same data, chosen with their longest solution
+        interval, so that their images can be compared (see rechunk_observations). If
+        None, the steps are used
     """
-    solve_time = _calibration_solve_time(field, steps)
-    chunk_time = _chunk_time_for_run(field, data_fraction, solve_time)
-    if chunk_time is None:
-        field.update_observations(field.full_observations)
-        return
+    _set_shared_intervals(field, shared_steps or steps)
+    plan = _chunk_plan(field, steps, data_fraction)
+    _log_chunk_plan(plan)
+    field.update_observations(_chunked_observations(plan))
 
-    _set_observation_data_fractions(field, data_fraction, solve_time)
-    max_chunks = None if data_fraction < 1.0 else field.parset["cluster_specific"]["max_nodes"]
-    field.chunk_observations(chunk_time, max_chunks=max_chunks)
+
+def rechunk_observations(field, steps, index):
+    """
+    Chunk observations again for a later selfcal cycle, if its solves need it.
+
+    Each cycle uses the same data, chosen with the longest solution interval of all
+    selfcal cycles, chunked for its own calibration solution intervals (see
+    chunk_observations). The current observations are kept
+    when the chunks do not change, as they may point to data with the outliers
+    peeled, and in a cycle without calibration, which applies the solutions of the
+    cycles before it (and so needs their chunks). New chunks start again from the
+    input data, so the outliers are peeled again if any cycle so far peeled them.
+
+    Parameters
+    ----------
+    field : Field object
+        The Field object for this run
+    steps : list of dict
+        The selfcal strategy steps
+    index : int
+        The index in steps of the step of the cycle to chunk
+
+    Returns
+    -------
+    step : dict
+        The strategy step to run the cycle with. When the observations are chunked
+        again, this is a copy with the peeling flag set (the strategy is unchanged)
+    """
+    step = steps[index]
+    if not step["do_calibrate"]:
+        return step
+
+    plan = _chunk_plan(field, [step], None)
+    if _is_chunked_as_planned(field.observations, plan):
+        return step
+
+    _log_chunk_plan(plan)
+    field.update_observations(_chunked_observations(plan))
+    # The peeling flag is only required in imaging cycles
+    peel_outliers = any(
+        earlier_step.get("peel_outliers", False) for earlier_step in steps[: index + 1]
+    )
+    if peel_outliers:
+        # Restore the outliers to the calibration sky model, as in the final cycle
+        field.imaged_sources_only = False
+    return {**step, "peel_outliers": peel_outliers}
 
 
 def make_report(field, outfile=None):
@@ -83,49 +152,159 @@ def make_report(field, outfile=None):
         f.writelines(output_lines)
 
 
-def _calibration_solve_time(field, steps):
-    if not steps or not any(step["do_calibrate"] for step in steps):
-        return None
-
-    fast_solint = max(step.get("fast_timestep_sec", 0) for step in steps)
-    slow_solint = max(step.get("slow_timestep_sec", 0) for step in steps)
-    max_dd_timestep = max(fast_solint, slow_solint)
-    max_di_timestep = max(step.get("fulljones_timestep_sec", 0) for step in steps)
-
-    return max(max_dd_timestep * field.dd_interval_factor, max_di_timestep)
-
-
-def _chunk_time_for_run(field, data_fraction, solve_time):
-    max_nodes = field.parset["cluster_specific"]["max_nodes"]
-    if data_fraction < 1.0:
-        return solve_time or 600.0  # Use a default chunk time of 600 seconds
-
-    if max_nodes <= 1:
-        return None
-
-    # Keep the calibration minimum independent of the requested node count.
-    return solve_time or min(obs.timepersample for obs in field.full_observations)
-
-
-def _set_observation_data_fractions(field, data_fraction, solve_time):
-    for obs in field.full_observations:
-        obs.data_fraction = data_fraction
-        if solve_time is None:
-            continue
-
-        min_fraction = min(1.0, solve_time / (obs.endtime - obs.starttime))
-        if data_fraction < min_fraction:
-            obs.log.warning(
-                "The specified value of data_fraction (%0.3f) results in "
-                "a total time for this observation that is less than the "
-                "largest potential calibration timestep (%.3f s). The data "
-                "fraction will be increased to %0.3f to attempt to meet "
-                "the timestep requirement.",
-                data_fraction,
-                solve_time,
-                min_fraction,
+def _solution_intervals(field, steps):
+    """Return the target interval in seconds and the DD factor of each solve run."""
+    intervals = []
+    # A step inherits the settings it omits from the steps before it, as field.update
+    # carries them forward, and from the field's current settings before those
+    settings = {}
+    for step in steps:
+        settings.update(step)
+        if step["do_calibrate"]:
+            strategy = step.get("calibration_strategy") or default_calibration_strategy()
+            intervals.extend(
+                _solution_interval(field, settings, solve)
+                for solve in _timed_solves(field, strategy)
             )
-            obs.data_fraction = min_fraction
+    return intervals
+
+
+def _timed_solves(field, strategy):
+    """Yield the solves whose solution intervals the calibration uses."""
+    for mode, solves in strategy.items():
+        if mode == "dd" and field.generate_screens and solves:
+            # Screens are solved at the interval of the first DD solve (its slot sets
+            # solint_solve1_timestep, see Calibrate._apply_solve_plan_inputs), and of the
+            # slow gains for amplitudes (see execution.calibrate.solves)
+            yield solves[0]
+            if "slow_gains" in solves:
+                yield "slow_gains"
+        else:
+            yield from solves
+
+
+def _solution_interval(field, step, solve):
+    key = CALIBRATION_SOLVE_METADATA[solve].target_timestep_key
+    target_timestep = step.get(key, getattr(field, key))
+    # The DD interval factor lengthens all but the full-Jones solution intervals,
+    # unless screens are generated (see Observation.set_calibration_parameters)
+    if solve == "full_jones" or field.generate_screens:
+        return target_timestep, 1
+    return target_timestep, field.dd_interval_factor
+
+
+def _set_shared_intervals(field, steps):
+    """Set the longest solution interval of the steps that share their chunks."""
+    # The interval is found once, as the steps' intervals can fall back to field
+    # settings that later cycles change
+    intervals = _solution_intervals(field, steps)
+    for obs in field.full_observations:
+        obs.shared_interval_timesteps = _chunk_timesteps(obs, intervals)
+
+
+def _chunk_plan(field, steps, data_fraction, shared=True):
+    """
+    Return the observation, and the name, start and end time, of each planned chunk.
+
+    If shared is True, the data are chosen with the shared solution interval of each
+    observation, so that the steps that share it use the same data, chunked for their
+    own intervals (see chunk_observations).
+    """
+    intervals = _solution_intervals(field, steps)
+    # A node count of 0 (unset) can reach here from the execution settings
+    max_nodes = max(1, field.parset["cluster_specific"]["max_nodes"])
+    plan = []
+    for obs, target_timesteps in zip(
+        field.full_observations, _target_timesteps(field, data_fraction)
+    ):
+        interval_timesteps = _chunk_timesteps(obs, intervals)
+        range_interval_timesteps = interval_timesteps
+        if shared:
+            range_interval_timesteps = max(interval_timesteps, obs.shared_interval_timesteps)
+        chunk_times = _observation_chunk_times(
+            obs, range_interval_timesteps, interval_timesteps, target_timesteps, max_nodes
+        )
+        plan.extend((obs, times) for times in chunk_times)
+    return plan
+
+
+def _target_timesteps(field, data_fraction):
+    """
+    Return the amount of data to use of each observation, in time slots.
+
+    If data_fraction is None, the selfcal_data_fraction is used. The chunks round the
+    amount to whole solution intervals.
+    """
+    if data_fraction is None:
+        data_fraction = field.parset["selfcal_data_fraction"]
+    return [data_fraction * obs.numsamples for obs in field.full_observations]
+
+
+def _observation_chunk_times(
+    obs, range_interval_timesteps, interval_timesteps, target_timesteps, max_nodes
+):
+    """
+    Return the name, start and end time of each chunk of an observation.
+
+    The data are chosen in ranges of whole solution intervals of range_interval_timesteps
+    and chunked in whole solution intervals of interval_timesteps (no longer).
+    """
+    if target_timesteps < obs.numsamples:
+        # Ranges of whole solution intervals, of at least MIN_RANGE_SECONDS: the nearest
+        # whole number (rounding a half up), but at least one. The number does not
+        # depend on the number of nodes, so that more nodes do not use (and image) more
+        # data, but calibrate the same data sooner
+        range_timesteps = range_interval_timesteps * math.ceil(
+            MIN_RANGE_SECONDS / (range_interval_timesteps * obs.timepersample)
+        )
+        num_ranges = max(1, math.floor(target_timesteps / range_timesteps + 0.5))
+        if num_ranges * range_timesteps < obs.numsamples:
+            # When there are fewer ranges than nodes, each range is split into as many
+            # chunks of whole solution intervals as fit on the nodes at once
+            chunks_per_range = max(
+                1, min(max_nodes // num_ranges, range_timesteps // interval_timesteps)
+            )
+            return obs.range_times(
+                num_ranges,
+                range_timesteps,
+                interval_timesteps=interval_timesteps,
+                chunks_per_range=chunks_per_range,
+            )
+    return obs.chunk_times(interval_timesteps, max_chunks=max_nodes)
+
+
+def _log_chunk_plan(plan):
+    """Log the amount of data of each observation that the planned chunks use."""
+    for obs in dict.fromkeys(obs for obs, _ in plan):
+        chunk_times = [times for chunk_obs, times in plan if chunk_obs is obs]
+        num_timesteps = sum(
+            round((endtime - starttime) / obs.timepersample) + 1
+            for _, starttime, endtime in chunk_times
+        )
+        obs.log.info(
+            "Using %.1f of %.1f min (%.0f%%) of the data in %d chunk%s",
+            num_timesteps * obs.timepersample / 60,
+            obs.numsamples * obs.timepersample / 60,
+            100 * num_timesteps / obs.numsamples,
+            len(chunk_times),
+            "s" if len(chunk_times) > 1 else "",
+        )
+
+
+def _chunked_observations(plan):
+    return [obs.chunk(*times) for obs, times in plan]
+
+
+def _chunk_timesteps(obs, intervals):
+    """Return the longest solution interval in time slots, as DP3 uses it (1 if none)."""
+    return max((obs.solution_interval_timesteps(*interval) for interval in intervals), default=1)
+
+
+def _is_chunked_as_planned(observations, plan):
+    # Different solution intervals can give the same chunks, for example when the
+    # number of nodes limits them, so compare the chunks themselves. They are compared
+    # as planned, before making the chunks scans the data
+    return [obs.planned_times for obs in observations] == [times for _, times in plan]
 
 
 def _selfcal_report_lines(field):
