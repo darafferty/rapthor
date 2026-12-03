@@ -216,7 +216,7 @@ def run_pipeline(
 
         # Copy the new tar file to shared_dir
         output_tar_path = shutil.copy2(tar_path, shared_dir)
-        primary_output_data.append(output_tar_path)
+        primary_output_data.append(Path(output_tar_path))
 
     for output_type, output_path in ancillary_outputs.items():
         # Tar the directory
@@ -226,7 +226,7 @@ def run_pipeline(
 
         # Copy the new tar file to shared_dir
         output_tar_path = shutil.copy2(tar_path, shared_dir)
-        ancillary_output_data.append(output_tar_path)
+        ancillary_output_data.append(Path(output_tar_path))
 
     return primary_output_data, ancillary_output_data
 
@@ -241,21 +241,15 @@ def create_dataproduct_structure(key, location):
             "project": {"projectCode": "DDT2_001"},
             "dataProduct": {
                 "size": os.path.getsize(location),
-                "_type": "CorrelatedDataProduct",
-                "subband": "SB-115",
-                "duration": "PT9M59.832658S",
+                "_type": "SkyImageDataProduct",
+                "locationFrame": "LSRK",
+                "observationPointing": "Pointing",
+                "restoringBeamMajor": "Angle",
+                "restoringBeamMinor": "Angle",
+                "rmsNoise": {"_attrs": {"units": "Jy/beam"}, "_value": 100.0},
+                "dataProductType": "Sky Image",
                 "fileName": filename,
-                "startTime": "2018-05-24T18:43:28.000",
-                "fileFormat": "AIPS++/CASA",
                 "md5checksum": "0",
-                "channelWidth": {"_attrs": {"units": "kHz"}, "_value": 97.65625},
-                "storageWriter": "DyscoStorageManager",
-                "stationSubband": "SB-115",
-                "dataProductType": "Correlator data",
-                "centralFrequency": {"_attrs": {"units": "MHz"}, "_value": 146.18988037109375},
-                "channelsPerSubband": 40,
-                "integrationInterval": {"_attrs": {"units": "s"}, "_value": 8.01112064},
-                "storageWriterVersion": "None",
             },
             "pipelineRun": {
                 "_type": "CalibrationPipeline",
@@ -287,7 +281,7 @@ def create_location_structure(location, i):
         "nameext": ".tar",
         "basename": filename,
         "checksum": str(i),
-        "location": location,
+        "location": str(location),
         "nameroot": filename,
     }
     return structure
@@ -298,8 +292,8 @@ def create_ancillary_structure(location, i):
     filename = location.name
 
     structure = {
-        "location": location,
-        "path": location,
+        "location": str(location),
+        "path": str(location),
         "size": os.path.getsize(location),
         "class": "File",
         "basename": filename,
