@@ -627,9 +627,10 @@ fragment alone does not establish a regression in these cases.
 - [ ] **L01 — Shared-facet I/O limits (existing limitation).**
   `tests/integration/test_shared_facet_rw.py` now runs the enabled case with
   three facets and passes with serial WSClean 3.7; the earlier abort did not
-  reproduce. WSClean stops with "Can't use bulk inversion with BDA yet" for
-  data with frequency BDA, so Rapthor leaves sharing off for such data and
-  logs a warning. Still to do: run the enabled case with `wsclean-mp`.
+  reproduce. The test images data with frequency BDA, which WSClean shares
+  facet I/O for since November 2026 (MERL-315); earlier versions stop with
+  "Can't use bulk inversion with BDA yet". Still to do: run the enabled case
+  with `wsclean-mp`.
 
 ### Changes Already Covered or Superseded
 

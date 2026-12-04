@@ -306,13 +306,6 @@ class Image(FlowOperation):
     def _shared_facet_rw_requested(self):
         return bool(self.use_facets and self.parset["imaging_specific"]["shared_facet_rw"])
 
-    def _uses_frequency_bda(self):
-        """Return whether the imaging data are averaged in frequency with BDA."""
-        return (
-            "bdaavg" in self.input_parms["prepare_data_steps"]
-            and self.field.image_bda_frequencybase > 0
-        )
-
     def _gridding_controls_for_sector(self, sector_index, shared_facet_rw):
         if self.apply_screens:
             # Screens are applied with IDG, which WSClean cannot grid in parallel
@@ -654,9 +647,7 @@ class Image(FlowOperation):
                     batch_system=self.batch_system,
                 )
             )
-        # WSClean stops with "Can't use bulk inversion with BDA yet" when it
-        # shares facet reads and writes for data that are averaged in frequency
-        shared_facet_rw = self._shared_facet_rw_requested() and not self._uses_frequency_bda()
+        shared_facet_rw = self._shared_facet_rw_requested()
         self.facet_counts = self._count_facets()
         gridding_controls = [
             self._gridding_controls_for_sector(index, shared_facet_rw)
@@ -712,13 +703,6 @@ class Image(FlowOperation):
             normalize_flux_scale=self.normalize_flux_scale,
             use_mpi=self.field.use_mpi,
         )
-        if self._shared_facet_rw_requested() and self._uses_frequency_bda():
-            log.warning(
-                "Shared facet reads and writes are not used, because WSClean does not "
-                "support them for data with baseline-dependent averaging in frequency. "
-                "To use them, set bda_frequencybase = 0 for imaging, and reset this "
-                "operation if it has already prepared its data."
-            )
         for index, sector in enumerate(self.imaging_sectors):
             log.info(
                 "WSClean resources for %s: facets=%d, shared_facet_rw=%s, "

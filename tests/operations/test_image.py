@@ -443,7 +443,6 @@ class TestImage:
         )
         field.parset["cluster_specific"]["max_nodes"] = 3 if use_mpi else 1
         _prepare_field_for_image(field, h5parm_filename=h5parm_file)
-        field.image_bda_frequencybase = 0.0
         _mock_facet_count(monkeypatch, facet_count)
         image = _initialize_operation(
             Image(field, index=1),
@@ -459,17 +458,17 @@ class TestImage:
             assert image.input_parms["mpi_cpus_per_task"] == [12]
 
     @pytest.mark.parametrize(
-        ("timebase", "frequencybase", "channels_are_regular", "expected_shared"),
+        ("timebase", "frequencybase", "channels_are_regular"),
         [
-            (0.0, 0.0, True, True),
-            (20000.0, 0.0, True, True),
-            (0.0, 5000.0, True, False),
-            (20000.0, 5000.0, True, False),
+            (0.0, 0.0, True),
+            (20000.0, 0.0, True),
+            (0.0, 5000.0, True),
+            (20000.0, 5000.0, True),
             # BDA is not applied to observations with irregular channels
-            (20000.0, 5000.0, False, True),
+            (20000.0, 5000.0, False),
         ],
     )
-    def test_shared_facet_rw_is_not_used_with_bda_in_frequency(
+    def test_shared_facet_rw_is_used_with_bda(
         self,
         field,
         monkeypatch,
@@ -479,10 +478,7 @@ class TestImage:
         timebase,
         frequencybase,
         channels_are_regular,
-        expected_shared,
     ):
-        # WSClean stops with "Can't use bulk inversion with BDA yet" when it
-        # shares facet reads and writes for data that are averaged in frequency
         field.parset["imaging_specific"]["shared_facet_rw"] = True
         field.parset["cluster_specific"].update(
             parallel_gridding_tasks=6, max_cores=12, max_threads=12
@@ -498,12 +494,10 @@ class TestImage:
 
         uses_bda = (timebase > 0 or frequencybase > 0) and channels_are_regular
         assert ("bdaavg" in image.input_parms["prepare_data_steps"]) is uses_bda
-        assert image.input_parms["shared_facet_rw"] == [expected_shared]
-        # The warning is given when imaging runs, not when it is set up
-        assert "bda_frequencybase" not in caplog.text
+        assert image.input_parms["shared_facet_rw"] == [True]
         with caplog.at_level("WARNING"):
             image.run()
-        assert ("bda_frequencybase" in caplog.text) is not expected_shared
+        assert "Shared facet reads and writes" not in caplog.text
 
     @pytest.mark.parametrize(
         ("nodes", "expected"),
