@@ -724,8 +724,8 @@ branch, so a plain merge keeps them. Each row names the branch's counterpart.
    * - ``CALIBRATION_STRATEGY.md``
      - ``.agents/scientific_glossary.md`` and :ref:`calibration_strategy_details`
 
-The option ``wsclean_predict_beam_interval`` was also added to ``master`` and
-is not on the branch.
+The option :term:`wsclean_predict_beam_interval` was also added to ``master``
+and has since been ported.
 
 
 Size of the change
@@ -1076,7 +1076,7 @@ Parset options
        ``prefect_fits_preview_clip_percentile``, ``filter_skymodel_ncores``
    * - Added to ``[imaging]``
      - ``model_mosaic_method``
-   * - On ``master`` only
+   * - Ported from ``master``
      - ``wsclean_predict_beam_interval`` (added after the ancestor)
 
 See :ref:`rapthor_parset` for the descriptions and :ref:`upgrading` for the

@@ -194,6 +194,7 @@ class WscleanPredictOptions:
     channel_range: tuple[int, int]
     model_storage_manager: str
     num_threads: int
+    beam_interval_s: float
     apply_time_frequency_smearing: bool = False
     temp_dir: Optional[str] = None
 
@@ -285,6 +286,14 @@ def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:
         "-predict",
         "-facet-regions",
         options.region_file,
+        # Multiply the true-sky model by the full beam at each facet, divided by the
+        # beam that the Measurement Set records as already applied to the data, so
+        # that the model matches the data whatever beam has been applied to them.
+        # WSClean reads that record from the DATA column, also when the solves use
+        # another data column.
+        "-apply-facet-beam",
+        "-facet-beam-update",
+        str(options.beam_interval_s),
     ]
     append_flag(
         command,
