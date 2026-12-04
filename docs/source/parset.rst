@@ -285,7 +285,9 @@ The available options are described below under their respective sections.
         disabled, DP3 uses the full beam mode. When only the array beam is used, a small
         beam error remains in the data, caused by not correcting for the differential
         element beam. Use of the array beam leads to four times faster predict compared to
-        using the full beam.
+        using the full beam. With the full beam, the beam applied to the input data
+        (for example by LINC) is undone at the start of the run, which writes a copy of
+        the data (see :ref:`structure`).
 
     parallelbaselines
         Parallelize model calculation over baselines, instead of parallelizing over

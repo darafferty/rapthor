@@ -17,6 +17,7 @@ from rapthor.execution.pipeline.plan import (
     SUPPORTED_PIPELINE_FEATURES,
     calibration_mode_flags,
     collect_pipeline_features,
+    needs_concatenate_operation,
 )
 from rapthor.execution.pipeline.skymodels import update_field
 from rapthor.execution.prefect_logging import publish_python_logs_to_prefect
@@ -135,13 +136,16 @@ def _run_locked_pipeline(
         log.info("Prefect run tags: %s", ", ".join(config.run_tags))
 
     field = hooks.build_field(parset)
-    needs_concatenation = any(len(obs) > 1 for obs in field.epoch_observations)
+    needs_concatenation = needs_concatenate_operation(field)
     if needs_concatenation:
         hooks.preflight_execution(field, [], config, {"concatenate"})
-        log.info(
-            "MS files with different frequencies found for one or more epochs. "
-            "Concatenation over frequency will be done."
-        )
+        if any(len(obs) > 1 for obs in field.epoch_observations):
+            log.info(
+                "MS files with different frequencies found for one or more epochs. "
+                "Concatenation over frequency will be done."
+            )
+        if not field.use_array_beam:
+            log.info("The full beam is used: the beam applied to the input data will be undone.")
         _run_required_operation(factories.concatenate, "concatenate", field, 1)
 
     strategy_steps = hooks.set_strategy(field)
