@@ -55,6 +55,13 @@ This release includes the following changes:
       draws each source; a margin of one pixel changed the model of a source
       near the edge by about 30%. A warning is logged when a model image
       exceeds 16384 pixels on a side.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      model images are now always centred on the phase centre. After the first
+      cycle they were centred on the middle of the imaging sectors, but DP3 and
+      WSClean place a model image at the phase centre, so the model was wrong
+      whenever the sectors were not centred on it, for example with
+      :term:`grid_center_ra` and :term:`grid_center_dec` or with sectors
+      defined by the user.
     - With :term:`use_image_based_predict` and :term:`use_array_beam` set to
       ``False``, DP3 now applies the full beam to the model predicted from the
       model images. Earlier versions applied only the array factor, so the
