@@ -116,9 +116,9 @@ def test_rapthor_run_wsclean_predicts_multiple_frequency_bands(
     assert predict_commands
     assert all("-no-reorder" in record.command for record in predict_commands)
     assert {_wsclean_channel_range(record.command) for record in predict_commands} == {
-        (0, 3),
-        (3, 6),
-        (6, 8),
+        (0, 2),
+        (2, 5),
+        (5, 8),
     }
     assert (working_dir / "solutions" / "calibrate_1" / "field-solutions.h5").is_file()
     assert sorted((working_dir / "images" / "image_1").glob("*-MFS-image.fits"))

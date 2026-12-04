@@ -37,13 +37,13 @@ from rapthor.execution.config import ExecutionConfig
             80.0,
             30.0,
             [
-                {"frequency_bandwidth": [110.0, 30.0], "channel_range": (0, 3)},
-                {"frequency_bandwidth": [140.0, 30.0], "channel_range": (3, 6)},
-                {"frequency_bandwidth": [165.0, 20.0], "channel_range": (6, 8)},
+                {"frequency_bandwidth": [105.0, 20.0], "channel_range": (0, 2)},
+                {"frequency_bandwidth": [130.0, 30.0], "channel_range": (2, 5)},
+                {"frequency_bandwidth": [160.0, 30.0], "channel_range": (5, 8)},
             ],
         ),
     ],
-    ids=["single-channel", "exact-division", "uneven-final-chunk"],
+    ids=["single-channel", "exact-division", "uneven-division"],
 )
 def test_wsclean_prediction_frequency_chunks_cover_each_channel_once(
     monkeypatch,
@@ -68,6 +68,24 @@ def test_wsclean_prediction_frequency_chunks_cover_each_channel_once(
     assert chunks == expected_chunks
     covered_channels = [channel for chunk in chunks for channel in range(*chunk["channel_range"])]
     assert covered_channels == list(range(len(frequencies)))
+
+
+@pytest.mark.parametrize(
+    ("channel_count", "band_count", "expected_ranges"),
+    [
+        pytest.param(8, 3, [(0, 2), (2, 5), (5, 8)], id="8-channels-3-bands"),
+        pytest.param(10, 3, [(0, 3), (3, 6), (6, 10)], id="10-channels-3-bands"),
+        pytest.param(9, 4, [(0, 2), (2, 4), (4, 6), (6, 9)], id="9-channels-4-bands"),
+        pytest.param(1, 1, [(0, 1)], id="single-channel"),
+    ],
+)
+def test_wsclean_channel_ranges_match_wsclean_output_channels(
+    channel_count, band_count, expected_ranges
+):
+    """WSClean's -channels-out puts band k of N at channel floor(k * n / N)."""
+    assert (
+        calibrate_prediction._wsclean_channel_ranges(channel_count, band_count) == expected_ranges
+    )
 
 
 @pytest.mark.parametrize(
