@@ -110,8 +110,9 @@ def sky(test_ms_info, tmp_path_factory):
 def predict_model(test_ms, test_ms_info, sky, tmp_path):
     """Return a function that predicts the summed model of one prediction path."""
 
-    def predict(path, use_array_beam=False, applied_beam=None):
-        workdir = tmp_path / f"{path}_{use_array_beam}_{applied_beam}"
+    def predict(path, use_array_beam=False, applied_beam=None, geometry=None):
+        cellsize, imsize = geometry or (CELLSIZE_DEG, [IMAGE_SIZE, IMAGE_SIZE])
+        workdir = tmp_path / f"{path}_{use_array_beam}_{applied_beam}_{cellsize * 3600:.4f}"
         workdir.mkdir()
         msin = _copy_test_ms(test_ms, workdir, applied_beam)
         payload = {
@@ -146,8 +147,8 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
                 "skymodel": sky["skymodel"],
                 "model_image_root": "calibration_model",
                 "model_image_ra_dec": sky["ra_dec"],
-                "model_image_imsize": [IMAGE_SIZE, IMAGE_SIZE],
-                "model_image_cellsize": CELLSIZE_DEG,
+                "model_image_imsize": imsize,
+                "model_image_cellsize": cellsize,
                 "model_image_frequency_bandwidth": [sky["frequency"], 1e6],
                 "max_predict_bandwidth_hz": 2e6,
                 # Update the beam at every time sample, as the reference does
@@ -156,8 +157,8 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
                 "model_images": [(workdir / "calibration_model-term-0.fits").as_posix()],
                 "ra_mid": math.degrees(test_ms_info["ra"]),
                 "dec_mid": math.degrees(test_ms_info["dec"]),
-                "facet_region_width_ra": IMAGE_SIZE * CELLSIZE_DEG * 1.2,
-                "facet_region_width_dec": IMAGE_SIZE * CELLSIZE_DEG * 1.2,
+                "facet_region_width_ra": imsize[0] * cellsize * 1.2,
+                "facet_region_width_dec": imsize[1] * cellsize * 1.2,
                 "facet_region_file": "field_facets_ds9.reg",
                 "facet_region_path": (workdir / "field_facets_ds9.reg").as_posix(),
             },
@@ -292,3 +293,14 @@ def test_wsclean_prediction_divides_by_the_applied_element_beam(
 
     assert _relative_difference(wsclean, reference) < TOLERANCE
     assert _relative_difference(predict_model("component", use_array_beam=False), reference) > 0.1
+
+
+def test_wsclean_prediction_from_model_image_with_small_cells(predict_model):
+    """Cells smaller than the longest baselines need, 7.2 rather than 9 arcsec, leave the
+    model unchanged: WSClean predicts from the model image itself. Resampling it to the
+    resolution of the longest baseline, as WSClean does by default, changed it by up to 1%."""
+    full_beam = predict_model("component", use_array_beam=False)
+
+    wsclean = predict_model("wsclean", geometry=(0.8 * CELLSIZE_DEG, [2560, 2560]))
+
+    assert _relative_difference(wsclean, full_beam) < TOLERANCE
