@@ -161,9 +161,8 @@ Phase-only direction-dependent cycles
     solution products.
 
 WSClean prediction channels
-    With :term:`use_wsclean_predict`, prediction covers every requested channel,
-    including the last channel of each frequency chunk. The ``-channel-range``
-    end index is exclusive; the old path could omit that last channel.
+    With :term:`use_wsclean_predict`, prediction covers every channel. The old
+    path could omit the last channel of each frequency chunk.
 
     Related documentation: :term:`wsclean_predict_bw` controls prediction
     frequency grouping.

@@ -10,50 +10,49 @@ from rapthor.execution.config import ExecutionConfig
 
 
 @pytest.mark.parametrize(
-    ("frequencies", "fallback_bandwidth", "max_bandwidth", "expected_chunks"),
+    ("frequencies", "fallback_bandwidth", "max_bandwidth", "expected_bands"),
     [
-        (
+        pytest.param(
             [150_000_000.0],
             1_000_000.0,
             2_000_000.0,
-            [
-                {
-                    "frequency_bandwidth": [150_000_000.0, 1_000_000.0],
-                    "channel_range": [0, 1],
-                }
-            ],
+            [[150_000_000.0, 1_000_000.0]],
+            id="single-channel",
         ),
-        (
+        pytest.param(
             [100.0, 110.0, 120.0, 130.0],
             40.0,
             20.0,
-            [
-                {"frequency_bandwidth": [105.0, 20.0], "channel_range": [0, 2]},
-                {"frequency_bandwidth": [125.0, 20.0], "channel_range": [2, 4]},
-            ],
+            [[105.0, 20.0], [125.0, 20.0]],
+            id="exact-division",
         ),
-        (
+        # Channels 0-1, 2-4 and 5-7, as WSClean's -channels-out 3 splits them
+        pytest.param(
             [100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0],
             80.0,
             30.0,
-            [
-                {"frequency_bandwidth": [105.0, 20.0], "channel_range": [0, 2]},
-                {"frequency_bandwidth": [130.0, 30.0], "channel_range": [2, 5]},
-                {"frequency_bandwidth": [160.0, 30.0], "channel_range": [5, 8]},
-            ],
+            [[105.0, 20.0], [130.0, 30.0], [160.0, 30.0]],
+            id="uneven-division",
+        ),
+        # WSClean splits the channels in order of frequency, whatever their order
+        pytest.param(
+            [170.0, 160.0, 150.0, 140.0, 130.0, 120.0, 110.0, 100.0],
+            80.0,
+            30.0,
+            [[105.0, 20.0], [130.0, 30.0], [160.0, 30.0]],
+            id="descending-frequencies",
         ),
     ],
-    ids=["single-channel", "exact-division", "uneven-division"],
 )
-def test_wsclean_prediction_bands_cover_each_channel_once(
+def test_wsclean_prediction_bands_match_wsclean_output_channels(
     monkeypatch,
     tmp_path,
     frequencies,
     fallback_bandwidth,
     max_bandwidth,
-    expected_chunks,
+    expected_bands,
 ):
-    """Frequency bands must be complete, ordered, and non-overlapping."""
+    """Each band is drawn at the centre and width of the channels that WSClean gives it."""
     monkeypatch.setattr(
         calibrate_prediction,
         "_measurement_set_channel_frequencies",
@@ -68,11 +67,7 @@ def test_wsclean_prediction_bands_cover_each_channel_once(
 
     [model] = calibrate_prediction.plan_wsclean_predict_models(payload)
 
-    assert model["bands"] == expected_chunks
-    covered_channels = [
-        channel for band in model["bands"] for channel in range(*band["channel_range"])
-    ]
-    assert covered_channels == list(range(len(frequencies)))
+    assert [band["frequency_bandwidth"] for band in model["bands"]] == expected_bands
 
 
 def test_wsclean_prediction_models_are_planned_once_per_set_of_channels(monkeypatch, tmp_path):
@@ -120,10 +115,7 @@ def test_draw_wsclean_predict_model_names_the_band_image_as_wsclean_reads_it(
     payload = _wsclean_payload(tmp_path, ["input.ms"])
     model = {
         "name": str(tmp_path / "wsclean_predict_model_1"),
-        "bands": [
-            {"frequency_bandwidth": [100.0 + 10 * band, 10.0], "channel_range": [band, band + 1]}
-            for band in range(band_count)
-        ],
+        "bands": [{"frequency_bandwidth": [100.0 + 10 * band, 10.0]} for band in range(band_count)],
         "chunks": [0],
     }
 
@@ -222,9 +214,12 @@ def test_copy_wsclean_predict_chunk_copies_the_chunk_rows_of_the_solve_data_colu
     [("local_scratch_dir", False), ("local_scratch_dir", True), (None, False)],
 )
 @pytest.mark.parametrize("fail_prediction", [False, True])
-def test_wsclean_prediction_uses_owned_scratch_for_command_and_environment(
-    tmp_path, monkeypatch, scratch_option, keep_temporary_files, fail_prediction
+def test_wsclean_prediction_reuses_the_reordered_data_in_one_owned_scratch_directory(
+    tmp_path, scratch_option, keep_temporary_files, fail_prediction
 ):
+    """The facets of a chunk share the data reordered for the first facet, kept in one
+    temporary directory of the worker, which is removed also when a prediction fails.
+    Without local scratch, the directory is in the pipeline working directory."""
     workdir = tmp_path / "working"
     workdir.mkdir()
     input_ms = tmp_path / "input.ms"
@@ -234,7 +229,7 @@ def test_wsclean_prediction_uses_owned_scratch_for_command_and_environment(
     unrelated_file = scratch / "another-job.txt"
     unrelated_file.write_text("preserve")
     inherited_tmpdir = os.environ.get("TMPDIR")
-    prediction_directories = []
+    commands = []
 
     class RecordingShellOperation:
         def __init__(self, **kwargs):
@@ -242,19 +237,16 @@ def test_wsclean_prediction_uses_owned_scratch_for_command_and_environment(
 
         def run(self):
             command = shlex.split(self.kwargs["commands"][-1])
-            assert "-predict" in command
-            if scratch_option is None:
-                assert "-temp-dir" not in command
-                assert "TMPDIR" not in self.kwargs.get("env", {})
+            commands.append(command)
+            temp_dir = Path(command[command.index("-temp-dir") + 1])
+            assert temp_dir.is_dir()
+            for variable in ("TMPDIR", "TMP", "TEMP"):
+                assert self.kwargs["env"][variable] == str(temp_dir)
+            if "-reuse-reordered" in command:
+                assert (temp_dir / "reordered-data").read_text() == "temporary"
             else:
-                temp_dir = Path(command[command.index("-temp-dir") + 1])
-                assert temp_dir.parent == scratch
-                assert temp_dir.is_dir()
-                for variable in ("TMPDIR", "TMP", "TEMP"):
-                    assert self.kwargs["env"][variable] == str(temp_dir)
                 (temp_dir / "reordered-data").write_text("temporary")
-                prediction_directories.append(temp_dir)
-            if fail_prediction:
+            if fail_prediction and "-reuse-reordered" in command:
                 raise RuntimeError("predict failed")
 
     config_kwargs = {"keep_temporary_files": keep_temporary_files}
@@ -264,7 +256,7 @@ def test_wsclean_prediction_uses_owned_scratch_for_command_and_environment(
     payload = _wsclean_payload(workdir, [str(input_ms)])
     model = {
         "name": str(workdir / "wsclean_predict_model_1"),
-        "bands": [{"frequency_bandwidth": [150_000_000.0, 1_000_000.0], "channel_range": [0, 1]}],
+        "bands": [{"frequency_bandwidth": [150_000_000.0, 1_000_000.0]}],
         "chunks": [0],
     }
 
@@ -273,7 +265,7 @@ def test_wsclean_prediction_uses_owned_scratch_for_command_and_environment(
             payload,
             {"msin": str(input_ms)},
             0,
-            {"patch_names": ["patch1", "patch2"]},
+            {"patch_names": ["patch1", "patch2", "patch3"]},
             model,
             config,
             shell_operation_cls=RecordingShellOperation,
@@ -284,13 +276,17 @@ def test_wsclean_prediction_uses_owned_scratch_for_command_and_environment(
             predict()
     else:
         assert predict() == {"msin": str(input_ms)}
-    if scratch_option is not None:
-        assert len(prediction_directories) == (1 if fail_prediction else 2)
-        assert len(set(prediction_directories)) == len(prediction_directories)
-        for temp_dir in prediction_directories:
-            assert temp_dir.exists() == keep_temporary_files
-        if not keep_temporary_files:
-            assert list(scratch.iterdir()) == [unrelated_file]
+        assert [
+            ("-save-reordered" in command, "-reuse-reordered" in command) for command in commands
+        ] == [(True, False), (True, True), (False, True)]
+    [temp_dir] = {Path(command[command.index("-temp-dir") + 1]) for command in commands}
+    if scratch_option is None:
+        assert temp_dir == workdir / "wsclean_predict_chunk_1_tmp"
+    else:
+        assert temp_dir.parent == scratch
+    assert temp_dir.exists() == keep_temporary_files
+    if not keep_temporary_files:
+        assert list(scratch.iterdir()) == [unrelated_file]
     assert unrelated_file.read_text() == "preserve"
     assert os.environ.get("TMPDIR") == inherited_tmpdir
 

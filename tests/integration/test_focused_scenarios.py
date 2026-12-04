@@ -15,7 +15,7 @@ from rapthor.execution.image.commands import (
     build_prepare_imaging_data_command,
 )
 from rapthor.lib.miscellaneous import convert_mjd2mvt
-from tests.conftest import copy_ms_to_next_band
+from tests.conftest import copy_ms_to_later_epoch, copy_ms_to_next_band
 
 from .utils import (
     assert_h5parm_has_solutions,
@@ -69,9 +69,8 @@ def _assert_wsclean_applies_h5parm(working_dir, operation, h5parm, *, diagonal=F
         assert any("-diagonal-visibilities" in record.command for record in wsclean_commands)
 
 
-def _wsclean_channel_range(command):
-    range_index = command.index("-channel-range")
-    return tuple(int(value) for value in command[range_index + 1 : range_index + 3])
+def _option_value(command, option):
+    return command[command.index(option) + 1]
 
 
 @pytest.mark.integration
@@ -89,13 +88,18 @@ def _wsclean_channel_range(command):
 def test_rapthor_run_wsclean_predicts_multiple_frequency_bands(
     generated_parset_path,
     single_loop_strategy_path,
+    test_ms,
+    tmp_path,
 ):
-    """WSClean prediction covers every MS channel across multiple narrow bands."""
+    """WSClean prediction covers every MS channel across multiple narrow bands, for
+    each of two calibration chunks (one per epoch), drawing each band once."""
+    later_epoch = copy_ms_to_later_epoch(test_ms, tmp_path / "later_epoch.ms")
     updated_parset_path = update_parset_path(
         generated_parset_path,
         {
             "allow_internet_access": "False",
             "strategy": str(single_loop_strategy_path),
+            "input_ms": f"[{test_ms}, {later_epoch}]",
             "use_wsclean_predict": "True",
             "wsclean_predict_bw": "75000.0",
             "reweight": "False",
@@ -107,6 +111,19 @@ def test_rapthor_run_wsclean_predicts_multiple_frequency_bands(
     assert "Operation calibrate_1 completed" in output
     assert "Operation image_1 completed" in output
     working_dir = Path(get_working_dir_from_parset(updated_parset_path))
+    copy_commands = find_command_records(
+        working_dir, operation="calibrate_1", executable="DP3", contains="steps=[]"
+    )
+    assert len(copy_commands) == 2
+    # The 8 channels are split into 3 bands, each drawn once for both chunks
+    draw_commands = find_command_records(
+        working_dir, operation="calibrate_1", executable="wsclean", contains="-draw-model"
+    )
+    assert sorted(_option_value(record.command, "-name")[-5:] for record in draw_commands) == [
+        "-0000",
+        "-0001",
+        "-0002",
+    ]
     predict_commands = find_command_records(
         working_dir,
         operation="calibrate_1",
@@ -114,12 +131,15 @@ def test_rapthor_run_wsclean_predicts_multiple_frequency_bands(
         contains="-predict",
     )
     assert predict_commands
-    assert all("-no-reorder" in record.command for record in predict_commands)
-    assert {_wsclean_channel_range(record.command) for record in predict_commands} == {
-        (0, 2),
-        (2, 5),
-        (5, 8),
-    }
+    assert all(_option_value(record.command, "-channels-out") == "3" for record in predict_commands)
+    # Each chunk's data are reordered once, by the prediction of its first facet
+    chunk_measurement_sets = {record.command[-1] for record in predict_commands}
+    assert len(chunk_measurement_sets) == 2
+    assert sorted(
+        record.command[-1]
+        for record in predict_commands
+        if "-reuse-reordered" not in record.command
+    ) == sorted(chunk_measurement_sets)
     assert (working_dir / "solutions" / "calibrate_1" / "field-solutions.h5").is_file()
     assert sorted((working_dir / "images" / "image_1").glob("*-MFS-image.fits"))
 
