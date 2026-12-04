@@ -187,6 +187,12 @@ This release includes the following changes:
       model images at their own resolution. It resampled them to the resolution
       of the longest baseline when their cells were smaller than needed, which
       changed the model by up to 1%.
+    - With the full beam (:term:`use_array_beam` = ``False``), the beam applied
+      to the input data is now undone whether or not the data are
+      concatenated, so that calibration and prediction do not model the beam
+      on data that are already corrected for it. Earlier versions undid it
+      only in concatenated data. This writes a copy of the data at the start
+      of the run.
 
 
 Version 3.0 (unreleased)
