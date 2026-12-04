@@ -181,3 +181,31 @@ def test_mismatched_time_frequency_smearing_options_warn(tmp_path, caplog):
     assert parset["calibration_specific"]["correct_time_frequency_smearing"] is True
     assert parset["imaging_specific"]["correct_time_frequency_smearing"] is False
     assert "Correction for time and frequency smearing is enabled" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "predict_option",
+    [
+        pytest.param("use_image_based_predict", id="dp3-image"),
+        pytest.param("use_wsclean_predict", id="wsclean"),
+    ],
+)
+def test_image_based_prediction_switches_off_calibration_bda(tmp_path, caplog, predict_option):
+    """BDA stays off until it is tested with a DP3 that keeps seed solutions on BDA data."""
+    with caplog.at_level(logging.WARNING, logger="rapthor:parset"):
+        parset = _prepare_run_from_parset(
+            tmp_path,
+            {
+                "calibration": {
+                    predict_option: "True",
+                    "bda_timebase": "20000.0",
+                    "bda_frequencybase": "5000.0",
+                }
+            },
+        )
+
+    assert parset["calibration_specific"]["bda_timebase"] == 0
+    assert parset["calibration_specific"]["bda_frequencybase"] == 0
+    assert f"Switching off BDA during calibration, since {predict_option}" in caplog.text
+    # Imaging BDA does not depend on the calibration prediction method
+    assert parset["imaging_specific"]["bda_timebase"] == 20000.0

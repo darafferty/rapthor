@@ -342,11 +342,26 @@ class Parset:
             )
             options["use_image_based_predict"] = False
 
-        if (options["use_image_based_predict"] or options["use_wsclean_predict"]) and (
+        image_predict_option = next(
+            (
+                option
+                for option in ("use_wsclean_predict", "use_image_based_predict")
+                if options[option]
+            ),
+            None,
+        )
+        if image_predict_option and (
             options["bda_timebase"] > 0 or options["bda_frequencybase"] > 0
         ):
+            # DP3 averages the predicted model columns and buffers with the data,
+            # and its BDA solves chain through the kept model. But DP3 builds
+            # without commit 0c894f84 (December 2026), such as 6.6, ignore the
+            # initial solutions of a BDA solve, which seed the solves from the
+            # earlier cycles, so BDA has not been tested with these paths.
             log.warning(
-                "Switching off BDA during solving, since image-based prediction is activated."
+                f"Switching off BDA during calibration, since {image_predict_option} is "
+                "activated. BDA has not yet been tested with image-based prediction and "
+                "a DP3 that keeps the initial solutions of BDA solves."
             )
             options["bda_timebase"] = 0
             options["bda_frequencybase"] = 0
