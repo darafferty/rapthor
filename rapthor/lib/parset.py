@@ -307,16 +307,12 @@ class Parset:
             raise ValueError(
                 f"The dd_interval_factor parameter is {dd_interval_factor}; it must be >= 1"
             )
-        elif dd_interval_factor > 1 and solveralgorithm != "directioniterative":
-            log.warning(
-                f"Switching from the '{solveralgorithm}' solver to the "
-                "'directioniterative' solver, since dd_interval_factor > 1."
-            )
-            options["solveralgorithm"] = "directioniterative"
-        if dd_interval_factor > 1:
+        elif dd_interval_factor > 1:
             # TODO: direction-dependent solution intervals cannot yet be used with
-            # multi-calibration; once they can be, the restriction on their use
-            # should be removed
+            # multi-calibration, because DP3 cannot apply them to the model that
+            # later solves reuse; once they can be, remove this restriction and
+            # switch to the 'directioniterative' solver, the only one that supports
+            # them
             log.warning(
                 "Switching off direction-dependent intervals, since they are not yet supported."
             )
