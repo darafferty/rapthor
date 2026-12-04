@@ -127,6 +127,8 @@ This release includes the following changes:
       solves, such as the medium-phase and slow-gain solves, the model without
       those solutions, so they solved again for the corrections that the
       earlier solves had already found.
+      The same applied to the direction-independent ``["fast_phase",
+      "medium_phase", "slow_gains"]`` strategy, which is fixed as well.
 
 
 Version 3.0 (unreleased)

@@ -104,7 +104,6 @@ SOLVE_SLOT_ARGUMENTS = [
     ("correcttimesmearing", "correcttimesmearing"),
     ("keepmodel", "keepmodel"),
     ("reusemodel", "reusemodel"),
-    ("modeldatacolumns", "modeldatacolumns"),
 ]
 
 
