@@ -79,6 +79,17 @@ This release includes the following changes:
     - The number of cores used to filter the sky model with PyBDSF can now be
       set with :term:`filter_skymodel_ncores`. By default, :term:`max_threads`
       cores are used, as before.
+    - The number of parallel gridding tasks of WSClean is now chosen for each
+      imaging sector from the number of facets inside its image, the output
+      channels per node and the number of threads that WSClean actually uses
+      (see :term:`parallel_gridding_tasks`). When :term:`shared_facet_rw` is
+      enabled, shared facet reads and writes are used unless they would more
+      than halve the number of parallel gridding tasks. For data averaged in
+      frequency with baseline-dependent averaging, sharing needs a WSClean
+      build from 18 November 2026 or later.
+    - Imaging with MPI (:term:`use_mpi`) makes better use of the nodes when
+      facets are used: all facets of an output channel are sent to its node
+      together, and a sector uses no more nodes than it has output channels.
     - An :term:`input_h5parm` with direction-independent solutions can now be
       used in image-only cycles. Its solutions are applied before imaging, and
       no input sky model is needed. When no calibration is done, the solution

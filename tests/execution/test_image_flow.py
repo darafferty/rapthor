@@ -11,6 +11,7 @@ import rapthor.execution.image.outputs as image_outputs_module
 import rapthor.execution.image.preparation as image_preparation_module
 import rapthor.execution.image.sector as image_sector_module
 import rapthor.execution.image.wsclean as image_wsclean_module
+import rapthor.operations.image.base as image_operation_module
 from rapthor.execution.commands import build_fpack_command, normalize_command
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.image.builders import image_payload_from_inputs
@@ -646,7 +647,7 @@ def _image_input_parms():
         "photometry_skymodel": None,
         "astrometry_skymodel": None,
         "peel_bright_sources": False,
-        "shared_facet_rw": False,
+        "shared_facet_rw": [False],
     }
 
 
@@ -664,7 +665,7 @@ def _facet_image_input_parms():
             "soltabs": "phase000",
             "scalar_visibilities": True,
             "diagonal_visibilities": False,
-            "shared_facet_rw": True,
+            "shared_facet_rw": [True],
         }
     )
     return input_parms
@@ -1209,6 +1210,29 @@ def test_wsclean_command_keeps_model_data_when_residual_visibilities_are_request
     assert "-no-update-model-required" not in command
 
 
+@pytest.mark.parametrize("shared", [False, True])
+def test_wsclean_mpi_facets_command_keeps_the_facets_of_a_channel_together(shared):
+    options = WscleanFacetOptions(
+        common=_wsclean_options(),
+        scalar_visibilities=True,
+        diagonal_visibilities=False,
+        h5parm="facet-solutions.h5",
+        soltabs="phase000",
+        region_file="sector_1_facets_ds9.reg",
+        num_gridding_tasks=3,
+        shared_facet_reads=shared,
+        shared_facet_writes=shared,
+    )
+    serial_command = normalize_command(build_wsclean_facets_command(options))
+    mpi_command = normalize_command(build_wsclean_mpi_facets_command(mpi_nnodes=2, options=options))
+
+    # Without compound tasks WSClean sends single facets to the nodes, and
+    # nodes wait for work. Shared reads and writes already imply compound tasks.
+    assert ("-compound-tasks" in mpi_command) is not shared
+    assert "-compound-tasks" not in serial_command
+    assert mpi_command[-1] == serial_command[-1]
+
+
 def test_wsclean_mpi_command_builders_use_mpirun_launcher():
     common_options = _wsclean_options(num_threads=3)
 
@@ -1472,6 +1496,105 @@ def test_image_payload_from_inputs_keeps_prepare_and_facet_h5parms_separate(tmp_
     sector = payload["sectors"][0]
     assert sector["prepare_data_h5parm"] == "/data/di-solutions.h5"
     assert sector["h5parm"] == "/data/facet-solutions.h5"
+
+
+@pytest.mark.parametrize("shared_facet_rw", [True, [], [True, False], [None], ["False"]])
+def test_image_payload_from_inputs_rejects_invalid_sector_sharing(tmp_path, shared_facet_rw):
+    input_parms = _facet_image_input_parms()
+    input_parms["shared_facet_rw"] = shared_facet_rw
+
+    with pytest.raises(ValueError, match="shared_facet_rw"):
+        image_payload_from_inputs(input_parms, tmp_path, use_facets=True)
+
+
+def test_facet_image_operation_plans_sharing_per_sector(tmp_path, monkeypatch):
+    facets_in_image = {123.0: 3, 124.0: 2}
+    read = []
+    counted = []
+
+    def fake_read_facets(*skymodel_and_box):
+        read.append(skymodel_and_box)
+        return "facets"
+
+    def fake_count_facets_in_image(facets, **image):
+        counted.append((facets, image))
+        return facets_in_image[image["image_ra"]]
+
+    monkeypatch.setattr(image_operation_module, "read_facets", fake_read_facets)
+    monkeypatch.setattr(image_operation_module, "count_facets_in_image", fake_count_facets_in_image)
+    field = FieldStub(tmp_path)
+    field.dde_method = "full"
+    field.dd_h5parm_filename = "/data/facet-solutions.h5"
+    field.calibration_strategy = {"dd": ["fast_phase"]}
+    field.parset["imaging_specific"]["shared_facet_rw"] = True
+    field.use_mpi = True
+    field.parset["cluster_specific"].update(
+        batch_system="slurm_static",
+        max_nodes=6,
+        cpus_per_task=192,
+        max_cores=192,
+        # Planning for max_threads instead of cpus_per_task would give 18 tasks
+        max_threads=40,
+        parallel_gridding_tasks=24,
+    )
+    second_sector = deepcopy(field.imaging_sectors[0])
+    second_sector.name = "sector_2"
+    second_sector.ra = 124.0
+    field.imaging_sectors.append(second_sector)
+    field.imaging_sectors[0].wsclean_nchannels = 20
+    second_sector.wsclean_nchannels = 3
+    operation = Image(field, index=1)
+    operation.set_parset_parameters()
+    operation.set_input_parameters()
+
+    # The facets are read once, for the sky model and the bounding box that
+    # the facet region files of both sectors are made from
+    assert read == [
+        (
+            "/data/calibration.skymodel",
+            operation.input_parms["ra_mid"][0],
+            operation.input_parms["dec_mid"][0],
+            operation.input_parms["width_ra"][0],
+            operation.input_parms["width_dec"][0],
+        )
+    ]
+    # They are counted inside the image that WSClean makes for each sector
+    assert counted[1] == (
+        "facets",
+        {
+            "image_ra": 124.0,
+            "image_dec": second_sector.dec,
+            "image_width_ra": 1024 * second_sector.cellsize_deg,
+            "image_width_dec": 1024 * second_sector.cellsize_deg,
+            "cellsize_deg": second_sector.cellsize_deg,
+        },
+    )
+    assert operation.input_parms["mpi_nnodes"] == [3, 3]
+    assert operation.input_parms["shared_facet_rw"] == [False, True]
+    assert operation.input_parms["parallel_gridding_tasks"] == [16, 2]
+    payload = image_payload_from_inputs(
+        operation.input_parms, operation.pipeline_working_dir, use_facets=True, use_mpi=True
+    )
+    assert json.loads(json.dumps(payload)) == payload
+    for index, (sector, expected_shared, expected_tasks) in enumerate(
+        zip(payload["sectors"], [False, True], [16, 2])
+    ):
+        assert sector["shared_facet_reads"] is expected_shared
+        assert sector["shared_facet_writes"] is expected_shared
+        command = image_wsclean_module._select_wsclean_command_for_sector(
+            sector,
+            directory_record(sector["concat_path"]),
+            file_record(sector["mask_path"]),
+            file_record(sector["facet_region_path"]),
+            str(tmp_path / "wsclean_tmp"),
+        )
+        assert ("-shared-facet-reads" in command) is expected_shared
+        assert ("-shared-facet-writes" in command) is expected_shared
+        assert ("-compound-tasks" in command) is not expected_shared
+        assert command[command.index("-parallel-gridding") + 1] == str(expected_tasks)
+        # The tasks are planned for the number of threads that WSClean gets
+        assert command[command.index("-j") + 1] == "192"
+        assert operation._wsclean_threads_for_sector(index) == 192
 
 
 def test_image_payload_from_inputs_builds_serializable_screen_payload(tmp_path):
@@ -3624,7 +3747,8 @@ def test_facet_image_operation_run_uses_prefect_flow(
     field.dd_h5parm_filename = "/data/facet-solutions.h5"
     field.calibration_strategy = {"dd": ["fast_phase"]}
     field.parset["imaging_specific"]["shared_facet_rw"] = True
-    field.num_patches = 2
+    monkeypatch.setattr(image_operation_module, "read_facets", lambda *args: [])
+    monkeypatch.setattr(image_operation_module, "count_facets_in_image", lambda *args, **kw: 2)
     operation = Image(field, index=1)
 
     operation.run()
@@ -3651,6 +3775,9 @@ def test_facet_image_operation_run_uses_prefect_flow(
     assert "-facet-regions" in wsclean_command
     assert "-shared-facet-reads" in wsclean_command
     assert "-shared-facet-writes" in wsclean_command
+    # The tasks are planned for the number of threads that WSClean gets
+    assert wsclean_command[wsclean_command.index("-j") + 1] == "4"
+    assert operation._wsclean_threads_for_sector(0) == 4
     assert (region_dir / "sector_1_facets_ds9.reg").is_file()
 
 

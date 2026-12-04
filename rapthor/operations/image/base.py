@@ -9,14 +9,15 @@ from typing import List, Union
 
 from rapthor.execution.image.builders import image_payload_from_inputs
 from rapthor.execution.image.flow import image_flow
+from rapthor.execution.regions import count_facets_in_image, read_facets
 from rapthor.lib import miscellaneous as misc
 from rapthor.lib.records import DirectoryRecord, FileRecord, move_record_recursive
 from rapthor.operations.flow_execution import FlowOperation, run_prefect_flow
 from rapthor.operations.image.diagnostics import report_sector_diagnostics
 from rapthor.operations.image.plan import (
-    adjust_parallel_gridding_tasks,
     build_image_applycal_steps,
     build_image_facet_solution_controls,
+    build_image_gridding_controls,
     build_image_mpi_resource_controls,
     build_image_prepare_data_steps,
     build_image_screen_interval,
@@ -55,6 +56,7 @@ class Image(FlowOperation):
         self.image_pol: Union[List[str], str, None] = None
         self.peel_bright_sources = None
         self.imaging_sectors = None
+        self.facet_counts = None  # facets imaged for each sector, set with the input parameters
         self.imaging_parameters = None
         self.do_predict = None
         self.do_multiscale_clean = None
@@ -256,29 +258,69 @@ class Image(FlowOperation):
         )
         return False
 
-    def _shared_facet_rw_enabled(self):
-        return bool(
-            self.use_facets
-            and self.parset["imaging_specific"]["shared_facet_rw"]
-            and self._facet_work_units() > 1
+    def _facet_region_box(self, sector):
+        """Return the centre and widths in degrees of the facet regions of a sector."""
+        # Note: WSClean requires that all sources in the h5parm must have
+        # corresponding regions in the facets region file. We ensure this
+        # requirement is met by extending the regions to cover the larger of
+        # the calibration region and the sector region, plus a 20% padding
+        min_width = 2 * self.field.get_calibration_radius() * 1.2
+        return (
+            self.field.ra,
+            self.field.dec,
+            max(min_width, sector.width_ra * 1.2),
+            max(min_width, sector.width_dec * 1.2),
         )
 
-    def _facet_work_units(self):
-        return max(0, int(getattr(self.field, "num_patches", 0) or 0))
+    def _count_facets(self):
+        """Return the number of facets that WSClean images for each sector."""
+        if self.apply_none or not self.use_facets:
+            return [0] * len(self.imaging_sectors)
+        # Reading a large sky model takes time, and most sectors share a box
+        facets_by_box = {}
+        facet_counts = []
+        for sector in self.imaging_sectors:
+            region_box = self._facet_region_box(sector)
+            if region_box not in facets_by_box:
+                facets_by_box[region_box] = read_facets(self._facet_skymodel_file(), *region_box)
+            # WSClean skips the facets that do not overlap with the image. The
+            # image size can be kept from an earlier cycle with another pixel
+            # size, so the image can differ from the sector region
+            facet_counts.append(
+                count_facets_in_image(
+                    facets_by_box[region_box],
+                    image_ra=sector.ra,
+                    image_dec=sector.dec,
+                    image_width_ra=sector.imsize[0] * sector.cellsize_deg,
+                    image_width_dec=sector.imsize[1] * sector.cellsize_deg,
+                    cellsize_deg=sector.cellsize_deg,
+                )
+            )
+        return facet_counts
 
-    def _parallel_gridding_tasks_for_sector(self, sector_index, channels_out):
-        requested_tasks = self.field.parset["cluster_specific"]["parallel_gridding_tasks"]
-        max_cores = self.field.parset["cluster_specific"]["max_cores"]
-        channels_out_per_node = int(channels_out)
+    def _wsclean_threads_for_sector(self, sector_index):
         if self.field.use_mpi:
-            mpi_nnodes = int(self.input_parms["mpi_nnodes"][sector_index])
-            channels_out_per_node = max(1, channels_out_per_node // mpi_nnodes)
+            return int(self.input_parms["mpi_cpus_per_task"][sector_index])
+        return int(self.input_parms["max_threads"])
 
-        facet_work_units = self._facet_work_units()
-        max_work_units = (
-            facet_work_units if self.use_facets and facet_work_units > 1 else channels_out_per_node
+    def _shared_facet_rw_requested(self):
+        return bool(self.use_facets and self.parset["imaging_specific"]["shared_facet_rw"])
+
+    def _gridding_controls_for_sector(self, sector_index, shared_facet_rw):
+        if self.apply_screens:
+            # Screens are applied with IDG, which WSClean cannot grid in parallel
+            return False, 1
+        return build_image_gridding_controls(
+            facet_count=self.facet_counts[sector_index],
+            shared_facet_rw=shared_facet_rw,
+            channels_out=self.input_parms["channels_out"][sector_index],
+            nnodes=self.input_parms["mpi_nnodes"][sector_index] if self.field.use_mpi else 1,
+            num_threads=self._wsclean_threads_for_sector(sector_index),
+            max_cores=self.field.parset["cluster_specific"]["max_cores"],
+            parallel_gridding_tasks=self.field.parset["cluster_specific"][
+                "parallel_gridding_tasks"
+            ],
         )
-        return adjust_parallel_gridding_tasks(max_cores, requested_tasks, max_work_units)
 
     def _build_applycal_steps(self):
         """
@@ -452,7 +494,6 @@ class Image(FlowOperation):
             self.skip_final_major_iteration = self.field.skip_final_major_iteration
         if self.correct_smearing_in_imaging is None:
             self.correct_smearing_in_imaging = self.field.correct_smearing_in_imaging
-        nsectors = len(self.imaging_sectors)
         sector_inputs = self._collect_sector_input_values()
 
         link_polarizations, join_polarizations, wsclean_niter = build_image_wsclean_control_inputs(
@@ -600,36 +641,26 @@ class Image(FlowOperation):
         if self.field.use_mpi:
             self.input_parms.update(
                 build_image_mpi_resource_controls(
-                    nsectors=nsectors,
+                    channels_out=self.input_parms["channels_out"],
                     max_nodes=self.parset["cluster_specific"]["max_nodes"],
                     cpus_per_task=self.parset["cluster_specific"]["cpus_per_task"],
                     batch_system=self.batch_system,
                 )
             )
-        self.input_parms["shared_facet_rw"] = self._shared_facet_rw_enabled()
-        self.input_parms["parallel_gridding_tasks"] = [
-            self._parallel_gridding_tasks_for_sector(index, channels_out)
-            for index, channels_out in enumerate(self.input_parms["channels_out"])
+        shared_facet_rw = self._shared_facet_rw_requested()
+        self.facet_counts = self._count_facets()
+        gridding_controls = [
+            self._gridding_controls_for_sector(index, shared_facet_rw)
+            for index in range(len(self.imaging_sectors))
         ]
+        self.input_parms["shared_facet_rw"] = [shared for shared, _ in gridding_controls]
+        self.input_parms["parallel_gridding_tasks"] = [tasks for _, tasks in gridding_controls]
         if not self.apply_none and self.use_facets:
             # For faceting, we need inputs for making the ds9 facet region files
             self.input_parms.update({"skymodel": FileRecord(self._facet_skymodel_file()).to_json()})
-            ra_mid = []
-            dec_mid = []
-            width_ra = []
-            width_dec = []
-            facet_region_file = []
-            min_width = 2 * self.field.get_calibration_radius() * 1.2
-            for sector in self.imaging_sectors:
-                # Note: WSClean requires that all sources in the h5parm must have
-                # corresponding regions in the facets region file. We ensure this
-                # requirement is met by extending the regions to cover the larger of
-                # the calibration region and the sector region, plus a 20% padding
-                ra_mid.append(self.field.ra)
-                dec_mid.append(self.field.dec)
-                width_ra.append(max(min_width, sector.width_ra * 1.2))
-                width_dec.append(max(min_width, sector.width_dec * 1.2))
-                facet_region_file.append(f"{sector.name}_facets_ds9.reg")
+            boxes = [self._facet_region_box(sector) for sector in self.imaging_sectors]
+            ra_mid, dec_mid, width_ra, width_dec = (list(values) for values in zip(*boxes))
+            facet_region_file = [f"{sector.name}_facets_ds9.reg" for sector in self.imaging_sectors]
             self.input_parms.update({"ra_mid": ra_mid})
             self.input_parms.update({"dec_mid": dec_mid})
             self.input_parms.update({"width_ra": width_ra})
@@ -672,6 +703,18 @@ class Image(FlowOperation):
             normalize_flux_scale=self.normalize_flux_scale,
             use_mpi=self.field.use_mpi,
         )
+        for index, sector in enumerate(self.imaging_sectors):
+            log.info(
+                "WSClean resources for %s: facets=%d, shared_facet_rw=%s, "
+                "channels_out=%d, nodes=%d, threads_per_rank=%d, parallel_gridding=%d",
+                sector.name,
+                self.facet_counts[index],
+                self.input_parms["shared_facet_rw"][index],
+                self.input_parms["channels_out"][index],
+                self.input_parms["mpi_nnodes"][index] if self.field.use_mpi else 1,
+                self._wsclean_threads_for_sector(index),
+                self.input_parms["parallel_gridding_tasks"][index],
+            )
         outputs = run_prefect_flow(image_flow, payload, self.parset)
         return True, outputs
 

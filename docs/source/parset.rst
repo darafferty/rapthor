@@ -740,7 +740,12 @@ The available options are described below under their respective sections.
         ``True`` and more than one node can be allocated to each WSClean job (i.e.,
         ``max_nodes`` / ``num_images`` >= 2), then distributed imaging will be used (only
         available if :term:`batch_system` = ``slurm`` or ``slurm_static``). WSClean is
-        started with ``mpirun``, with one process on each node.
+        started with ``mpirun``, with one process on each node. WSClean
+        distributes the output channels over the nodes, so a sector uses no
+        more nodes than it has output channels. With facets, all facets of
+        an output channel are sent to its node together (WSClean's
+        ``-compound-tasks``, or shared reads and writes if
+        :term:`shared_facet_rw` is used), so that no node waits for work.
 
         .. note::
 
@@ -755,12 +760,43 @@ The available options are described below under their respective sections.
             full reduction.
 
     shared_facet_rw
-        When using facet-based imaging runs WSClean with the options
-        -shared-facet-reads and -shared-facet-writes
-        (https://wsclean.readthedocs.io/en/latest/facet_based_imaging.html#enabling-shared-reads).
+        Permit WSClean's ``-shared-facet-reads`` and ``-shared-facet-writes``
+        during facet imaging (default = ``False``). With sharing, WSClean reads
+        the data of an output channel once for all facets and grids the facets
+        of one channel at a time. Without sharing, it reads and grids every
+        facet of every output channel separately. When requested, Rapthor
+        chooses both flags together for each sector, and uses sharing unless
+        it would more than halve the number of parallel gridding tasks:
+
+        * One facet: sharing is disabled.
+        * Two or more facets: sharing is enabled when the number of parallel
+          gridding tasks with sharing is at least half the number without
+          sharing. Otherwise sharing is disabled.
+
+        The number of parallel gridding tasks respects the requested
+        :term:`parallel_gridding_tasks`, :term:`max_cores`, and WSClean's actual
+        thread budget. The number of facets is the number of calibration
+        facets that overlap with the image of the sector, since WSClean skips
+        the other facets; DD-PSF regions do not count. Sectors with different
+        numbers of facets or output channels may use different sharing modes.
+        Setting this option to ``False`` disables sharing at every facet count
+        and node count.
+
+        For data averaged in frequency with baseline-dependent averaging
+        (:term:`bda_frequencybase (imaging)`, on by default), sharing needs a
+        WSClean build from 18 November 2026 or later. WSClean 3.8 and earlier
+        stop with "Can't use bulk inversion with BDA yet". With those
+        versions, set :term:`bda_frequencybase (imaging)` to 0 to use sharing.
+
+        This resource-based comparison is an experimental heuristic, not a
+        measured performance crossover. See the
+        `WSClean facet documentation
+        <https://wsclean.readthedocs.io/en/latest/facet_based_imaging.html#enabling-shared-reads>`_.
 
         .. warning::
-            This option is currently experimental and should be used with caution.
+            This option and its selection policy are experimental. Shared I/O
+            can save repeated reads and writes, but gain/beam corrections and
+            facet geometry can outweigh those savings.
 
     reweight
         Reweight the visibility data before imaging (default = ``False``). If ``True``,
@@ -990,11 +1026,75 @@ for how these options are used.
         ``max_threads``, but not more than 14).
 
     parallel_gridding_tasks
-        Number of task groups WSClean can use for parallel gridding. If this is
-        set to 0 (default), Rapthor uses ``max_threads // 8`` with a minimum of
-        1. During imaging, Rapthor reduces the value when there are fewer facet
-        or channel work units available, and chooses a divisor of
-        :term:`max_cores` so gridding threads are distributed evenly.
+        Number of task groups WSClean can use for parallel gridding. This
+        option is not used when screens are applied, because WSClean cannot
+        grid in parallel in that case. If this is
+        set to 0 (default), Rapthor uses one task for every eight threads of
+        WSClean (:term:`max_threads` locally, or :term:`cpus_per_task` with
+        MPI), with a minimum of 1. Rapthor caps the value by
+        :term:`max_cores` and by
+        the gridding work that is available on a node. With shared facet I/O
+        this is the number of facets. Without sharing, it is the number of
+        output channels per node (rounded down, with a minimum of one) times
+        the number of facets, or the output channels per node when facets are
+        not used.
+        It then prefers a value that divides WSClean's actual ``-j`` thread
+        count (:term:`max_threads` locally, or :term:`cpus_per_task` with MPI),
+        so that every task gets the same number of threads. If that would give
+        up more than a quarter of the tasks, as with a prime number of threads,
+        the capped value is used and WSClean rounds the threads per task up.
+
+        For example, with 20 output channels, 192 threads per rank,
+        ``max_cores = 192`` and a requested limit of 24 tasks, the number of
+        parallel gridding tasks is as follows when :term:`shared_facet_rw` is
+        enabled:
+
+        .. list-table:: Parallel gridding tasks for 20 output channels
+            :header-rows: 1
+
+            * - Nodes
+              - 1 facet
+              - 2 facets
+              - 6 facets
+              - 12 facets
+              - 24 facets
+            * - 1
+              - 16
+              - 24
+              - 24
+              - 12 (shared)
+              - 24 (shared)
+            * - 3
+              - 6
+              - 12
+              - 24
+              - 12 (shared)
+              - 24 (shared)
+            * - 5
+              - 4
+              - 8
+              - 24
+              - 12 (shared)
+              - 24 (shared)
+            * - 10
+              - 2
+              - 2 (shared)
+              - 6 (shared)
+              - 12 (shared)
+              - 24 (shared)
+            * - 20
+              - 1
+              - 2 (shared)
+              - 6 (shared)
+              - 12 (shared)
+              - 24 (shared)
+
+        When :term:`shared_facet_rw` is disabled, sharing is never used. The
+        cells that are marked as shared then have the same number of tasks or
+        twice as many. These examples describe the policy, not measured
+        optimal node counts or runtimes.
+        The facet count, sharing mode, channels, nodes, threads and
+        gridding concurrency are recorded in the Rapthor log for each sector.
 
     local_scratch_dir
         Full path to a local disk on the nodes for the temporary files of each

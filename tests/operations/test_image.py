@@ -18,6 +18,7 @@ from rapthor.operations.image.plan import (
     adjust_parallel_gridding_tasks,
     build_image_applycal_steps,
     build_image_facet_solution_controls,
+    build_image_gridding_controls,
     build_image_mpi_resource_controls,
     build_image_prepare_data_steps,
     build_image_screen_interval,
@@ -181,6 +182,16 @@ def _initialize_operation(
     operation.set_parset_parameters()
     operation.set_input_parameters()
     return operation
+
+
+def _mock_facet_count(monkeypatch, facet_count):
+    """
+    Set the number of facets that are found inside the image of every sector.
+    """
+    monkeypatch.setattr(
+        "rapthor.operations.image.base.count_facets_in_image",
+        lambda *args, **kwargs: facet_count,
+    )
 
 
 @pytest.fixture
@@ -382,25 +393,42 @@ class TestImage:
         image.run()
         assert image.is_done()
 
+    def test_wsclean_resources_are_logged_when_imaging_runs(self, image, caplog):
+        with caplog.at_level("INFO"):
+            image.run()
+        assert caplog.text.count("WSClean resources for sector_1: facets=1,") == 1
+
+        # On a restart, a finished operation is set up again but does not run
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            image.run()
+        assert "WSClean resources" not in caplog.text
+
     @pytest.mark.parametrize(
-        ("shared_facet_rw", "use_facets", "num_patches", "expected_shared_facet_rw"),
+        ("shared_facet_rw", "use_facets", "facet_count", "expected_local", "expected_mpi"),
         [
-            (True, True, 4, True),
-            (True, True, 1, False),
-            (True, True, 0, False),
-            (True, False, 4, False),
-            (False, True, 4, False),
+            (True, True, 6, (True, 6), (True, 6)),
+            (True, True, 5, (True, 4), (True, 4)),
+            (True, True, 4, (True, 4), (True, 4)),
+            (True, True, 3, (True, 3), (True, 3)),
+            (True, True, 2, (False, 6), (True, 2)),
+            (True, True, 1, (False, 4), (False, 1)),
+            (True, True, 0, (False, 4), (False, 1)),
+            (True, False, 6, (False, 4), (False, 1)),
+            (False, True, 6, (False, 6), (False, 6)),
         ],
     )
     @pytest.mark.parametrize("use_mpi", [True, False])
     def test_setting_shared_facet_rw(
         self,
         field,
+        monkeypatch,
         h5parm_file,
         shared_facet_rw,
         use_facets,
-        num_patches,
-        expected_shared_facet_rw,
+        facet_count,
+        expected_local,
+        expected_mpi,
         use_mpi,
     ):
         field.parset["imaging_specific"]["use_mpi"] = use_mpi
@@ -408,37 +436,224 @@ class TestImage:
         field.parset["imaging_specific"]["shared_facet_rw"] = shared_facet_rw
         field.parset["cluster_specific"]["parallel_gridding_tasks"] = 6
         field.parset["cluster_specific"]["max_cores"] = 12
+        field.parset["cluster_specific"]["max_threads"] = 12
+        field.parset["cluster_specific"]["cpus_per_task"] = 12
+        field.parset["cluster_specific"]["batch_system"] = (
+            "slurm_static" if use_mpi else "single_machine"
+        )
+        field.parset["cluster_specific"]["max_nodes"] = 3 if use_mpi else 1
         _prepare_field_for_image(field, h5parm_filename=h5parm_file)
-        field.num_patches = num_patches
+        _mock_facet_count(monkeypatch, facet_count)
         image = _initialize_operation(
             Image(field, index=1),
             do_predict=False,
             use_facets=use_facets,
         )
-        assert image.input_parms["shared_facet_rw"] is expected_shared_facet_rw
-        channels_out = int(image.input_parms["channels_out"][0])
-        channels_out_per_node = channels_out
+        expected_shared, expected_gridding = expected_mpi if use_mpi else expected_local
+        assert image.input_parms["channels_out"] == [4]
+        assert image.input_parms["shared_facet_rw"] == [expected_shared]
+        assert image.input_parms["parallel_gridding_tasks"] == [expected_gridding]
         if use_mpi:
-            expected_resources = build_image_mpi_resource_controls(
-                nsectors=len(field.imaging_sectors),
-                max_nodes=field.parset["cluster_specific"]["max_nodes"],
-                cpus_per_task=field.parset["cluster_specific"]["cpus_per_task"],
-                batch_system=image.batch_system,
-            )
-            assert image.input_parms["mpi_nnodes"] == expected_resources["mpi_nnodes"]
-            assert image.input_parms["mpi_cpus_per_task"] == expected_resources["mpi_cpus_per_task"]
-            channels_out_per_node = max(1, channels_out // expected_resources["mpi_nnodes"][0])
+            assert image.input_parms["mpi_nnodes"] == [3]
+            assert image.input_parms["mpi_cpus_per_task"] == [12]
 
-        expected_work_units = (
-            num_patches if use_facets and num_patches > 1 else channels_out_per_node
+    @pytest.mark.parametrize(
+        ("timebase", "frequencybase", "channels_are_regular"),
+        [
+            (0.0, 0.0, True),
+            (20000.0, 0.0, True),
+            (0.0, 5000.0, True),
+            (20000.0, 5000.0, True),
+            # BDA is not applied to observations with irregular channels
+            (20000.0, 5000.0, False),
+        ],
+    )
+    def test_shared_facet_rw_is_used_with_bda(
+        self,
+        field,
+        monkeypatch,
+        expected_image_output,
+        h5parm_file,
+        caplog,
+        timebase,
+        frequencybase,
+        channels_are_regular,
+    ):
+        field.parset["imaging_specific"]["shared_facet_rw"] = True
+        field.parset["cluster_specific"].update(
+            parallel_gridding_tasks=6, max_cores=12, max_threads=12
         )
-        assert image.input_parms["parallel_gridding_tasks"] == [
-            adjust_parallel_gridding_tasks(
-                max_cores=12,
-                parallel_gridding_tasks=6,
-                max_work_units=expected_work_units,
+        _prepare_field_for_image(field, h5parm_filename=h5parm_file)
+        field.image_bda_timebase = timebase
+        field.image_bda_frequencybase = frequencybase
+        field.observations[0].channels_are_regular = channels_are_regular
+        _mock_facet_count(monkeypatch, 6)
+        _mock_image_flow(monkeypatch, expected_image_output)
+        with caplog.at_level("WARNING"):
+            image = _initialize_operation(Image(field, index=1), do_predict=False, use_facets=True)
+
+        uses_bda = (timebase > 0 or frequencybase > 0) and channels_are_regular
+        assert ("bdaavg" in image.input_parms["prepare_data_steps"]) is uses_bda
+        assert image.input_parms["shared_facet_rw"] == [True]
+        with caplog.at_level("WARNING"):
+            image.run()
+        assert "Shared facet reads and writes" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("nodes", "expected"),
+        [
+            (1, [(False, 16), (False, 24), (False, 24), (True, 12), (True, 24)]),
+            (3, [(False, 6), (False, 12), (False, 24), (True, 12), (True, 24)]),
+            (5, [(False, 4), (False, 8), (False, 24), (True, 12), (True, 24)]),
+            (10, [(False, 2), (True, 2), (True, 6), (True, 12), (True, 24)]),
+            (20, [(False, 1), (True, 2), (True, 6), (True, 12), (True, 24)]),
+        ],
+    )
+    def test_benchmark_gridding_policy(self, nodes, expected):
+        for facets, controls in zip([1, 2, 6, 12, 24], expected):
+            assert (
+                build_image_gridding_controls(
+                    facet_count=facets,
+                    shared_facet_rw=True,
+                    channels_out=20,
+                    nnodes=nodes,
+                    num_threads=192,
+                    max_cores=192,
+                    parallel_gridding_tasks=24,
+                )
+                == controls
             )
-        ]
+
+    @pytest.mark.parametrize(
+        ("facets", "expected"),
+        [(11, (False, 24)), (12, (True, 12)), (23, (True, 23)), (24, (True, 24))],
+    )
+    def test_gridding_policy_shares_unless_it_more_than_halves_the_gridders(self, facets, expected):
+        assert (
+            build_image_gridding_controls(
+                facet_count=facets,
+                shared_facet_rw=True,
+                channels_out=20,
+                nnodes=3,
+                num_threads=192,
+                max_cores=192,
+                parallel_gridding_tasks=24,
+            )
+            == expected
+        )
+
+    def test_gridding_policy_accepts_numbers_as_strings(self):
+        assert build_image_gridding_controls(
+            facet_count="24",
+            shared_facet_rw=True,
+            channels_out="20",
+            nnodes="3",
+            num_threads="192",
+            max_cores="192",
+            parallel_gridding_tasks="24",
+        ) == (True, 24)
+
+    @pytest.mark.parametrize("nodes", [1, 3, 5, 10, 20])
+    @pytest.mark.parametrize("facets", [2, 4, 12, 16])
+    def test_gridding_policy_honours_explicitly_disabled_sharing(self, nodes, facets):
+        shared, _ = build_image_gridding_controls(
+            facet_count=facets,
+            shared_facet_rw=False,
+            channels_out=20,
+            nnodes=nodes,
+            num_threads=192,
+            max_cores=192,
+            parallel_gridding_tasks=24,
+        )
+        assert shared is False
+
+    @pytest.mark.parametrize(
+        ("nodes", "threads", "channels_out", "facets", "requested", "expected"),
+        [
+            (1, 64, 4, 30, 8, 8),
+            (4, 64, 4, 30, 8, 8),
+            (6, 48, 6, 40, 6, 6),
+            (3, 192, 20, 30, 24, 24),
+            (20, 192, 20, 12, 24, 12),
+        ],
+    )
+    def test_gridding_policy_grids_facets_in_parallel_without_sharing(
+        self, nodes, threads, channels_out, facets, requested, expected
+    ):
+        # Without shared I/O, WSClean grids every facet of every output channel
+        # as a separate task, so adding nodes must not serialise the facets
+        assert build_image_gridding_controls(
+            facet_count=facets,
+            shared_facet_rw=False,
+            channels_out=channels_out,
+            nnodes=nodes,
+            num_threads=threads,
+            max_cores=threads,
+            parallel_gridding_tasks=requested,
+        ) == (False, expected)
+
+    @pytest.mark.parametrize(
+        ("use_mpi", "max_threads", "cpus_per_task", "max_cores", "requested", "facets", "expected"),
+        [
+            (False, 8, 192, 192, 24, 2, (False, 8)),
+            (False, 10, 192, 192, 6, 2, (False, 5)),
+            (False, 192, 192, 4, 24, 2, (True, 2)),
+            (True, 192, 8, 192, 24, 2, (False, 8)),
+            (True, 192, 10, 192, 24, 2, (False, 10)),
+            (True, 8, 192, 192, 24, 2, (False, 12)),
+            (True, 192, 192, 4, 24, 2, (True, 2)),
+            (True, 192, 192, 192, 2, 2, (True, 2)),
+            (True, 192, 1, 192, 24, 2, (True, 1)),
+            (False, 8, 192, 192, 24, 12, (True, 8)),
+            (True, 192, 10, 192, 24, 12, (True, 10)),
+            (True, 192, 4, 192, 24, 4, (True, 4)),
+            (False, 4, 192, 192, 24, 4, (True, 4)),
+            (True, 192, 192, 2, 24, 2, (True, 2)),
+            # A request of 0 means one task per eight WSClean threads
+            (False, 16, 96, 96, 0, 12, (True, 2)),
+            (True, 16, 96, 96, 0, 12, (True, 12)),
+        ],
+    )
+    def test_gridding_policy_uses_wsclean_threads_and_respects_limits(
+        self,
+        field,
+        use_mpi,
+        max_threads,
+        cpus_per_task,
+        max_cores,
+        requested,
+        facets,
+        expected,
+    ):
+        field.use_mpi = use_mpi
+        field.parset["imaging_specific"].update(use_mpi=use_mpi, shared_facet_rw=True)
+        field.parset["cluster_specific"].update(
+            batch_system="slurm_static" if use_mpi else "single_machine",
+            max_nodes=3 if use_mpi else 1,
+            max_cores=max_cores,
+            max_threads=max_threads,
+            cpus_per_task=cpus_per_task,
+            parallel_gridding_tasks=requested,
+        )
+        image = Image(field, index=1)
+        image.facet_counts = [facets]
+        image.input_parms = {
+            "channels_out": [20],
+            "max_threads": max_threads,
+            "mpi_nnodes": [3],
+            "mpi_cpus_per_task": [cpus_per_task],
+        }
+
+        assert image._gridding_controls_for_sector(0, True) == expected
+
+    def test_gridding_policy_uses_one_gridder_for_screens(self, field):
+        field.parset["cluster_specific"].update(max_cores=192, parallel_gridding_tasks=24)
+        image = Image(field, index=1)
+        image.apply_screens = True
+        image.facet_counts = [0]
+        image.input_parms = {"channels_out": [20], "max_threads": 192}
+
+        assert image._gridding_controls_for_sector(0, True) == (False, 1)
 
     @pytest.mark.parametrize("solution_attr", ["di_h5parm_filename", "fulljones_h5parm_filename"])
     def test_set_parset_parameters_disables_facets_without_dd_facet_h5parm(
@@ -1061,24 +1276,26 @@ class TestImage:
         )
 
     @pytest.mark.parametrize(
-        "batch_system, max_nodes, nsectors, expected_nnodes",
+        "batch_system, max_nodes, channels_out, expected_nnodes",
         [
-            ("slurm_static", 8, 2, [4, 4]),
-            ("slurm", 8, 2, [3, 3]),
-            ("slurm", 2, 4, [1, 1, 1, 1]),
+            ("slurm_static", 8, [20, 20], [4, 4]),
+            ("slurm", 8, [20, 20], [3, 3]),
+            ("slurm", 2, [20, 20, 20, 20], [1, 1, 1, 1]),
+            # WSClean gives a node no work beyond one output channel per node
+            ("slurm_static", 12, [4, 20], [4, 6]),
         ],
     )
     def test_build_image_mpi_resource_controls(
-        self, batch_system, max_nodes, nsectors, expected_nnodes
+        self, batch_system, max_nodes, channels_out, expected_nnodes
     ):
         assert build_image_mpi_resource_controls(
-            nsectors=nsectors,
+            channels_out=channels_out,
             max_nodes=max_nodes,
             cpus_per_task=12,
             batch_system=batch_system,
         ) == {
             "mpi_nnodes": expected_nnodes,
-            "mpi_cpus_per_task": [12] * nsectors,
+            "mpi_cpus_per_task": [12] * len(channels_out),
         }
 
     def test_build_applycal_steps_uses_dd_h5parm_for_facets_without_preapply(
@@ -1467,6 +1684,28 @@ class TestImageNormalize:
         image_normalize.run()
         assert image_normalize.is_done()
 
+    def test_facets_are_counted_in_the_image_that_wsclean_makes(
+        self, field, monkeypatch, h5parm_file
+    ):
+        # From the second cycle, the normalization sector is copied from an
+        # imaging sector with its image size, and imaged with 6" pixels
+        # instead, without a new image size
+        _prepare_field_for_image(field, h5parm_filename=h5parm_file)
+        field.imaging_sectors[0].imsize = [400, 300]
+        field.define_normalize_sector()
+        image_sizes = []
+
+        def fake_count_facets_in_image(facets, **image):
+            image_sizes.append((image["image_width_ra"], image["image_width_dec"]))
+            return 1
+
+        monkeypatch.setattr(
+            "rapthor.operations.image.base.count_facets_in_image", fake_count_facets_in_image
+        )
+        _initialize_operation(ImageNormalize(field, index=1), do_predict=False, use_facets=True)
+
+        assert image_sizes == [(pytest.approx(400 * 6 / 3600), pytest.approx(300 * 6 / 3600))]
+
     def test_save_model_image(self, field):
         field.parset["imaging_specific"]["save_filtered_model_image"] = True
         _prepare_field_for_normalize_image(field)
@@ -1565,19 +1804,26 @@ def test_get_max_divisor_less_than_or_equal(number, limit, expected):
 
 
 @pytest.mark.parametrize(
-    ("max_cores", "requested_tasks", "max_work_units", "expected"),
+    ("num_threads", "requested_tasks", "max_work_units", "expected"),
     [
         (12, 8, 5, 4),
         (12, 6, 6, 6),
         (12, 99, 3, 3),
-        (11, 8, 4, 1),
+        (192, 24, 20, 16),
         (0, 0, 0, 1),
+        # No divisor of the thread count is close to the allowed task count
+        (11, 8, 4, 4),
+        (47, 8, 30, 8),
+        (94, 11, 30, 11),
+        (192, 24, 23, 23),
+        # Never more tasks than threads
+        (4, 24, 30, 4),
     ],
 )
-def test_adjust_parallel_gridding_tasks_caps_to_work_units_and_core_divisor(
-    max_cores, requested_tasks, max_work_units, expected
+def test_adjust_parallel_gridding_tasks_caps_to_work_units_and_prefers_thread_divisor(
+    num_threads, requested_tasks, max_work_units, expected
 ):
-    assert adjust_parallel_gridding_tasks(max_cores, requested_tasks, max_work_units) == expected
+    assert adjust_parallel_gridding_tasks(num_threads, requested_tasks, max_work_units) == expected
 
 
 @pytest.mark.parametrize("image_pol, makes_filtered_model", [("I", True), ("IQUV", False)])

@@ -1,6 +1,6 @@
 """Pure planning helpers for the Image operation."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from math import ceil
 from typing import Optional, Union
 
@@ -99,24 +99,71 @@ def get_max_divisor_less_than_or_equal(number: int, limit: int) -> int:
 
 
 def adjust_parallel_gridding_tasks(
-    max_cores: int,
+    num_threads: int,
     parallel_gridding_tasks: int,
     max_work_units: int,
 ) -> int:
     """
-    Match WSClean parallel-gridding tasks to available work units and cores.
+    Match WSClean parallel-gridding tasks to available work units and threads.
 
     WSClean parallel gridding splits either facets or output channels into task
-    groups. The task count should not exceed the available work units, and it
-    should divide the core count so worker threads are assigned evenly.
+    groups. The task count should not exceed the available work units or the
+    actual WSClean ``-j`` value, and it should preferably divide that value so
+    threads are assigned evenly.
+    The caller also caps work units by the configured maximum core count.
     """
-    capped_tasks = min(max(1, int(parallel_gridding_tasks)), max(1, int(max_work_units)))
-    return get_max_divisor_less_than_or_equal(max_cores, capped_tasks)
+    capped_tasks = min(
+        max(1, int(parallel_gridding_tasks)), max(1, int(max_work_units)), max(1, int(num_threads))
+    )
+    even_tasks = get_max_divisor_less_than_or_equal(num_threads, capped_tasks)
+    # WSClean rounds the threads per task up, so an uneven split uses less than
+    # one extra thread per task. That costs less than giving up more than a
+    # quarter of the tasks, as happens when the thread count has few divisors.
+    return even_tasks if 4 * even_tasks >= 3 * capped_tasks else capped_tasks
+
+
+def build_image_gridding_controls(
+    *,
+    facet_count: int,
+    shared_facet_rw: bool,
+    channels_out: int,
+    nnodes: int,
+    num_threads: int,
+    max_cores: int,
+    parallel_gridding_tasks: int,
+) -> tuple[bool, int]:
+    """Select shared facet I/O and local gridding concurrency for one sector.
+
+    Pass zero facets when facet imaging is disabled. Sharing is used unless it
+    would more than halve the gridding concurrency, at any facet count. Both
+    candidates respect the same CPU and requested-task limits. This is an
+    experimental resource heuristic, not a prediction of the fastest runtime.
+    """
+    facet_count = int(facet_count)
+    max_cores = int(max_cores)
+    # A request of zero means one task per eight WSClean threads
+    parallel_gridding_tasks = int(parallel_gridding_tasks) or int(num_threads) // 8
+    channels_per_node = max(1, int(channels_out) // max(1, int(nnodes)))
+    # Without sharing, WSClean grids every facet of every output channel on a
+    # node as a separate task. With sharing, it grids the facets of one channel
+    # at a time.
+    unshared_tasks = adjust_parallel_gridding_tasks(
+        num_threads,
+        parallel_gridding_tasks,
+        min(channels_per_node * max(1, facet_count), max_cores),
+    )
+    facet_tasks = adjust_parallel_gridding_tasks(
+        num_threads, parallel_gridding_tasks, min(facet_count, max_cores)
+    )
+    # Sharing reads the data of a channel once instead of once per facet. That
+    # is taken to be worth at most a factor of two in gridding concurrency.
+    use_shared_io = bool(shared_facet_rw and facet_count > 1 and 2 * facet_tasks >= unshared_tasks)
+    return use_shared_io, facet_tasks if use_shared_io else unshared_tasks
 
 
 def build_image_mpi_resource_controls(
     *,
-    nsectors: int,
+    channels_out: Sequence[int],
     max_nodes: int,
     cpus_per_task: int,
     batch_system: str,
@@ -126,15 +173,17 @@ def build_image_mpi_resource_controls(
 
     Static Slurm launches can assign all selected nodes to imaging. Other batch
     modes reserve one node for the outer launcher before assigning nodes to each
-    MPI WSClean job.
+    MPI WSClean job. WSClean distributes the output channels over the nodes, so
+    a sector does not use more nodes than it has output channels.
     """
+    nsectors = len(channels_out)
     nsubpipes = min(nsectors, max_nodes)
     if batch_system == "slurm_static":
         nnodes_per_subpipeline = max(1, int(max_nodes / nsubpipes))
     else:
         nnodes_per_subpipeline = max(1, int(max_nodes / nsubpipes) - 1)
     return {
-        "mpi_nnodes": [nnodes_per_subpipeline] * nsectors,
+        "mpi_nnodes": [min(nnodes_per_subpipeline, max(1, int(n))) for n in channels_out],
         "mpi_cpus_per_task": [cpus_per_task] * nsectors,
     }
 
