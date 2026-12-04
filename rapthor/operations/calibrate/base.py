@@ -869,15 +869,9 @@ class Calibrate(FlowOperation):
             ref_freq = skymodel.table.meta["ReferenceFrequency"]  # Hz
         frequency_bandwidth = [ref_freq, 1e6]  # Hz
 
-        # Center the image on the field in the first cycle, and on the imaging sectors
-        # after it, when the sky model comes from their images
-        if self.index == 1:
-            center_coords = [self.field.ra, self.field.dec]  # deg
-        else:
-            center_coords = [
-                self.field.sector_bounds_mid_ra,
-                self.field.sector_bounds_mid_dec,
-            ]  # deg
+        # Neither DP3 nor WSClean reads the center of the model image: both place it at
+        # the phase center of the data
+        center_coords = [self.field.ra, self.field.dec]  # deg
         max_uvw = [obs.get_max_uvw_wavelengths() for obs in self.field.observations]
         cellsize, size = model_image_geometry(
             skymodel,

@@ -428,10 +428,7 @@ class TestCalibrate:
         the imaging: s = 0.4 / 1e4 rad for 1e4 wavelengths, so 8.251 arcsec."""
         sky_model = single_source_sky_model
         field = calibrate_field
-        # The model image is centered on the field in the first cycle, and on the
-        # imaging sectors after it, here both on the sky model source
-        field.ra = field.sector_bounds_mid_ra = sky_model["ra"]
-        field.dec = field.sector_bounds_mid_dec = sky_model["dec"]
+        field.ra, field.dec = sky_model["ra"], sky_model["dec"]
         field.parset["imaging_specific"] = {"cellsize_arcsec": 2}
 
         frequency_bandwidth, center_coords, size, cellsize = Calibrate(
@@ -443,6 +440,25 @@ class TestCalibrate:
         # 64 pixels on each side of the source, for WSClean's sinc window
         assert size == [128, 128]
         assert cellsize * 3600 == pytest.approx(8.251, abs=1e-3)
+
+    @pytest.mark.parametrize("cycle", [1, 2])
+    def test_model_image_is_centered_on_the_phase_center(
+        self, single_source_sky_model, calibrate_field, cycle
+    ):
+        """Neither DP3 nor WSClean reads the center of the model image: both place it at
+        the phase center of the data. So the image stays centered on the field, also
+        after the first cycle when the imaging sectors are centered elsewhere."""
+        field = calibrate_field
+        field.ra, field.dec = single_source_sky_model["ra"], single_source_sky_model["dec"]
+        field.sector_bounds_mid_ra, field.sector_bounds_mid_dec = 5.0, 3.5
+
+        _, center_coords, size, _ = Calibrate(
+            "dd", field, index=cycle
+        )._get_model_image_parameters()
+
+        assert center_coords == ("0:16:00.000000", "+2.00.00.000000")
+        # 64 pixels on each side of the source at the center
+        assert size == [128, 128]
 
     @pytest.mark.parametrize(
         "cycle, center, expected_size",
@@ -457,13 +473,13 @@ class TestCalibrate:
     ):
         """The model image covers the sky model source at (4, 2) degrees with 64 pixels
         of 8.3 arcsec to spare on each side of it, in WSClean's projection, whether or
-        not the source lies in the imaging sectors (4 by 5 degrees). From (5.9, 4.4)
-        degrees, the source lies 828 by 1046 pixels away; 3 degrees south, 1308 pixels.
+        not the source lies in the imaging sectors (4 by 5 degrees). From a phase center
+        at (5.9, 4.4) degrees, the source lies 828 by 1046 pixels away; 3 degrees south,
+        1308 pixels.
         Each axis is rounded up to a multiple of 4 pixels."""
         assert (single_source_sky_model["ra"], single_source_sky_model["dec"]) == (4.0, 2.0)
         field = calibrate_field
         field.ra, field.dec = center
-        field.sector_bounds_mid_ra, field.sector_bounds_mid_dec = center
 
         _, _, size, _ = Calibrate("dd", field, index=cycle)._get_model_image_parameters()
 
