@@ -47,6 +47,10 @@ This release includes the following changes:
       first cycle, so the outlier sources were left out of the model. The
       model images also keep a pixel beyond the farthest source, which could
       otherwise be left out, also in the first cycle.
+    - With :term:`use_image_based_predict` and :term:`use_array_beam` set to
+      ``False``, DP3 now applies the full beam to the model predicted from the
+      model images. Earlier versions applied only the array factor, so the
+      direction-dependent solutions absorbed the element beam.
 
 
 Version 3.0 (unreleased)
