@@ -1,5 +1,6 @@
 """Image-based prediction preparation for calibration execution."""
 
+import logging
 import math
 import os
 import shutil
@@ -10,6 +11,7 @@ import numpy as np
 
 from rapthor.execution.calibrate.collection import adjust_h5parm_sources
 from rapthor.execution.calibrate.commands import (
+    WSCLEAN_SINC_WINDOW_PIXELS,
     CopyChunkOptions,
     DrawModelOptions,
     WscleanPredictOptions,
@@ -25,6 +27,13 @@ from rapthor.execution.scratch import task_temporary_directory, temporary_enviro
 from rapthor.execution.shell import run_external_command
 from rapthor.lib.records import file_record
 
+log = logging.getLogger("rapthor:calibrate")
+
+# A source is drawn over the pixels up to half a sinc window from its own, plus its
+# offset within that pixel
+MODEL_IMAGE_MARGIN_PIXELS = WSCLEAN_SINC_WINDOW_PIXELS // 2 + 1
+# Above this size per axis (1 GiB per image), a model image is reported as large
+MAX_MODEL_IMAGE_SIZE = 16384
 WSCLEAN_MODEL_STORAGE_MANAGER = "default"
 WSCLEAN_PREDICT_MODEL_ROOT = "wsclean_predict_model_{model}"
 WSCLEAN_PREDICT_CHUNK_MS = "wsclean_predict_chunk_{chunk}.ms"
@@ -241,14 +250,26 @@ def adjust_prediction_normalization_h5parm(payload: CalibratePayload) -> str:
     return str(normalize_record["path"])
 
 
-def covering_image_size(skymodel, center_coords, cellsize):
+def model_image_geometry(skymodel, center_coords, max_uv_wavelengths, max_w_wavelengths):
     """
-    Return the size in pixels, as [RA, Dec], of an image that covers all of the sources
-    of a sky model
+    Return the cell size and size of a model image that samples a sky model for prediction
 
-    WSClean draws each source at the pixel nearest to its direction cosines from the
-    image center (in the SIN projection), so a pixel is kept on each side of the
-    farthest source (or Gaussian extent) along each axis.
+    WSClean draws each point source as a sinc function in a Hann window of
+    ``WSCLEAN_SINC_WINDOW_PIXELS`` pixels, and each Gaussian source narrower than 50
+    pixels from its transform on a grid of that many pixels. These must lie inside the
+    image, so the image covers the farthest source (or three standard deviations of a
+    Gaussian source) along each axis, in WSClean's SIN projection, with half a window
+    beyond.
+
+    The cells are s = 0.4 / (max(|u|, |v|) + d |w|), so that the visibilities of the
+    longest baseline, spread over +-|w| d by the w term at the image edge d, stay
+    within 0.4 cycles per pixel. The Gaussians are drawn correctly only up to 0.4
+    cycles per pixel, where the Tukey window of their transform starts to fall; the
+    point sources up to 0.5 - 2 / 127, the half-width of the main lobe of the Hann
+    window's transform. WSClean's "Sky Model Resampling" documentation gives a rule
+    for the point sources only, and writes the w term without the base cell. The cells
+    suit all baselines of the data, also when they are larger than the cells of the
+    images made in the imaging step.
 
     Parameters
     ----------
@@ -256,8 +277,17 @@ def covering_image_size(skymodel, center_coords, cellsize):
         The sky model
     center_coords : [float, float]
         The RA and Dec of the image center in degrees
+    max_uv_wavelengths : float
+        Largest absolute u or v coordinate of the data in wavelengths
+    max_w_wavelengths : float
+        Largest absolute w coordinate of the data in wavelengths
+
+    Returns
+    -------
     cellsize : float
-        The size of an image cell (pixel) in degrees/pixel
+        Size of an image cell (pixel) in degrees/pixel
+    size : [int, int]
+        Size of the image as [RA, Dec] in pixels
     """
     ra = np.radians(skymodel.getColValues("RA"))
     dec = np.radians(skymodel.getColValues("Dec"))
@@ -266,16 +296,35 @@ def covering_image_size(skymodel, center_coords, cellsize):
     cosine_m = np.sin(dec) * np.cos(dec_center) - np.cos(dec) * np.sin(dec_center) * np.cos(
         ra - ra_center
     )
-    # WSClean also draws Gaussian sources over the pixels around them, so cover them to
-    # three standard deviations of their major axes
     extents = 0.0
     if "MajorAxis" in skymodel.getColNames():
         fwhm = np.radians(skymodel.getColValues("MajorAxis", units="degree"))
         extents = 3 * fwhm / (2 * np.sqrt(2 * np.log(2)))
-    return [
-        2 * (int(np.ceil(np.max(np.abs(offsets) + extents) / np.radians(cellsize))) + 1)
-        for offsets in (cosine_l, cosine_m)
+    half_widths = [float(np.max(np.abs(offsets) + extents)) for offsets in (cosine_l, cosine_m)]
+
+    max_frequency = 0.4  # cycles per pixel
+    # The margin is at most this wide, as the w term only makes the cells smaller
+    image_half_width = (
+        max(half_widths) + MODEL_IMAGE_MARGIN_PIXELS * max_frequency / max_uv_wavelengths
+    )
+    cellsize = max_frequency / (max_uv_wavelengths + image_half_width * max_w_wavelengths)
+    # DP3 pads an image to a multiple of 4 pixels, and predicted a wrong model from the
+    # even images that it padded (sizes of 2 modulo 4)
+    size = [
+        4 * math.ceil((math.ceil(half_width / cellsize) + MODEL_IMAGE_MARGIN_PIXELS) / 2)
+        for half_width in half_widths
     ]
+    if max(size) > MAX_MODEL_IMAGE_SIZE:
+        log.warning(
+            "The calibration model image is %i x %i pixels of %.3f arcsec, to sample "
+            "baselines of up to %.0f wavelengths for sources up to %.2f degrees from its "
+            "center. Drawing and predicting it can need a lot of memory and time",
+            *size,
+            math.degrees(cellsize) * 3600,
+            max_uv_wavelengths,
+            math.degrees(max(half_widths)),
+        )
+    return math.degrees(cellsize), size
 
 
 def _run_make_region_file(

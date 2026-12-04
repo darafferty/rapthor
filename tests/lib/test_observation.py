@@ -681,6 +681,22 @@ class TestObservation:
         """Very small fields are capped at 120 s and 2 MHz of averaging."""
         assert observation.get_target_averaging_widths(1e-4, 3.0, 0.1) == (120, 2e6)
 
+    def test_get_max_uvw_wavelengths_takes_absolute_values_in_the_time_range(self, test_ms):
+        """The largest u, v and w are taken as absolute values, at the highest frequency,
+        of the rows in the observation's time range."""
+        with pt.table(test_ms, ack=False) as table:
+            times = sorted(set(table.getcol("TIME")))
+            uvw = table.query(f"TIME >= {times[3]}").getcol("UVW")
+        observation = Observation(test_ms, starttime=times[3])
+        wavelength = 299792458.0 / observation.endfreq
+        # The largest v of the test MS is negative
+        assert np.abs(uvw[:, 1]).max() > uvw[:, 1].max()
+
+        max_uv, max_w = observation.get_max_uvw_wavelengths()
+
+        assert max_uv == pytest.approx(np.abs(uvw[:, :2]).max() / wavelength)
+        assert max_w == pytest.approx(np.abs(uvw[:, 2]).max() / wavelength)
+
     @pytest.mark.parametrize(
         "freqstep, expected",
         [(1, 1), (2, 2), (3, 4), (5, 4), (6, 8), (7, 8), (8, 8), (9, 8)],

@@ -237,7 +237,9 @@
             "1024",
             "1024",
             "-scale",
-            "0.001"
+            "0.001",
+            "-sinc-window-size",
+            "127"
         ],
         "calibration_dd_fast_phase": [
             "DP3",
