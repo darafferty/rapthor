@@ -1464,10 +1464,21 @@ def test_calibrate_command_builders_match_reference_fixtures():
     )
 
 
-def test_calibration_solve_command_only_sets_array_factor_for_array_beam():
-    command = build_calibration_solve_command(_calibration_solve_options(use_array_beam=False))
+@pytest.mark.parametrize(
+    ("use_array_beam", "beam_mode"),
+    [pytest.param(True, "array_factor", id="array-beam"), pytest.param(False, "full", id="full")],
+)
+def test_calibration_solve_command_applies_the_same_beam_to_image_and_component_models(
+    use_array_beam, beam_mode
+):
+    command = build_calibration_solve_command(
+        _calibration_solve_options(use_array_beam=use_array_beam)
+    )
 
-    assert "solve1.beammode=array_factor" not in command
+    assert [token for token in command if "beammode=" in token] == [
+        f"applybeam.beammode={beam_mode}",
+        f"solve1.beammode={beam_mode}",
+    ]
 
 
 @pytest.mark.parametrize(

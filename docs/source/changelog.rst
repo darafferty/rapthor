@@ -111,6 +111,10 @@ This release includes the following changes:
       Earlier versions did the direction-independent solves on data not
       corrected by them, so their gains could absorb part of the full-Jones
       solutions, which were then removed a second time.
+    - With :term:`use_image_based_predict` and :term:`use_array_beam` set to
+      ``False``, DP3 now applies the full beam to the model predicted from the
+      model images. Earlier versions applied only the array factor, so the
+      direction-dependent solutions absorbed the element beam.
 
 
 Version 3.0 (unreleased)
