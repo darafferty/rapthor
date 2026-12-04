@@ -175,7 +175,6 @@ def _solve_slots_for_chunk(
             "antennaconstraint": antennaconstraint,
             "keepmodel": slot["keepmodel"],
             "reusemodel": slot["reusemodel"],
-            "modeldatacolumns": slot.get("modeldatacolumns"),
         }
         if wsclean_model_columns:
             # msin reads the model columns once. Like the model of the DP3
@@ -218,7 +217,7 @@ def _slot_predicts_model(payload: CalibratePayload, slot_options: Mapping[str, o
     """Return whether this DDECal solve predicts its model from the sky model."""
     if _uses_external_prediction(payload) or payload.get("modeldatacolumn") is not None:
         return False
-    return slot_options.get("reusemodel") is None and slot_options.get("modeldatacolumns") is None
+    return slot_options.get("reusemodel") is None
 
 
 def _wsclean_model_columns(payload: CalibratePayload) -> Optional[str]:

@@ -110,7 +110,6 @@
             "solve1.antennaconstraint=[]",
             "solve1.correctfreqsmearing=False",
             "solve1.correcttimesmearing=True",
-            "solve1.keepmodel=True",
             "numthreads=4"
         ],
         "collect_fulljones": [
@@ -215,7 +214,7 @@
             "solve2.smoothnessconstraint=0",
             "solve2.smoothnessreffrequency=0",
             "solve2.antennaconstraint=[]",
-            "solve2.modeldatacolumns=[MODEL_DATA]",
+            "solve2.reusemodel=[solve1.*]",
             "numthreads=4"
         ],
         "draw_model": [
@@ -321,7 +320,6 @@
             "solve1.antennaconstraint=[[CS001HBA0,CS002HBA0]]",
             "solve1.correctfreqsmearing=False",
             "solve1.correcttimesmearing=True",
-            "solve1.keepmodel=True",
             "numthreads=4"
         ],
         "calibration_dd_fast_medium": [

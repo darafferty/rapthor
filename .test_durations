@@ -1,4 +1,5 @@
 {
+    "tests/execution/integration/test_calibrate_dp3.py::test_di_model_column_solves_start_from_the_model_with_earlier_solutions_applied": 0.54,
     "tests/execution/integration/test_calibrate_dp3.py::test_preapply_chain_leaves_the_input_ms_unchanged": 0.6175455580087146,
     "tests/execution/integration/test_calibrate_dp3.py::test_slow_gain_amplitudes_absorb_the_inverse_normalization": 0.6336910529935267,
     "tests/execution/integration/test_calibrate_dp3.py::test_slow_gain_amplitudes_are_unity_without_normalization": 2.1552603960008128,

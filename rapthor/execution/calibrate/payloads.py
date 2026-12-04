@@ -30,7 +30,6 @@ class CalibrateSolveSlotPayload(TypedDict, total=False):
     antennaconstraint: Optional[object]
     keepmodel: Optional[str]
     reusemodel: Optional[str]
-    modeldatacolumns: str
     datause: object
     initialsolutions_h5parm: Optional[str]
 
