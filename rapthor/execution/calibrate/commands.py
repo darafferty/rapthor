@@ -202,12 +202,16 @@ class WscleanPredictOptions:
     model_column: str
     facet: str
     model_root: str
-    channel_range: tuple[int, int]
+    channels_out: int
     model_storage_manager: str
     num_threads: int
     beam_interval_s: float
     apply_time_frequency_smearing: bool = False
     temp_dir: Optional[str] = None
+    # Reordered data are saved by the predictions of all but the last facet of an
+    # MS, and reused by all but the first
+    reuse_reordered: bool = False
+    save_reordered: bool = False
 
 
 def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[str]:
@@ -308,7 +312,7 @@ def build_copy_chunk_command(options: CopyChunkOptions) -> list[str]:
 
 
 def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:
-    """Build the WSClean predict command for one facet and frequency slice."""
+    """Build the WSClean predict command for one facet over the whole band."""
     command = [
         "wsclean",
         "-j",
@@ -339,15 +343,17 @@ def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:
             options.facet,
             "-name",
             options.model_root,
-            "-channel-range",
-            str(options.channel_range[0]),
-            str(options.channel_range[1]),
+            "-channels-out",
+            str(options.channels_out),
             "-model-storage-manager",
             options.model_storage_manager,
-            "-no-reorder",
-            options.msin,
+            "-parallel-reordering",
+            str(options.num_threads),
         ]
     )
+    append_flag(command, "-reuse-reordered", options.reuse_reordered)
+    append_flag(command, "-save-reordered", options.save_reordered)
+    command.append(options.msin)
     return command
 
 

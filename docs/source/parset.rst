@@ -258,8 +258,8 @@ The available options are described below under their respective sections.
     wsclean_predict_bw
         Bandwidth in Hz for each model image drawn during WSClean-based prediction
         (default = ``2e6``). Wide-band data are split into channel groups no wider
-        than this value before model images are drawn and predicted into temporary
-        model-data columns.
+        than this value, and a model image is drawn for each group. WSClean predicts
+        the model of each calibration patch for all groups at once.
 
     wsclean_predict_beam_interval
         Time interval in seconds at which WSClean updates the beam that it applies to
@@ -1124,6 +1124,11 @@ for how these options are used.
         If this parameter is not set, WSClean writes its temporary files to
         :term:`dir_working`, and the other commands use the default temporary
         directory of the node.
+
+        With :term:`use_wsclean_predict`, WSClean keeps the reordered data of a
+        calibration time chunk here while it predicts the model of each
+        calibration patch, which needs space for about one copy of the data of
+        the chunk.
 
         When Rapthor is run on a single machine, the Dask workers that it
         starts also use this directory for their own temporary data. If you

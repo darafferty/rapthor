@@ -1292,12 +1292,14 @@ def _wsclean_predict_options(**overrides) -> WscleanPredictOptions:
         "region_file": "predict_field_facets_ds9.reg",
         "model_column": "patch1",
         "facet": "patch1",
-        "model_root": "wsclean_predict_chunk_1_band_1",
-        "channel_range": (0, 4),
+        "model_root": "wsclean_predict_model_1",
+        "channels_out": 3,
         "model_storage_manager": "default",
         "num_threads": 4,
         "beam_interval_s": 120.0,
         "apply_time_frequency_smearing": True,
+        "reuse_reordered": True,
+        "save_reordered": True,
     }
     values.update(overrides)
     return WscleanPredictOptions(**values)
@@ -1521,15 +1523,22 @@ def test_calibrate_command_builders_create_reference_tokens():
         "-select-facets",
         "patch1",
         "-name",
-        "wsclean_predict_chunk_1_band_1",
-        "-channel-range",
-        "0",
-        "4",
+        "wsclean_predict_model_1",
+        "-channels-out",
+        "3",
         "-model-storage-manager",
         "default",
-        "-no-reorder",
+        "-parallel-reordering",
+        "4",
+        "-reuse-reordered",
+        "-save-reordered",
         "dd_obs_0_wsclean_predict.ms",
     ]
+    command = build_wsclean_predict_command(
+        _wsclean_predict_options(reuse_reordered=False, save_reordered=False)
+    )
+    assert "-reuse-reordered" not in command
+    assert "-save-reordered" not in command
     assert build_idgcal_solve_phase_command(
         _idgcal_screen_solve_options(model_images=["calibration_model-term-0.fits"])
     )[:6] == [
@@ -3300,20 +3309,31 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
         "-facet-beam-update",
         "60.0",
         "-apply-time-frequency-smearing",
+        "-temp-dir",
+        str(tmp_path / "wsclean_predict_chunk_1_tmp"),
         "-model-column",
         "patch1",
         "-select-facets",
         "patch1",
         "-name",
         str(tmp_path / "wsclean_predict_model_1"),
-        "-channel-range",
-        "0",
-        "4",
+        "-channels-out",
+        "1",
         "-model-storage-manager",
         "default",
-        "-no-reorder",
+        "-parallel-reordering",
+        "4",
+        "-save-reordered",
         str(tmp_path / "wsclean_predict_chunk_1.ms"),
     ]
+    # The second facet reuses the data reordered for the first
+    assert commands[2][-4:] == [
+        "-parallel-reordering",
+        "4",
+        "-reuse-reordered",
+        str(tmp_path / "wsclean_predict_chunk_1.ms"),
+    ]
+    assert (tmp_path / "wsclean_predict_chunk_1_tmp").exists() is keep_temporary_files
 
     solve_command = commands[5]
     assert f"msin={tmp_path / 'wsclean_predict_chunk_1.ms'}" in solve_command
