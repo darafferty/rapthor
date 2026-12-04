@@ -13,14 +13,8 @@ from .utils import update_parset_path
 @pytest.mark.parametrize(
     "shared_facet_rw",
     [
-        pytest.param(
-            True,
-            marks=pytest.mark.xfail(
-                run=False,
-                reason="Serial WSClean 3.7 aborts when shared-facet read/write flags are used.",
-            ),
-            id="shared_facet_rw_true",
-        ),
+        pytest.param(False, id="shared_facet_rw_false"),
+        pytest.param(True, id="shared_facet_rw_true"),
     ],
 )
 @pytest.mark.parametrize(
