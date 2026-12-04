@@ -29,6 +29,7 @@ from rapthor.execution.calibrate.prediction import (
     draw_wsclean_predict_model,
     make_predict_region_file,
     model_image_geometry,
+    model_image_region_widths,
     plan_wsclean_predict_models,
     prepare_wsclean_predict_chunk,
     wsclean_predict_facet_info,
@@ -138,6 +139,7 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
         cellsize, imsize = geometry or (CELLSIZE_DEG, [IMAGE_SIZE, IMAGE_SIZE])
         sky_model = sky_model or sky
         center = center or sky_model["ra_dec"]
+        region_widths = model_image_region_widths(imsize, cellsize)
         workdir = tmp_path / (
             f"{path}_{use_array_beam}_{applied_beam}_{cellsize * 3600:.4f}_"
             f"{Path(sky_model['skymodel']).stem}_{center[1]}"
@@ -186,8 +188,8 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
                 "model_images": [(workdir / "calibration_model-term-0.fits").as_posix()],
                 "ra_mid": math.degrees(test_ms_info["ra"]),
                 "dec_mid": math.degrees(test_ms_info["dec"]),
-                "facet_region_width_ra": imsize[0] * cellsize * 1.2,
-                "facet_region_width_dec": imsize[1] * cellsize * 1.2,
+                "facet_region_width_ra": region_widths[0],
+                "facet_region_width_dec": region_widths[1],
                 "facet_region_file": "field_facets_ds9.reg",
                 "facet_region_path": (workdir / "field_facets_ds9.reg").as_posix(),
             },

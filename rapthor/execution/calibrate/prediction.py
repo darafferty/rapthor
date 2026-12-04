@@ -327,6 +327,32 @@ def model_image_geometry(skymodel, center_coords, max_uv_wavelengths, max_w_wave
     return math.degrees(cellsize), size
 
 
+def model_image_region_widths(size, cellsize):
+    """
+    Return the widths, as [RA, Dec] in degrees, of the facet region box that covers a
+    model image
+
+    WSClean draws the image in the SIN projection, in which its corners lie at
+    direction cosines (l, m) = (+-x, +-y) from its center for half-widths x and y,
+    whereas the box is made in the TAN projection (see ``read_facets``). The box
+    corners are put on the image corners, at x / n and y / n in TAN, with n =
+    sqrt(1 - x^2 - y^2). WSClean and DP3 join the facet vertices with straight lines
+    in the image, so the facets cover the image up to its edges. As the center of an
+    image of N pixels is pixel N / 2, counted from 0, the image reaches half a pixel
+    further on one side, which the box covers on both.
+
+    Parameters
+    ----------
+    size : [int, int]
+        Size of the image as [RA, Dec] in pixels
+    cellsize : float
+        Size of an image cell (pixel) in degrees/pixel
+    """
+    half_widths = [math.radians((pixels + 1) * cellsize) / 2 for pixels in size]
+    n = math.sqrt(1 - sum(half_width**2 for half_width in half_widths))
+    return [2 * math.degrees(half_width / n) for half_width in half_widths]
+
+
 def _run_make_region_file(
     image_predict: CalibrateImagePredictPayload,
 ) -> dict:
