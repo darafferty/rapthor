@@ -98,7 +98,7 @@ def _calibration_options_for_chunk(
     return CalibrationSolveOptions(
         msin=str(chunk["msin"]),
         data_colname=str(payload["data_colname"]),
-        starttime=str(chunk["starttime"]),
+        starttime=None if chunk.get("starttime") is None else str(chunk["starttime"]),
         ntimes=int(chunk["ntimes"]),
         steps=str(payload["dp3_steps"]),
         solve_slots=_solve_slots_for_chunk(payload, chunk),

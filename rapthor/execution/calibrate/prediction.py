@@ -3,7 +3,6 @@
 import math
 import os
 import shutil
-import stat
 from pathlib import Path
 from typing import Mapping
 
@@ -11,14 +10,16 @@ import numpy as np
 
 from rapthor.execution.calibrate.collection import adjust_h5parm_sources
 from rapthor.execution.calibrate.commands import (
+    CopyChunkOptions,
     DrawModelOptions,
     WscleanPredictOptions,
+    build_copy_chunk_command,
     build_draw_model_command,
     build_wsclean_predict_command,
 )
 from rapthor.execution.calibrate.payloads import CalibrateImagePredictPayload, CalibratePayload
 from rapthor.execution.config import ExecutionConfig
-from rapthor.execution.outputs import require_file
+from rapthor.execution.outputs import require_directory, require_file
 from rapthor.execution.regions import make_ds9_region_from_skymodel
 from rapthor.execution.scratch import task_temporary_directory, temporary_environment
 from rapthor.execution.shell import run_external_command
@@ -27,9 +28,10 @@ from rapthor.lib.records import file_record
 WSCLEAN_PREDICT_MAX_BANDWIDTH_HZ = 2.0e6
 WSCLEAN_MODEL_STORAGE_MANAGER = "default"
 WSCLEAN_PREDICT_MODEL_ROOT = "wsclean_predict_chunk_{chunk}_band_{band}"
+WSCLEAN_PREDICT_CHUNK_MS = "wsclean_predict_chunk_{chunk}.ms"
 
 
-def prediction_intermediate_paths(original_payload: Mapping, payload: Mapping) -> list:
+def prediction_intermediate_paths(payload: Mapping) -> list:
     """List the prediction products owned by this calibration workflow."""
     image_predict = payload.get("image_predict")
     if not image_predict or not (
@@ -41,9 +43,10 @@ def prediction_intermediate_paths(original_payload: Mapping, payload: Mapping) -
         paths.extend(payload["predict_images"])
     if payload.get("wsclean_predict"):
         root = Path(payload["pipeline_working_dir"])
-        for index, chunk in enumerate(payload["chunks"]):
-            if chunk["msin"] != original_payload["chunks"][index]["msin"]:
-                paths.append(chunk["msin"])
+        # The chunk copies, also those left by an earlier failed run with more chunks.
+        # The flow keeps the input MS, even if its name matches
+        paths.extend(root.glob(WSCLEAN_PREDICT_CHUNK_MS.format(chunk="*")))
+        for index in range(len(payload["chunks"])):
             pattern = WSCLEAN_PREDICT_MODEL_ROOT.format(chunk=index + 1, band="*")
             paths.extend(root.glob(f"{pattern}-*.fits"))
     return paths
@@ -77,6 +80,42 @@ def wsclean_predict_facet_info(region_record: Mapping[str, object]) -> dict:
     }
 
 
+def copy_wsclean_predict_chunk(
+    payload: CalibratePayload,
+    chunk: Mapping[str, object],
+    chunk_index: int,
+    execution_config: ExecutionConfig,
+    shell_operation_cls=None,
+) -> dict:
+    """Copy the data of one calibration chunk to a new MS for WSClean to predict into.
+
+    WSClean predicts every row of a Measurement Set, and several chunks can share
+    one, so it is given only the rows of the chunk. The returned chunk reads the
+    whole new MS, whose DATA column holds the data that the solves use.
+    """
+    pipeline_dir = str(payload["pipeline_working_dir"])
+    msout = os.path.join(pipeline_dir, WSCLEAN_PREDICT_CHUNK_MS.format(chunk=chunk_index + 1))
+    command = build_copy_chunk_command(
+        CopyChunkOptions(
+            msin=str(chunk["msin"]),
+            data_colname=str(payload["data_colname"]),
+            starttime=str(chunk["starttime"]),
+            ntimes=int(chunk["ntimes"]),
+            msout=msout,
+        )
+    )
+    run_external_command(
+        command,
+        pipeline_dir,
+        execution_config,
+        shell_operation_cls=shell_operation_cls,
+    )
+    require_directory(msout, "WSClean prediction chunk MS")
+    copied_chunk = {key: value for key, value in chunk.items() if key != "starttime"}
+    copied_chunk.update({"msin": msout, "ntimes": 0})
+    return copied_chunk
+
+
 def prepare_wsclean_predict_chunk(
     payload: CalibratePayload,
     chunk: Mapping[str, object],
@@ -85,8 +124,8 @@ def prepare_wsclean_predict_chunk(
     execution_config: ExecutionConfig,
     shell_operation_cls=None,
 ) -> dict:
-    """Prepare one copied Measurement Set with WSClean model columns."""
-    copied_msin = _run_wsclean_predict_for_chunk(
+    """Predict the WSClean model columns into the copied MS of one chunk."""
+    _run_wsclean_predict_for_chunk(
         payload,
         _image_predict_payload(payload),
         chunk,
@@ -95,9 +134,7 @@ def prepare_wsclean_predict_chunk(
         execution_config,
         shell_operation_cls=shell_operation_cls,
     )
-    prepared_chunk = dict(chunk)
-    prepared_chunk["msin"] = copied_msin
-    return prepared_chunk
+    return dict(chunk)
 
 
 def adjust_prediction_normalization_h5parm(payload: CalibratePayload) -> str:
@@ -190,14 +227,10 @@ def _run_wsclean_predict_for_chunk(
     patch_names: list[str],
     execution_config: ExecutionConfig,
     shell_operation_cls=None,
-) -> str:
+) -> None:
     """Draw narrow-band WSClean models and predict facets into a copied MS."""
     pipeline_dir = str(payload["pipeline_working_dir"])
-    copied_msin = _copy_measurement_set_for_wsclean_predict(
-        str(chunk["msin"]),
-        pipeline_dir,
-        chunk_index,
-    )
+    copied_msin = str(chunk["msin"])
     frequency_chunks = _frequency_chunks_for_ms(
         copied_msin,
         list(image_predict["model_image_frequency_bandwidth"]),
@@ -258,8 +291,6 @@ def _run_wsclean_predict_for_chunk(
                     environment=temporary_environment(temp_dir) if temp_dir is not None else None,
                 )
 
-    return copied_msin
-
 
 def _image_predict_payload(payload: CalibratePayload) -> CalibrateImagePredictPayload:
     """Return the image-prediction payload or raise a clear contract error."""
@@ -318,20 +349,6 @@ def _patch_names_from_region(region_file: str) -> list[str]:
 def _patch_list_token(patch_names: list[str]) -> str:
     """Return patch names in the DP3 model-column list syntax."""
     return "[" + ",".join(str(name) for name in patch_names) + "]"
-
-
-def _copy_measurement_set_for_wsclean_predict(msin: str, pipeline_dir: str, index: int) -> str:
-    """Copy a source Measurement Set before WSClean adds model columns."""
-    source = Path(msin)
-    if not source.is_dir():
-        raise FileNotFoundError(f"WSClean predict input MS was not found: {source}")
-
-    destination = Path(pipeline_dir) / f"{source.stem}_wsclean_predict_{index + 1}.ms"
-    if destination.exists():
-        shutil.rmtree(destination)
-    shutil.copytree(source, destination)
-    _make_tree_writable(destination)
-    return str(destination)
 
 
 def _measurement_set_channel_frequencies(msin: str) -> list[float]:
@@ -417,12 +434,3 @@ def _ensure_wsclean_model_fits(model_root: str) -> None:
     except OSError:
         shutil.copyfile(term_model, predict_model)
     require_file(str(predict_model), "WSClean predict model image link")
-
-
-def _make_tree_writable(path: Path) -> None:
-    """Ensure a copied Measurement Set can accept new model-data columns."""
-    for item in [path, *path.rglob("*")]:
-        try:
-            item.chmod(item.stat().st_mode | stat.S_IWUSR)
-        except OSError:
-            pass
