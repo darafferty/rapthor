@@ -234,6 +234,7 @@ def build_calibration_preapply_steps(
     apply_amplitudes: bool,
     apply_normalizations: bool,
     calibration_strategy: Optional[Mapping[str, list[str]]] = None,
+    use_wsclean_predict: bool = False,
 ) -> list[str]:
     """
     Build the ordered DP3 applycal step names used before calibration solves.
@@ -253,7 +254,10 @@ def build_calibration_preapply_steps(
     if mode == "dd" and has_fulljones_h5parm:
         steps.append("fulljones")
 
-    if apply_normalizations:
+    # The normalization step corrects the model buffers, whose names DP3
+    # expects as "<step>.<direction>". The WSClean model columns that msin
+    # reads carry bare column names, so DP3 cannot apply it to them.
+    if apply_normalizations and not use_wsclean_predict:
         steps.append("normalization")
 
     return steps

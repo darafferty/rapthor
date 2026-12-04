@@ -104,8 +104,9 @@ def _calibration_options_for_chunk(
         solve_slots=_solve_slots_for_chunk(payload, chunk),
         num_threads=int(payload["max_threads"]),
         modeldatacolumn=None
-        if payload.get("modeldatacolumn") is None
+        if payload.get("modeldatacolumn") is None or _uses_external_prediction(payload)
         else str(payload["modeldatacolumn"]),
+        extradatacolumns=_wsclean_model_columns(payload),
         applycal_steps=payload.get("applycal_steps"),
         applycal_h5parm=payload.get("applycal_h5parm"),
         fulljones_h5parm=payload.get("fulljones_h5parm"),
@@ -134,9 +135,7 @@ def _solve_slots_for_chunk(
     chunk: CalibrateChunkPayload,
 ) -> list[Mapping[str, object]]:
     solve_slots = []
-    wsclean_model_columns = (
-        payload.get("modeldatacolumn") if payload.get("wsclean_predict") else None
-    )
+    wsclean_model_columns = _wsclean_model_columns(payload)
     model_applycal_steps = payload.get("calibration_applycal_steps")
     for slot in chunk["solve_slots"]:
         solve_type = str(slot["solve_type"])
@@ -178,8 +177,10 @@ def _solve_slots_for_chunk(
             "reusemodel": slot["reusemodel"],
             "modeldatacolumns": slot.get("modeldatacolumns"),
         }
-        if wsclean_model_columns and int(slot["slot"]) > 1:
-            slot_options["modeldatacolumns"] = str(wsclean_model_columns)
+        if wsclean_model_columns:
+            # msin reads the model columns once. Like the model of the DP3
+            # predict step, each solve reuses them as kept by the solve before.
+            slot_options["reusemodel"] = wsclean_model_columns
         if model_applycal_steps and _slot_predicts_model(payload, slot_options):
             # DDECal applies these sub-steps only to the model it predicts
             # itself. Later solves reuse that kept model, corrections included,
@@ -218,6 +219,13 @@ def _slot_predicts_model(payload: CalibratePayload, slot_options: Mapping[str, o
     if _uses_external_prediction(payload) or payload.get("modeldatacolumn") is not None:
         return False
     return slot_options.get("reusemodel") is None and slot_options.get("modeldatacolumns") is None
+
+
+def _wsclean_model_columns(payload: CalibratePayload) -> Optional[str]:
+    """Return the DP3 list of the model columns predicted by WSClean, if any."""
+    if not payload.get("wsclean_predict") or payload.get("modeldatacolumn") is None:
+        return None
+    return str(payload["modeldatacolumn"])
 
 
 def _uses_external_prediction(payload: CalibratePayload) -> bool:
