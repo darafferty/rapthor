@@ -138,6 +138,10 @@ This release includes the following changes:
       reordered for the first patch. WSClean also now divides the model by the beam
       applied to the data in :term:`data_colname`, instead of the one applied to
       the ``DATA`` column.
+    - With :term:`use_wsclean_predict`, WSClean now predicts the model from the
+      model images at their own resolution. It resampled them to the resolution
+      of the longest baseline when their cells were smaller than needed, which
+      changed the model by up to 1%.
 
 
 Version 3.0 (unreleased)

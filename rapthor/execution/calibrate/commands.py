@@ -316,6 +316,9 @@ def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:
         "-apply-facet-beam",
         "-facet-beam-update",
         str(options.beam_interval_s),
+        # Predict from the model image itself, rather than from a copy resampled to
+        # the resolution of the longest baseline, which changed the model by up to 1%
+        "-no-min-grid-resolution",
     ]
     append_flag(
         command,
