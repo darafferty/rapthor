@@ -2,6 +2,7 @@ import os
 import shlex
 from pathlib import Path
 
+import lsmtool
 import pytest
 
 import rapthor.execution.calibrate.prediction as calibrate_prediction
@@ -161,3 +162,61 @@ def test_wsclean_prediction_uses_owned_scratch_for_command_and_environment(
             assert list(scratch.iterdir()) == [unrelated_file]
     assert unrelated_file.read_text() == "preserve"
     assert os.environ.get("TMPDIR") == inherited_tmpdir
+
+
+def _sky_model(tmp_path, *sources, columns="Name, Type, Ra, Dec, I"):
+    path = tmp_path / "sky.txt"
+    path.write_text(f"FORMAT = {columns}\n" + "".join(f"{source}\n" for source in sources))
+    return lsmtool.load(str(path))
+
+
+# 1.5-arcsec pixels, so that the sizes can be checked by hand
+CELLSIZE = 1.5 / 3600  # deg/pixel
+
+
+@pytest.mark.parametrize(
+    ("sources", "center", "expected_size"),
+    [
+        # A pixel on each side of the source
+        pytest.param(["a, POINT, 10.0, 0.0, 1.0"], (10.0, 0.0), [2, 2], id="source_at_center"),
+        # l = sin(1 deg) = 2399.88 pixels, rounded up to 2400, plus a pixel, on each side
+        pytest.param(["a, POINT, 11.0, 0.0, 1.0"], (10.0, 0.0), [4802, 2], id="source_east"),
+        # The image is centered, so the farthest source on either side sets each axis:
+        # m = sin(0.5 deg) = 1199.98 pixels
+        pytest.param(
+            ["a, POINT, 9.0, 0.0, 1.0", "b, POINT, 10.0, 0.5, 1.0"],
+            (10.0, 0.0),
+            [4802, 2402],
+            id="sources_west_and_north",
+        ),
+        # At a Dec of 60 deg, 2 deg of RA is 1 deg on the sky: l = cos(60 deg) sin(2 deg)
+        # = 2399.51 pixels. The source also lies north of the center in the projection,
+        # as the circle of constant Dec curves away from the center: m = 36.27 pixels
+        pytest.param(
+            ["a, POINT, 12.0, 60.0, 1.0"], (10.0, 60.0), [4802, 76], id="source_east_at_high_dec"
+        ),
+    ],
+)
+def test_covering_image_size_covers_each_source_in_wsclean_projection(
+    tmp_path, sources, center, expected_size
+):
+    skymodel = _sky_model(tmp_path, *sources)
+
+    assert calibrate_prediction.covering_image_size(skymodel, center, CELLSIZE) == expected_size
+
+
+def test_covering_image_size_covers_three_standard_deviations_of_gaussian_sources(tmp_path):
+    # A 60-arcsec Gaussian at the center: 3 sigma = 3 * 60 / 2.355 = 76.4 arcsec, or 50.96
+    # pixels, rounded up to 51, plus a pixel, on each side and along both axes. The point
+    # source 1 deg east has no extent
+    skymodel = _sky_model(
+        tmp_path,
+        "gauss, GAUSSIAN, 10.0, 0.0, 1.0, 60.0, 30.0, 0.0",
+        "point, POINT, 11.0, 0.0, 1.0, 0.0, 0.0, 0.0",
+        columns="Name, Type, Ra, Dec, I, MajorAxis, MinorAxis, Orientation",
+    )
+
+    assert calibrate_prediction.covering_image_size(skymodel, (10.0, 0.0), CELLSIZE) == [
+        4802,
+        104,
+    ]
