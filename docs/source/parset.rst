@@ -782,6 +782,12 @@ The available options are described below under their respective sections.
         Setting this option to ``False`` disables sharing at every facet count
         and node count.
 
+        For data averaged in frequency with baseline-dependent averaging
+        (:term:`bda_frequencybase (imaging)`, on by default), sharing needs a
+        WSClean build from 18 November 2026 or later. WSClean 3.8 and earlier
+        stop with "Can't use bulk inversion with BDA yet". With those
+        versions, set :term:`bda_frequencybase (imaging)` to 0 to use sharing.
+
         This resource-based comparison is an experimental heuristic, not a
         measured performance crossover. See the
         `WSClean facet documentation

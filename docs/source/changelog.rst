@@ -84,7 +84,9 @@ This release includes the following changes:
       channels per node and the number of threads that WSClean actually uses
       (see :term:`parallel_gridding_tasks`). When :term:`shared_facet_rw` is
       enabled, shared facet reads and writes are used unless they would more
-      than halve the number of parallel gridding tasks.
+      than halve the number of parallel gridding tasks. For data averaged in
+      frequency with baseline-dependent averaging, sharing needs a WSClean
+      build from 18 November 2026 or later.
     - Imaging with MPI (:term:`use_mpi`) makes better use of the nodes when
       facets are used: all facets of an output channel are sent to its node
       together, and a sector uses no more nodes than it has output channels.
