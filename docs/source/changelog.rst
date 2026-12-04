@@ -38,6 +38,8 @@ This release includes the following changes:
     - The processing of the sky models at the start of each cycle is now a
       Prefect task, ``process_skymodels_X``, so it is shown in the Prefect
       dashboard and its run time is recorded in ``dir_working/logs/tasks.jsonl``.
+    - Runs that use Prefect's temporary local API/server no longer log
+      "Service 'EventsWorker' failed" errors.
 
 
 Version 3.0 (unreleased)
