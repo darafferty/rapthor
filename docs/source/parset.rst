@@ -247,6 +247,9 @@ The available options are described below under their respective sections.
         phase center, so Rapthor stops with an error if the sky model has sources so far
         from the phase center that the image would reach beyond the horizon.
 
+        Baseline-dependent averaging is not used in the calibration with this
+        option (see :term:`bda_timebase <bda_timebase (calibration)>`).
+
         .. note::
 
             Currently, correction for time and frequency smearing cannot be done
@@ -263,6 +266,8 @@ The available options are described below under their respective sections.
         ``use_image_based_predict``. The model images are made as for
         :term:`use_image_based_predict`. Direction-independent solutions are still applied
         to the data before the solves, as is the flux-scale normalization.
+        Baseline-dependent averaging is not used in the calibration with this
+        option (see :term:`bda_timebase <bda_timebase (calibration)>`).
 
         WSClean predicts into an uncompressed copy of the data of each calibration
         time chunk, which is kept in :term:`dir_working` and removed when the
@@ -478,6 +483,20 @@ The available options are described below under their respective sections.
         Depending on the solution time step used during the calibration,
         activating this option may improve the speed of the solve and lower the memory
         usage during solving.
+
+        .. note::
+
+            DP3 builds without commit 0c894f84 ("Allow initial solutions in
+            ddecal when BDA is enabled", December 2026), including DP3 6.6,
+            ignore the initial solutions of a solve whenever BDA is used, which
+            is the default. The solves then do not start from the solutions of
+            the earlier cycles.
+
+            BDA is switched off during calibration when
+            :term:`use_image_based_predict` or :term:`use_wsclean_predict` is
+            enabled, and a warning is logged. It stays off for these options
+            until it has been tested with a DP3 build that keeps the initial
+            solutions.
 
     bda_frequencybase (calibration)
         Maximum baseline used in baseline-dependent frequency averaging (BDA) during the

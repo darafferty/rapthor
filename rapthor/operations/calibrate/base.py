@@ -654,9 +654,8 @@ class Calibrate(FlowOperation):
         baseline-dependent averaging are activated (and supported) or not and
         whether solutions are pre-applied. Every chain ends with a "null" step so
         that DP3 never writes the averaged or corrected data back into the input MS.
-
-        TODO: image-based predict doesn't yet work with BDA; once it does,
-        the restriction on this mode should be removed
+        The parset switches BDA off for both image-based prediction methods (see
+        ``Parset``), and the step builder leaves it out for them as well.
         """
 
         all_regular = all(obs.channels_are_regular for obs in self.field.observations)
