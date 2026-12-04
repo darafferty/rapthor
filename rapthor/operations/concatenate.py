@@ -65,11 +65,12 @@ class Concatenate(FlowOperation):
         """
         Finalize this operation
         """
-        # Update the field object to use the new, concatenated MS file(s)
+        # Update the field object to use the new, concatenated MS file(s), which hold
+        # their data in DATA. The column is set first, as the scan checks it
         self.field.ms_filenames = self.final_filenames
-        self.field.scan_observations()
         self.field.input_data_colname = "DATA"
         self.field.data_colname = "DATA"
+        self.field.scan_observations()
 
         # Finally call finalize() in the parent class
         super().finalize()

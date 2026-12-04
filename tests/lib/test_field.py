@@ -35,6 +35,27 @@ def calibration_strategy_field():
     return field
 
 
+@pytest.fixture
+def corrected_data_ms(test_ms, tmp_path):
+    """A copy of the test MS with a CORRECTED_DATA column, which the test MS lacks."""
+    target_ms = tmp_path / "corrected_data.ms"
+    shutil.copytree(test_ms, target_ms)
+    with pt.table(str(target_ms), readonly=False, ack=False) as table:
+        table.addcols(pt.makecoldesc("CORRECTED_DATA", table.getcoldesc("DATA")))
+        table.putcol("CORRECTED_DATA", table.getcol("DATA"))
+    return target_ms
+
+
+@pytest.fixture
+def corrected_data_parset(parset_for_field_test, corrected_data_ms):
+    """A parset that reads the input data from CORRECTED_DATA in corrected_data_ms."""
+    return {
+        **parset_for_field_test,
+        "data_colname": "CORRECTED_DATA",
+        "mss": [str(corrected_data_ms)],
+    }
+
+
 def test_scan_observations(field):
     assert field.fwhm_ra_deg == 4.500843683229519
 
@@ -76,6 +97,22 @@ def _station_names(ms_file):
 def _set_station_names(ms_file, names):
     with pt.table(f"{ms_file}::ANTENNA", readonly=False, ack=False) as table:
         table.putcol("NAME", names)
+
+
+def test_scan_observations_rejects_a_missing_data_column(
+    corrected_data_parset, corrected_data_ms, test_ms
+):
+    with pytest.raises(ValueError, match=r"CORRECTED_DATA.*test\.ms") as error:
+        _field_for(corrected_data_parset, corrected_data_ms, test_ms)
+
+    # Only the MS without the column is listed
+    assert corrected_data_ms.name not in str(error.value)
+
+
+def test_scan_observations_accepts_a_data_column_in_every_ms(corrected_data_parset):
+    field = Field(corrected_data_parset, minimal=True)
+
+    assert field.input_data_colname == "CORRECTED_DATA"
 
 
 def test_scan_observations_with_the_same_stations(parset_for_field_test, test_ms, tmp_path):
@@ -483,7 +520,7 @@ def _finish_cycle(field, cycle, tmp_path):
     ids=["peeled", "not-peeled", "not-peeled-two-sectors"],
 )
 def test_final_passes_peel_outliers_once_from_the_input_data(
-    parset_for_field_test, tmp_path, peel_outliers, nsectors
+    corrected_data_parset, tmp_path, peel_outliers, nsectors
 ):
     """The final pass peels the input data again; its repeat reuses the peeled data.
 
@@ -491,9 +528,8 @@ def test_final_passes_peel_outliers_once_from_the_input_data(
     input data are read from the column set in the parset, and the peeled data from
     DATA, in calibration and imaging.
     """
-    parset = parset_for_field_test
+    parset = corrected_data_parset
     parset["cluster_specific"]["max_nodes"] = 1
-    parset["data_colname"] = "CORRECTED_DATA"
     # A small imaging sector leaves sources of the input sky model outside it
     parset["imaging_specific"]["grid_width_ra_deg"] = 1.5
     parset["imaging_specific"]["grid_width_dec_deg"] = 1.5
