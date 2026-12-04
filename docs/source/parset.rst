@@ -61,6 +61,8 @@ The available options are described below under their respective sections.
 
     data_colname
         Data column to be read from the input MS files (default = ``DATA``).
+        Every input MS file must have this column: Rapthor checks this when it
+        starts and stops with an error that lists the files without it.
 
     generate_initial_skymodel
         Generate an initial target sky model from the input data (default = ``True``).

@@ -57,7 +57,8 @@ This release includes the following changes:
       and in later selfcal cycles when the outliers were not peeled but the
       prediction was needed for two or more imaging sectors, reweighting or
       peeling of bright sources. The full-Jones calibration read the ``DATA``
-      column of the input data whenever the outliers were not peeled.
+      column of the input data whenever the outliers were not peeled. Rapthor
+      now also checks at the start that every input MS file has this column.
 
 
 Version 3.0 (unreleased)

@@ -247,6 +247,19 @@ class Field(object):
             self.full_observations.append(Observation(ms_filename))
         self.observations = self.full_observations[:]  # make copy so we don't alter originals
 
+        # Calibration, prediction and imaging read the input data from this column, so
+        # check it before any of them runs
+        missing_column = [
+            obs.ms_filename
+            for obs in self.full_observations
+            if self.input_data_colname not in obs.column_names
+        ]
+        if missing_column:
+            raise ValueError(
+                f"The data column {self.input_data_colname} (set by data_colname) is "
+                f"missing from MS file(s): {', '.join(missing_column)}"
+            )
+
         # Define a reference observation for the comparisons below
         obs0 = self.full_observations[0]
 
