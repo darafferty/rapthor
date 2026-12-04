@@ -28,6 +28,8 @@ from rapthor.lib.records import file_record
 WSCLEAN_MODEL_STORAGE_MANAGER = "default"
 WSCLEAN_PREDICT_MODEL_ROOT = "wsclean_predict_model_{model}"
 WSCLEAN_PREDICT_CHUNK_MS = "wsclean_predict_chunk_{chunk}.ms"
+# Holds the reordered data when there is no local scratch directory
+WSCLEAN_PREDICT_CHUNK_TEMP_DIR = "wsclean_predict_chunk_{chunk}_tmp"
 
 
 def prediction_intermediate_paths(payload: Mapping) -> list:
@@ -87,7 +89,9 @@ def plan_wsclean_predict_models(payload: CalibratePayload) -> list[dict]:
     max_bandwidth_hz = float(image_predict["max_predict_bandwidth_hz"])
     models = {}
     for index, chunk in enumerate(payload["chunks"]):
-        frequencies = tuple(_measurement_set_channel_frequencies(str(chunk["msin"])))
+        # WSClean's -channels-out splits the channels in order of frequency, whatever
+        # their order in the MS
+        frequencies = tuple(sorted(_measurement_set_channel_frequencies(str(chunk["msin"]))))
         if frequencies not in models:
             name = WSCLEAN_PREDICT_MODEL_ROOT.format(model=len(models) + 1)
             models[frequencies] = {
@@ -176,20 +180,51 @@ def prepare_wsclean_predict_chunk(
     execution_config: ExecutionConfig,
     shell_operation_cls=None,
 ) -> dict:
-    """Predict the WSClean model columns into the copied MS of one chunk.
+    """Predict the WSClean model column of each facet into the copied MS of one chunk.
 
-    The model images of all bands of ``model`` must have been drawn.
+    The model images of all bands of ``model`` must have been drawn. Each facet is
+    predicted over the whole band. The first prediction reorders the data and the
+    others reuse them, so the reordered data stay in one temporary directory on the
+    worker.
     """
-    _run_wsclean_predict_for_chunk(
-        payload,
-        _image_predict_payload(payload),
-        chunk,
-        chunk_index,
-        [str(name) for name in facet_info["patch_names"]],
-        model,
-        execution_config,
-        shell_operation_cls=shell_operation_cls,
+    image_predict = _image_predict_payload(payload)
+    patch_names = [str(name) for name in facet_info["patch_names"]]
+    pipeline_dir = str(payload["pipeline_working_dir"])
+    time_frequency_smearing = bool(
+        payload.get("correctfreqsmearing") or payload.get("correcttimesmearing")
     )
+    with task_temporary_directory(
+        execution_config,
+        name=f"wsclean-predict-{chunk_index + 1}",
+        fallback_path=os.path.join(
+            pipeline_dir, WSCLEAN_PREDICT_CHUNK_TEMP_DIR.format(chunk=chunk_index + 1)
+        ),
+    ) as temp_dir:
+        for facet_index, patch_name in enumerate(patch_names):
+            predict_command = build_wsclean_predict_command(
+                WscleanPredictOptions(
+                    msin=str(chunk["msin"]),
+                    region_file=str(image_predict["facet_region_path"]),
+                    model_column=patch_name,
+                    facet=patch_name,
+                    model_root=str(model["name"]),
+                    channels_out=len(model["bands"]),
+                    model_storage_manager=WSCLEAN_MODEL_STORAGE_MANAGER,
+                    num_threads=int(payload["max_threads"]),
+                    beam_interval_s=float(image_predict["predict_beam_interval_s"]),
+                    apply_time_frequency_smearing=time_frequency_smearing,
+                    temp_dir=temp_dir,
+                    reuse_reordered=facet_index > 0,
+                    save_reordered=facet_index < len(patch_names) - 1,
+                )
+            )
+            run_external_command(
+                predict_command,
+                pipeline_dir,
+                execution_config,
+                shell_operation_cls=shell_operation_cls,
+                environment=temporary_environment(temp_dir),
+            )
     return dict(chunk)
 
 
@@ -273,55 +308,6 @@ def _run_draw_model(
         shell_operation_cls=shell_operation_cls,
     )
     return [require_file(path, "Calibration model image") for path in image_predict["model_images"]]
-
-
-def _run_wsclean_predict_for_chunk(
-    payload: CalibratePayload,
-    image_predict: CalibrateImagePredictPayload,
-    chunk: Mapping[str, object],
-    chunk_index: int,
-    patch_names: list[str],
-    model: Mapping[str, object],
-    execution_config: ExecutionConfig,
-    shell_operation_cls=None,
-) -> None:
-    """Predict the facets of each model band into a copied MS."""
-    pipeline_dir = str(payload["pipeline_working_dir"])
-    copied_msin = str(chunk["msin"])
-    bands = list(model["bands"])
-    time_frequency_smearing = bool(
-        payload.get("correctfreqsmearing") or payload.get("correcttimesmearing")
-    )
-
-    for frequency_index, band in enumerate(bands):
-        model_root = _band_model_name(str(model["name"]), frequency_index, len(bands))
-        for patch_name in patch_names:
-            with task_temporary_directory(
-                execution_config,
-                name=f"wsclean-predict-{chunk_index + 1}-{frequency_index + 1}-{patch_name}",
-            ) as temp_dir:
-                predict_command = build_wsclean_predict_command(
-                    WscleanPredictOptions(
-                        msin=copied_msin,
-                        region_file=str(image_predict["facet_region_path"]),
-                        model_column=str(patch_name),
-                        facet=str(patch_name),
-                        model_root=model_root,
-                        channel_range=tuple(band["channel_range"]),
-                        model_storage_manager=WSCLEAN_MODEL_STORAGE_MANAGER,
-                        num_threads=int(payload["max_threads"]),
-                        beam_interval_s=float(image_predict["predict_beam_interval_s"]),
-                        apply_time_frequency_smearing=time_frequency_smearing,
-                        temp_dir=temp_dir,
-                    )
-                )
-                run_external_command(
-                    predict_command,
-                    pipeline_dir,
-                    execution_config,
-                    shell_operation_cls=shell_operation_cls,
-                    environment=temporary_environment(temp_dir) if temp_dir is not None else None,
-                )
 
 
 def _band_model_name(model_name: str, band_index: int, band_count: int) -> str:
@@ -410,7 +396,6 @@ def _frequency_bands(
         return [
             {
                 "frequency_bandwidth": [frequencies[0], float(fallback_frequency_bandwidth[1])],
-                "channel_range": [0, 1],
             }
         ]
 
@@ -432,7 +417,6 @@ def _frequency_bands(
                     sum(band_frequencies) / len(band_frequencies),
                     bandwidth,
                 ],
-                "channel_range": [start_channel, end_channel],
             }
         )
     return bands
