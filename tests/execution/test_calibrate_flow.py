@@ -153,10 +153,12 @@ def fake_calibrate_shell_operation_cls():
                 return "OK"
             if tokens[0] == "DP3":
                 for token in tokens:
-                    key = token.partition("=")[0]
+                    key, _, value = token.partition("=")
                     if key.startswith("solve") and key.split(".")[1:] == ["h5parm"]:
-                        output_path = cwd / token.split("=", 1)[1]
+                        output_path = cwd / value
                         output_path.write_text("h5parm")
+                    elif key == "msout" and value:
+                        (cwd / value).mkdir(exist_ok=True)
                 return "OK"
             if tokens[:2] == ["H5parm_collector.py", "-c"]:
                 output_name = next(
@@ -3202,6 +3204,7 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
     keep_temporary_files,
 ):
     input_parms = _use_local_timechunk_dirs(_dd_wsclean_predict_input_parms(), tmp_path)
+    input_parms["data_colname"] = "CORRECTED_DATA"
     payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
 
     outputs = run_flow_for_test(
@@ -3223,9 +3226,7 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
         assert (tmp_path / f"{root}-term-0.fits").exists() is keep_temporary_files
         model_link = tmp_path / f"{root}-model-fpb.fits"
         assert (model_link.exists() or model_link.is_symlink()) is keep_temporary_files
-        assert (
-            tmp_path / f"input_chunk_{index}_wsclean_predict_{index + 1}.ms"
-        ).exists() is keep_temporary_files
+        assert (tmp_path / f"wsclean_predict_chunk_{index + 1}.ms").exists() is keep_temporary_files
         assert (tmp_path / f"input_chunk_{index}.ms").is_dir()
     assert fake_direct_calibrate_helpers["patch_names_from_region"] == [
         str(tmp_path / "predict_field_facets_ds9.reg")
@@ -3239,8 +3240,20 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
     assert _command_names(commands) == _calibration_command_names_after_collect_split(
         1,
         1,
-        prefix=["wsclean", "wsclean", "wsclean", "wsclean", "wsclean", "wsclean"],
+        prefix=["DP3", "DP3", "wsclean", "wsclean", "wsclean", "wsclean", "wsclean", "wsclean"],
     )
+    for index, (starttime, ntimes) in enumerate([("50000.0", 10), ("50010.0", 12)]):
+        assert commands[index] == [
+            "DP3",
+            f"msin={tmp_path / f'input_chunk_{index}.ms'}",
+            "msin.datacolumn=CORRECTED_DATA",
+            f"msin.starttime={starttime}",
+            f"msin.ntimes={ntimes}",
+            "steps=[]",
+            f"msout={tmp_path / f'wsclean_predict_chunk_{index + 1}.ms'}",
+            "msout.overwrite=True",
+        ]
+    commands = commands[2:]
     assert "-draw-model" in commands[0]
     assert commands[1][1:] == [
         "-j",
@@ -3264,11 +3277,14 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
         "-model-storage-manager",
         "default",
         "-no-reorder",
-        str(tmp_path / "input_chunk_0_wsclean_predict_1.ms"),
+        str(tmp_path / "wsclean_predict_chunk_1.ms"),
     ]
 
     solve_command = commands[6]
-    assert f"msin={tmp_path / 'input_chunk_0_wsclean_predict_1.ms'}" in solve_command
+    assert f"msin={tmp_path / 'wsclean_predict_chunk_1.ms'}" in solve_command
+    assert "msin.datacolumn=DATA" in solve_command
+    assert not any(token.startswith("msin.starttime=") for token in solve_command)
+    assert "msin.ntimes=0" in solve_command
     assert "steps=[solve1,solve2]" in solve_command
     assert "msin.extradatacolumns=[patch1,patch2]" in solve_command
     assert "solve1.reusemodel=[patch1,patch2]" in solve_command
@@ -3278,6 +3294,27 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
     assert not any(token.startswith("predict.images=") for token in solve_command)
     assert not any(token.startswith("solve1.sourcedb=") for token in solve_command)
     assert not any(token.startswith("solve1.directions=") for token in solve_command)
+
+
+def test_calibrate_cleanup_removes_wsclean_chunk_copies_of_an_earlier_run(tmp_path):
+    """A failed run with more chunks leaves chunk copies that a rerun does not make; they
+    are removed with the rerun's copies, but an input MS is kept whatever its name."""
+    input_ms = tmp_path / "wsclean_predict_chunk_3.ms"
+    copies = [tmp_path / f"wsclean_predict_chunk_{index}.ms" for index in (1, 2, 4)]
+    for path in [input_ms, *copies]:
+        path.mkdir()
+    original_payload = {
+        "pipeline_working_dir": str(tmp_path),
+        "wsclean_predict": True,
+        "chunks": [{"msin": str(input_ms)}],
+        "image_predict": {"facet_region_path": str(tmp_path / "facets.reg")},
+    }
+    payload = {**original_payload, "chunks": [{"msin": str(copies[0])}]}
+
+    calibrate_module._cleanup_calibrate_intermediates(original_payload, payload, {})
+
+    assert input_ms.is_dir()
+    assert not any(path.exists() for path in copies)
 
 
 @pytest.mark.parametrize("keep_temporary_files", [False, True])
@@ -3401,7 +3438,7 @@ def test_run_calibrate_flow_retains_intermediates_on_late_failure(
                 root = f"wsclean_predict_chunk_{index + 1}_band_1"
                 assert (tmp_path / f"{root}-term-0.fits").is_file()
                 assert (tmp_path / f"{root}-model-fpb.fits").is_file()
-                assert (tmp_path / f"input_chunk_{index}_wsclean_predict_{index + 1}.ms").is_dir()
+                assert (tmp_path / f"wsclean_predict_chunk_{index + 1}.ms").is_dir()
 
 
 def test_run_calibrate_flow_fails_when_image_predict_model_is_missing(

@@ -38,6 +38,8 @@ class CalibrateChunkPayload(TypedDict, total=False):
     """Serializable payload for one calibration or screen-generation chunk."""
 
     msin: str
+    # Left out of a chunk copied for WSClean prediction, which the solve reads whole.
+    # Screen generation, which reads the starttime, never uses the copies.
     starttime: str
     ntimes: int
     output_h5parm: str

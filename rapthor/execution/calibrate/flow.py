@@ -20,6 +20,7 @@ from rapthor.execution.calibrate.payloads import (
 )
 from rapthor.execution.calibrate.prediction import (
     adjust_prediction_normalization_h5parm,
+    copy_wsclean_predict_chunk,
     draw_predict_model_images,
     make_predict_region_file,
     prediction_intermediate_paths,
@@ -155,7 +156,7 @@ def _cleanup_calibrate_intermediates(original_payload, payload, result) -> None:
         if original_payload.get(key):
             inputs.append(original_payload[key])
     paths.extend(product["path"] for product in payload.get("combined_h5parms", {}).values())
-    paths.extend(prediction_intermediate_paths(original_payload, payload))
+    paths.extend(prediction_intermediate_paths(payload))
     cleanup_intermediate_outputs(paths, payload["pipeline_working_dir"], result, input_paths=inputs)
 
 
@@ -183,17 +184,23 @@ def _prepare_prediction_payload_with_tasks(
         facet_info_future = wsclean_predict_facet_info_task.with_options(
             **task_run_options("read_predict_facets", tags=["python"])
         ).submit(region_future, payload["pipeline_working_dir"])
+        copied_chunk_futures = [
+            copy_chunk_task.with_options(
+                **task_run_options("copy_chunk", index + 1, tags=["dp3"])
+            ).submit(payload, chunk, index, execution_config=config)
+            for index, chunk in enumerate(payload["chunks"])
+        ]
         prepared_chunk_futures = [
             wsclean_predict_chunk_task.with_options(
                 **task_run_options("wsclean_predict_chunk", index + 1, tags=["wsclean"])
             ).submit(
                 payload,
-                chunk,
+                copied_chunk_future,
                 index,
                 facet_info_future,
                 execution_config=config,
             )
-            for index, chunk in enumerate(payload["chunks"])
+            for index, copied_chunk_future in enumerate(copied_chunk_futures)
         ]
 
     normalization_future = None
@@ -214,6 +221,8 @@ def _prepare_prediction_payload_with_tasks(
         facet_info = facet_info_future.result()
         prepared_payload["modeldatacolumn"] = facet_info["modeldatacolumn"]
         prepared_payload["chunks"] = [future.result() for future in prepared_chunk_futures]
+        # The copied chunks hold the data in their DATA column
+        prepared_payload["data_colname"] = "DATA"
 
     if normalization_future is not None:
         prepared_payload["normalize_h5parm"] = normalization_future.result()
@@ -400,6 +409,30 @@ def wsclean_predict_facet_info_task(
     assert_serializable_payload(region_record)
     with publish_python_logs_to_prefect(), record_task_runtime(pipeline_working_dir):
         result = wsclean_predict_facet_info(region_record)
+    assert_serializable_payload(result)
+    return result
+
+
+@task(name="copy_chunk")
+def copy_chunk_task(
+    payload: CalibratePayload,
+    chunk: CalibrateChunkPayload,
+    chunk_index: int,
+    execution_config: Optional[ExecutionConfig] = None,
+    shell_operation_cls=None,
+) -> dict:
+    """Prefect task wrapper for copying one chunk for WSClean prediction."""
+    assert_serializable_payload(payload)
+    assert_serializable_payload(chunk)
+    config = execution_config or ExecutionConfig(task_runner="sync")
+    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
+        result = copy_wsclean_predict_chunk(
+            payload,
+            chunk,
+            chunk_index,
+            config,
+            shell_operation_cls=shell_operation_cls,
+        )
     assert_serializable_payload(result)
     return result
 

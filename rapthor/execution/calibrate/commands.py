@@ -113,7 +113,7 @@ class CalibrationSolveOptions:
 
     msin: str
     data_colname: str
-    starttime: str
+    starttime: Optional[str]
     ntimes: int
     steps: str
     solve_slots: list[Mapping[str, object]]
@@ -168,6 +168,17 @@ class DrawModelOptions:
     cellsize_deg: object
     imsize: list[int]
     num_threads: int
+
+
+@dataclass(frozen=True)
+class CopyChunkOptions:
+    """DP3 options that copy the data of one calibration chunk to a new MS."""
+
+    msin: str
+    data_colname: str
+    starttime: str
+    ntimes: int
+    msout: str
 
 
 @dataclass(frozen=True)
@@ -266,6 +277,24 @@ def build_draw_model_command(options: DrawModelOptions) -> list[str]:
     ]
 
 
+def build_copy_chunk_command(options: CopyChunkOptions) -> list[str]:
+    """Build the DP3 command that copies one calibration chunk to a new MS.
+
+    The data column that is read becomes the DATA column of the new MS, and DP3
+    copies its record of the beam applied to the data with it.
+    """
+    return [
+        "DP3",
+        f"msin={options.msin}",
+        f"msin.datacolumn={options.data_colname}",
+        f"msin.starttime={options.starttime}",
+        f"msin.ntimes={options.ntimes}",
+        "steps=[]",
+        f"msout={options.msout}",
+        "msout.overwrite=True",
+    ]
+
+
 def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:
     """Build the WSClean predict command for one facet and frequency slice."""
     command = [
@@ -278,8 +307,8 @@ def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:
         # Multiply the true-sky model by the full beam at each facet, divided by the
         # beam that the Measurement Set records as already applied to the data, so
         # that the model matches the data whatever beam has been applied to them.
-        # WSClean reads that record from the DATA column, also when the solves use
-        # another data column.
+        # WSClean reads that record from the DATA column, which holds the data
+        # that the solves use.
         "-apply-facet-beam",
         "-facet-beam-update",
         str(options.beam_interval_s),

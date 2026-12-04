@@ -505,7 +505,8 @@ ancestor.
    * - ``wsclean_predict.py`` †
      - 440
      - ``calibrate/prediction.py``
-     - ``read_predict_facets``, ``wsclean_predict_chunk_N`` (Calibrate)
+     - ``read_predict_facets``, ``copy_chunk_N``, ``wsclean_predict_chunk_N``
+       (Calibrate)
 
 .. _cwl_steps_map:
 
@@ -578,7 +579,7 @@ common ancestor.
    * - ``wsclean_predict``, ``wsclean_predict_readpatches`` †
      - ``wsclean_predict.py``
      - ``build_wsclean_predict_command``, ``calibrate/prediction.py``
-     - ``read_predict_facets``, ``wsclean_predict_chunk_N``
+     - ``read_predict_facets``, ``copy_chunk_N``, ``wsclean_predict_chunk_N``
    * - ``predict_model_data``
      - DP3
      - ``predict/commands.py`` (``build_predict_model_data_command``)

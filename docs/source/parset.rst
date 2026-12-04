@@ -248,6 +248,11 @@ The available options are described below under their respective sections.
         ``use_image_based_predict``. Direction-independent solutions are still applied
         to the data before the solves, as is the flux-scale normalization.
 
+        WSClean predicts into an uncompressed copy of the data of each calibration
+        time chunk, which is kept in :term:`dir_working` and removed when the
+        calibration has finished. Each copy also holds one model column per
+        calibration patch, each as large as the data.
+
     wsclean_predict_bw
         Bandwidth in Hz for each model image drawn during WSClean-based prediction
         (default = ``2e6``). Wide-band data are split into channel groups no wider
@@ -260,8 +265,7 @@ The available options are described below under their respective sections.
         than 0; an interval no longer than the integration time of the data updates the
         beam at every time sample. WSClean always applies the full beam in the direction of
         each calibration patch, divided by the beam already applied to the data, whatever
-        the setting of :term:`use_array_beam`. It reads the applied beam from the
-        ``DATA`` column, also when :term:`data_colname` names another column.
+        the setting of :term:`use_array_beam`.
 
     llssolver
         The linear least-squares solver to use (one of ``qr``, ``svd``, or ``lsmr``;
