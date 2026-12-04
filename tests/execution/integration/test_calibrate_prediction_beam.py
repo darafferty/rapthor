@@ -16,6 +16,7 @@ a model predicted from images.
 import math
 import shutil
 import subprocess
+from pathlib import Path
 
 import casacore.tables as pt
 import lsmtool
@@ -27,6 +28,7 @@ from rapthor.execution.calibrate.prediction import (
     draw_predict_model_images,
     draw_wsclean_predict_model,
     make_predict_region_file,
+    model_image_geometry,
     plan_wsclean_predict_models,
     prepare_wsclean_predict_chunk,
     wsclean_predict_facet_info,
@@ -35,6 +37,7 @@ from rapthor.execution.calibrate.solves import build_calibrate_chunk_command
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.environments import dp3_environment
 from rapthor.execution.shell import run_external_command
+from rapthor.lib.observation import Observation
 from tests.execution.conftest import requires_dp3
 
 pytestmark = [
@@ -58,6 +61,8 @@ IMAGE_SIZE = 2048
 # other beam mode, or ignoring the beam already applied, changes the model by
 # about 20% (checked).
 TOLERANCE = 3e-4
+# For Gaussian sources (see the test of the sampled model image)
+GAUSSIAN_TOLERANCE = 5e-3
 
 
 def _solve_slot(workdir, **overrides):
@@ -84,9 +89,11 @@ def _solve_slot(workdir, **overrides):
     return slot
 
 
-@pytest.fixture(scope="module")
-def sky(test_ms_info, tmp_path_factory):
-    """Write the two-source sky model, using the model image centre as positions."""
+def _write_sky_model(test_ms_info, path, offset_fwhm_arcsec=None):
+    """Write the two-source sky model, using the model image centre as positions.
+
+    The offset source is a circular Gaussian if ``offset_fwhm_arcsec`` is given.
+    """
     ra, dec = lsmtool.utils.format_coordinates(
         math.degrees(test_ms_info["ra"]), math.degrees(test_ms_info["dec"])
     )
@@ -99,20 +106,34 @@ def sky(test_ms_info, tmp_path_factory):
         "",
     ]
     for patch, source_dec in zip(PATCH_NAMES, [dec, offset_dec]):
+        shape = "POINT, {patch}, {ra}, {source_dec}, 1.0, [], false, , , , "
+        if patch == "offset" and offset_fwhm_arcsec is not None:
+            fwhm = offset_fwhm_arcsec
+            shape = f"GAUSSIAN, {{patch}}, {{ra}}, {{source_dec}}, 1.0, [], false, , {fwhm}, {fwhm}, 0.0"
         lines.append(f" , , {patch}, {ra}, {source_dec}")
-        lines.append(f"{patch}_src, POINT, {patch}, {ra}, {source_dec}, 1.0, [], false, , , , ")
-    path = tmp_path_factory.mktemp("beam_skymodel") / "calibration.skymodel"
+        lines.append(f"{patch}_src, " + shape.format(patch=patch, ra=ra, source_dec=source_dec))
     path.write_text("\n".join(lines) + "\n")
     return {"skymodel": path.as_posix(), "ra_dec": [ra, dec], "frequency": frequency}
+
+
+@pytest.fixture(scope="module")
+def sky(test_ms_info, tmp_path_factory):
+    return _write_sky_model(
+        test_ms_info, tmp_path_factory.mktemp("beam_skymodel") / "calibration.skymodel"
+    )
 
 
 @pytest.fixture
 def predict_model(test_ms, test_ms_info, sky, tmp_path):
     """Return a function that predicts the summed model of one prediction path."""
 
-    def predict(path, use_array_beam=False, applied_beam=None, geometry=None):
+    def predict(path, use_array_beam=False, applied_beam=None, geometry=None, sky_model=None):
         cellsize, imsize = geometry or (CELLSIZE_DEG, [IMAGE_SIZE, IMAGE_SIZE])
-        workdir = tmp_path / f"{path}_{use_array_beam}_{applied_beam}_{cellsize * 3600:.4f}"
+        sky_model = sky_model or sky
+        workdir = tmp_path / (
+            f"{path}_{use_array_beam}_{applied_beam}_{cellsize * 3600:.4f}_"
+            f"{Path(sky_model['skymodel']).stem}"
+        )
         workdir.mkdir()
         msin = _copy_test_ms(test_ms, workdir, applied_beam)
         payload = {
@@ -138,18 +159,18 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
             "uvlambdamin": 0.0,
             "correctfreqsmearing": False,
             "correcttimesmearing": False,
-            "sourcedb": sky["skymodel"],
+            "sourcedb": sky_model["skymodel"],
             "directions": [f"[{name}]" for name in PATCH_NAMES],
             "onebeamperpatch": False,
             "parallelbaselines": False,
             "sagecalpredict": False,
             "image_predict": {
-                "skymodel": sky["skymodel"],
+                "skymodel": sky_model["skymodel"],
                 "model_image_root": "calibration_model",
-                "model_image_ra_dec": sky["ra_dec"],
+                "model_image_ra_dec": sky_model["ra_dec"],
                 "model_image_imsize": imsize,
                 "model_image_cellsize": cellsize,
-                "model_image_frequency_bandwidth": [sky["frequency"], 1e6],
+                "model_image_frequency_bandwidth": [sky_model["frequency"], 1e6],
                 "max_predict_bandwidth_hz": 2e6,
                 # Update the beam at every time sample, as the reference does
                 "predict_beam_interval_s": 0.0,
@@ -304,3 +325,39 @@ def test_wsclean_prediction_from_model_image_with_small_cells(predict_model):
     wsclean = predict_model("wsclean", geometry=(0.8 * CELLSIZE_DEG, [2560, 2560]))
 
     assert _relative_difference(wsclean, full_beam) < TOLERANCE
+
+
+@pytest.mark.parametrize(
+    "offset_fwhm_arcsec",
+    [None, 6.0, 12.0],
+    ids=["point", "gaussian_6arcsec", "gaussian_12arcsec"],
+)
+@pytest.mark.parametrize("path", ["dp3_image", "wsclean"])
+def test_prediction_from_sampled_model_image_matches_component_prediction_at_its_edge(
+    predict_model, test_ms, test_ms_info, tmp_path, path, offset_fwhm_arcsec
+):
+    """With the cells and size that Rapthor gives the model image for the longest
+    baselines of the data, the offset source lies 64 pixels (plus three standard
+    deviations of a Gaussian) from the image edge, away from a pixel centre. WSClean
+    draws a Gaussian this small from its transform, which is correct only up to 0.4
+    cycles per pixel.
+
+    The point source agrees to 6e-5; with a margin of one pixel it was wrong by about
+    30%. The Gaussians agree to 1.8e-3 (6 arcsec) and 3.1e-3 (12 arcsec), and were
+    wrong by 36% and 10% with the cells of the earlier rule. Cells four times smaller
+    leave these errors unchanged, so they come from a small difference between
+    WSClean's drawing of a Gaussian and DP3's prediction of it, not from the cells."""
+    sky_model = _write_sky_model(
+        test_ms_info, tmp_path / f"sky_{offset_fwhm_arcsec}.skymodel", offset_fwhm_arcsec
+    )
+    geometry = model_image_geometry(
+        lsmtool.load(sky_model["skymodel"]),
+        [math.degrees(test_ms_info[key]) for key in ("ra", "dec")],
+        *Observation(test_ms).get_max_uvw_wavelengths(),
+    )
+    component = predict_model("component", use_array_beam=False, sky_model=sky_model)
+
+    image_based = predict_model(path, use_array_beam=False, geometry=geometry, sky_model=sky_model)
+
+    tolerance = TOLERANCE if offset_fwhm_arcsec is None else GAUSSIAN_TOLERANCE
+    assert _relative_difference(image_based, component) < tolerance

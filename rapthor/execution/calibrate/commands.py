@@ -13,6 +13,8 @@ from rapthor.execution.commands import (
 )
 
 PLOT_SOLUTIONS_MODULE = "rapthor.execution.calibrate.plotting_cli"
+# Width in pixels of the windows in which WSClean draws a sky model (its default)
+WSCLEAN_SINC_WINDOW_PIXELS = 127
 
 CALIBRATION_SOLVE_ARGUMENTS = [
     "msout=",
@@ -278,6 +280,8 @@ def build_draw_model_command(options: DrawModelOptions) -> list[str]:
         *[str(value) for value in options.imsize],
         "-scale",
         str(options.cellsize_deg),
+        "-sinc-window-size",
+        str(WSCLEAN_SINC_WINDOW_PIXELS),
     ]
 
 

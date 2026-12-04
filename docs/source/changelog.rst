@@ -47,9 +47,7 @@ This release includes the following changes:
       model images now cover the outlier sources whenever they are included in
       the calibration, such as in the first final cycle. Earlier versions
       made the model images only as large as the imaging sectors after the
-      first cycle, so the outlier sources were left out of the model. The
-      model images also keep a pixel beyond the farthest source, which could
-      otherwise be left out, also in the first cycle.
+      first cycle, so the outlier sources were left out of the model.
     - Calibration, prediction and imaging now always read the input data from
       the column set by :term:`data_colname`, and read ``DATA`` only from the
       data that Rapthor wrote. Earlier versions read the ``DATA`` column of the
@@ -111,6 +109,16 @@ This release includes the following changes:
       Earlier versions did the direction-independent solves on data not
       corrected by them, so their gains could absorb part of the full-Jones
       solutions, which were then removed a second time.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      pixel size of the model images is now set by the longest baseline of the
+      data at its highest frequency, instead of by the :term:`cellsize_arcsec`
+      of the imaging, so that WSClean draws both point and Gaussian sources
+      correctly for all baselines. The images are coarser, and so faster to
+      predict from, when the imaging cells are smaller than needed. They also
+      keep 64 pixels beyond the farthest source, for the window in which WSClean
+      draws each source; a margin of one pixel changed the model of a source
+      near the edge by about 30%. A warning is logged when a model image
+      exceeds 16384 pixels on a side.
     - With :term:`use_image_based_predict` and :term:`use_array_beam` set to
       ``False``, DP3 now applies the full beam to the model predicted from the
       model images. Earlier versions applied only the array factor, so the
