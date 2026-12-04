@@ -88,6 +88,42 @@ def test_wsclean_channel_ranges_match_wsclean_output_channels(
     )
 
 
+def test_copy_wsclean_predict_chunk_copies_the_chunk_rows_of_the_solve_data_column(tmp_path):
+    commands = []
+
+    class RecordingShellOperation:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def run(self):
+            command = shlex.split(self.kwargs["commands"][-1])
+            commands.append(command)
+            Path(command[-2].removeprefix("msout=")).mkdir()
+
+    payload = {"pipeline_working_dir": str(tmp_path), "data_colname": "CORRECTED_DATA"}
+    chunk = {"msin": "/data/obs.ms", "starttime": "01Jan2026/00:10:00.0", "ntimes": 12}
+
+    copied = calibrate_prediction.copy_wsclean_predict_chunk(
+        payload, chunk, 1, ExecutionConfig(), shell_operation_cls=RecordingShellOperation
+    )
+
+    chunk_ms = str(tmp_path / "wsclean_predict_chunk_2.ms")
+    assert commands == [
+        [
+            "DP3",
+            "msin=/data/obs.ms",
+            "msin.datacolumn=CORRECTED_DATA",
+            "msin.starttime=01Jan2026/00:10:00.0",
+            "msin.ntimes=12",
+            "steps=[]",
+            f"msout={chunk_ms}",
+            "msout.overwrite=True",
+        ]
+    ]
+    # The solves read the whole copy
+    assert copied == {"msin": chunk_ms, "ntimes": 0}
+
+
 @pytest.mark.parametrize(
     "scratch_option, keep_temporary_files",
     [("local_scratch_dir", False), ("local_scratch_dir", True), (None, False)],
@@ -169,9 +205,7 @@ def test_wsclean_prediction_uses_owned_scratch_for_command_and_environment(
         with pytest.raises(RuntimeError, match="predict failed"):
             predict()
     else:
-        prepared = predict()
-        assert Path(prepared["msin"]).parent == workdir
-        assert Path(prepared["msin"]).is_dir()
+        assert predict() == {"msin": str(input_ms)}
     if scratch_option is not None:
         assert len(prediction_directories) == (1 if fail_prediction else 2)
         assert len(set(prediction_directories)) == len(prediction_directories)

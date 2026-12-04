@@ -23,6 +23,7 @@ import numpy as np
 import pytest
 
 from rapthor.execution.calibrate.prediction import (
+    copy_wsclean_predict_chunk,
     draw_predict_model_images,
     make_predict_region_file,
     prepare_wsclean_predict_chunk,
@@ -172,6 +173,7 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
             facet_info = wsclean_predict_facet_info(region_record)
             payload["dp3_steps"] = "[solve1]"
             payload["modeldatacolumn"] = facet_info["modeldatacolumn"]
+            chunk = copy_wsclean_predict_chunk(payload, chunk, 0, config)
             chunk = prepare_wsclean_predict_chunk(payload, chunk, 0, facet_info, config)
         elif path == "dp3_image":
             payload["dp3_steps"] = "[predict,applybeam,solve1]"

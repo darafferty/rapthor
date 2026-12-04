@@ -271,8 +271,8 @@ task that runs an external command also writes its output to
        ``combine_h5parms`` and ``finalize_solutions`` make the final solution
        table. When the model is predicted from images (see
        :term:`use_image_based_predict` and :term:`use_wsclean_predict`),
-       ``make_predict_region`` and then ``draw_model`` or
-       ``wsclean_predict_chunk_N`` run first.
+       ``make_predict_region`` and then ``draw_model``, or ``copy_chunk_N``
+       and ``wsclean_predict_chunk_N``, run first.
    * - Predict
      - ``predict_dd_X``, ``predict_di_X``
      - ``dp3_predict_chunk_N`` predicts the model visibilities and
