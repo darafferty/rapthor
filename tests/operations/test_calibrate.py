@@ -86,6 +86,8 @@ CALIBRATE_DD_INPUT_KEYS = {
     "average_timestep",
     "average_freqstep",
     "use_wsclean_predict",
+    "wsclean_predict_bw",
+    "wsclean_predict_beam_interval",
     "solint_fast_timestep",
     "solint_medium_timestep",
     "solint_slow_timestep",
@@ -221,6 +223,7 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
             self._calibration_strategy_defaulted = False
             self.use_wsclean_predict = False
             self.wsclean_predict_bw = 2.0e6
+            self.wsclean_predict_beam_interval = 120.0
             self.normalize_h5parm = None
             self.calibrate_bda_timebase = 0
             self.calibrate_bda_frequencybase = 0

@@ -115,6 +115,12 @@ This release includes the following changes:
       ``False``, DP3 now applies the full beam to the model predicted from the
       model images. Earlier versions applied only the array factor, so the
       direction-dependent solutions absorbed the element beam.
+    - With :term:`use_wsclean_predict`, WSClean again applies the full beam to
+      the model, divided by the beam already applied to the data, as in version
+      2.2. Version 3.0 predicted the model without the beam, so the
+      direction-dependent solutions absorbed it. The option
+      :term:`wsclean_predict_beam_interval` of version 2.2, which sets how often
+      the beam is updated, is restored.
 
 
 Version 3.0 (unreleased)

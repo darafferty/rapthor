@@ -257,6 +257,14 @@ The available options are described below under their respective sections.
         than this value before model images are drawn and predicted into temporary
         model-data columns.
 
+    wsclean_predict_beam_interval
+        Time interval in seconds at which WSClean updates the beam that it applies to
+        the model during WSClean-based prediction (default = ``120``; ``0`` updates it
+        at every time sample). WSClean always applies the full beam in the direction of
+        each calibration patch, divided by the beam already applied to the data, whatever
+        the setting of :term:`use_array_beam`. It reads the applied beam from the
+        ``DATA`` column, also when :term:`data_colname` names another column.
+
     llssolver
         The linear least-squares solver to use (one of ``qr``, ``svd``, or ``lsmr``;
         default = ``qr``).
@@ -280,11 +288,13 @@ The available options are described below under their respective sections.
         also reduce the quality when the patches are large.
 
     use_array_beam
-        Use the DP3 array-factor beam mode during prediction (default = ``True``)? When
-        disabled, DP3 uses the full beam mode. When only the array beam is used, a small
-        beam error remains in the data, caused by not correcting for the differential
-        element beam. Use of the array beam leads to four times faster predict compared to
-        using the full beam.
+        Use the array-factor beam mode when DP3 predicts the calibration model (default =
+        ``True``)? This applies to prediction from the sky model and from model images (see
+        :term:`use_image_based_predict`). When disabled, DP3 uses the full beam mode. When
+        only the array beam is used, a small beam error remains in the data, caused by not
+        correcting for the differential element beam. DP3 predicts about four times faster
+        with the array beam than with the full beam. Prediction with WSClean (see
+        :term:`use_wsclean_predict`) always uses the full beam.
 
     parallelbaselines
         Parallelize model calculation over baselines, instead of parallelizing over
