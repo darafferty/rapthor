@@ -66,6 +66,12 @@ This release includes the following changes:
       ``DATA`` column instead of :term:`data_colname`, and did not undo the
       array beam in it as in the concatenated data. A run whose concatenation
       an earlier version finished keeps its files.
+    - With the full beam (:term:`use_array_beam` = ``False``), the beam applied
+      to the input data is now undone whether or not the data are
+      concatenated, so that calibration and prediction do not model the beam
+      on data that are already corrected for it. Earlier versions undid it
+      only in concatenated data. This writes a copy of the data at the start
+      of the run.
 
 
 Version 3.0 (unreleased)
