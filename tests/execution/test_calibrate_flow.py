@@ -1441,6 +1441,18 @@ def test_calibrate_command_builders_match_reference_fixtures():
         )
         == commands["calibrate"]["calibration_dd_fast_medium_wsclean_predict"]
     )
+    wsclean_preapply_payload = calibrate_payload_from_inputs(
+        "dd", _dd_wsclean_predict_preapply_input_parms(), "/work/calibrate_1"
+    )
+    wsclean_preapply_payload["modeldatacolumn"] = "[patch1,patch2]"
+    assert (
+        normalize_command(
+            build_calibrate_chunk_command(
+                wsclean_preapply_payload, wsclean_preapply_payload["chunks"][0]
+            )
+        )
+        == commands["calibrate"]["calibration_dd_fast_medium_wsclean_predict_preapply"]
+    )
     assert (
         normalize_command(build_idgcal_solve_phase_command(_idgcal_screen_solve_options()))
         == commands["calibrate"]["idgcal_solve_phase"]
@@ -2158,6 +2170,8 @@ def test_calibrate_commands_normalize_model_in_the_predicting_solve_only(tmp_pat
     assert "steps=[applycal,solve1,solve2,solve3,solve4]" in command
     assert "applycal.steps=[fastphase,normalization]" in command
     assert "applycal.normalization.parmdb=/solutions/normalize_solutions.h5" in command
+    # Only the data-side normalization step reads its own parmdb setting
+    assert not [token for token in command if token.startswith("applycal.datanormalization.parmdb")]
     # The model is normalized where DP3 predicts it: solve1. DP3 does not apply
     # DDECal applycal steps to a reused model, so the later solves inherit the
     # kept model and get no applycal settings of their own.
@@ -2194,25 +2208,35 @@ def test_calibrate_commands_omit_solve_model_applycal_for_external_prediction(tm
     assert _solve_applycal_tokens(command) == []
 
 
-def test_calibrate_payload_from_inputs_builds_dd_wsclean_predict_preapply_payload(tmp_path):
+def _dd_wsclean_predict_preapply_input_parms():
     input_parms = _dd_wsclean_predict_input_parms()
     input_parms.update(
         {
             "dp3_steps": "[applycal,solve1,solve2]",
-            "applycal_steps": "[fastphase]",
+            "applycal_steps": "[fastphase,datanormalization]",
             "applycal_h5parm": file_record("/solutions/di_solutions.h5"),
+            "normalize_h5parm": file_record("/solutions/normalize_solutions.h5"),
         }
     )
+    return _add_explicit_solve_metadata(input_parms)
+
+
+def test_calibrate_payload_from_inputs_builds_dd_wsclean_predict_preapply_payload(tmp_path):
     payload = calibrate_payload_from_inputs(
-        "dd", _add_explicit_solve_metadata(input_parms), tmp_path
+        "dd", _dd_wsclean_predict_preapply_input_parms(), tmp_path
     )
 
     command = build_calibrate_chunk_command(payload, payload["chunks"][0])
 
     assert payload["wsclean_predict"] is True
     assert "steps=[applycal,solve1,solve2]" in command
-    assert "applycal.steps=[fastphase]" in command
+    assert "applycal.steps=[fastphase,datanormalization]" in command
     assert "applycal.parmdb=/solutions/di_solutions.h5" in command
+    # The data are divided by the normalization, with their weights scaled to
+    # match, since DP3 cannot scale the WSClean model columns
+    assert "applycal.datanormalization.parmdb=/solutions/normalize_solutions.h5" in command
+    assert "applycal.datanormalization.updateweights=True" in command
+    assert not [token for token in command if token.startswith("applycal.datanormalization.invert")]
     assert _solve_applycal_tokens(command) == []
 
 
@@ -2474,7 +2498,7 @@ def test_calibrate_payload_from_inputs_builds_dd_screen_slow_payload(tmp_path):
                 "applycal_steps": "[normalization]",
                 "normalize_h5parm": file_record("/solutions/normalize_solutions.h5"),
             },
-            "DD WSClean prediction does not support the normalization pre-apply step",
+            "DD WSClean prediction applies the normalization to the data",
         ),
         (
             "dd",
@@ -2514,6 +2538,22 @@ def test_calibrate_payload_from_inputs_builds_dd_screen_slow_payload(tmp_path):
                 "applycal_steps": "[fulljones]",
             },
             "DD pre-application requires fulljones_h5parm",
+        ),
+        (
+            "dd",
+            _dd_fast_medium_input_parms,
+            {"dp3_steps": "[applycal,solve1,solve2]", "applycal_steps": "[datanormalization]"},
+            "DD pre-application requires normalize_h5parm",
+        ),
+        (
+            "dd",
+            _dd_fast_medium_input_parms,
+            {
+                "dp3_steps": "[applycal,solve1,solve2]",
+                "applycal_steps": "[normalization,datanormalization]",
+                "normalize_h5parm": file_record("/solutions/normalize_solutions.h5"),
+            },
+            "applies the normalization to the model or to the data, not both",
         ),
         (
             "di",

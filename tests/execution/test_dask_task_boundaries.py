@@ -813,6 +813,10 @@ def test_calibrate_flow_submits_image_predict_preparation_tasks(monkeypatch):
     config = ExecutionConfig(task_runner="sync")
     payload = _calibrate_prediction_payload(representative_calibrate_payload())
     payload["image_based_predict"] = True
+    # The normalization scales the model buffers, so its h5parm is given one
+    # direction per patch first
+    payload["applycal_steps"] = "[normalization]"
+    payload["normalize_h5parm"] = "/data/normalize.h5"
     region_task = _CapturedTask(lambda index: file_record("/work/calibrate_1/field_facets_ds9.reg"))
     draw_task = _CapturedTask(
         lambda index: [file_record("/work/calibrate_1/calibration_model-term-0.fits")]
@@ -844,8 +848,11 @@ def test_calibrate_flow_submits_image_predict_preparation_tasks(monkeypatch):
     assert draw_task.submissions[0]["options"]["tags"] == ["wsclean"]
     assert facet_task.submissions == []
     assert wsclean_task.submissions == []
-    assert normalization_task.submissions == []
+    assert [
+        submission["options"]["task_run_name"] for submission in normalization_task.submissions
+    ] == ["adjust_normalization_h5parm"]
     prepared_payload = calibrate_task.submissions[0]["args"][0]
+    assert prepared_payload["normalize_h5parm"] == "/work/calibrate_1/normalize.h5"
     assert prepared_payload["predict_regions"] == "/work/calibrate_1/field_facets_ds9.reg"
     assert prepared_payload["predict_images"] == ["/work/calibrate_1/calibration_model-term-0.fits"]
     _assert_worker_submission_is_serializable(region_task.submissions[0], config)
@@ -858,6 +865,10 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     config = ExecutionConfig(task_runner="sync")
     payload = _calibrate_prediction_payload(representative_calibrate_payload())
     payload["wsclean_predict"] = True
+    # The normalization divides the data, so DP3 needs the single direction
+    # that its h5parm has
+    payload["applycal_steps"] = "[datanormalization]"
+    payload["normalize_h5parm"] = "/data/normalize.h5"
     second_chunk = deepcopy(payload["chunks"][0])
     second_chunk["msin"] = "/data/obs_2.ms"
     second_chunk["starttime"] = "59100.0"
@@ -934,6 +945,7 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     assert draw_task.submissions == []
     assert normalization_task.submissions == []
     prepared_payload = calibrate_task.submissions[0]["args"][0]
+    assert prepared_payload["normalize_h5parm"] == "/data/normalize.h5"
     assert prepared_payload["predict_regions"] == "/work/calibrate_1/predict_field_facets_ds9.reg"
     assert prepared_payload["modeldatacolumn"] == "[patch1,patch2]"
     assert prepared_payload["data_colname"] == "DATA"

@@ -3,9 +3,9 @@
 These tests run the production calibration chunk task (``run_calibrate_chunk``)
 with DP3 on the small test Measurement Set, with the data set equal to the
 predicted sky model. They verify where the flux-scale normalization reaches the
-solve model, that later solves start from the model with the solutions of the
-earlier ones applied and that the solve leaves its input MS untouched, not the scientific quality of
-the solutions.
+solve model or the data, that later solves start from the model with the
+solutions of the earlier ones applied and that the solve leaves its input MS
+untouched, not the scientific quality of the solutions.
 """
 
 import shutil
@@ -17,6 +17,7 @@ from losoto.h5parm import h5parm
 
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
 from rapthor.execution.calibrate.solves import run_calibrate_chunk
+from rapthor.execution.image.flux_normalization import create_normalization_h5parm
 from rapthor.lib.records import directory_record
 from rapthor.operations.calibrate.plan import (
     build_calibration_dp3_steps,
@@ -25,7 +26,12 @@ from rapthor.operations.calibrate.plan import (
     build_calibration_solve_plan,
 )
 from tests.conftest import write_scalar_h5parm
-from tests.execution.conftest import TEST_DIRECTION_NAME, TEST_NORMALIZATION, requires_dp3
+from tests.execution.conftest import (
+    TEST_DIRECTION_NAME,
+    TEST_NORMALIZATION,
+    TEST_PATCH_NAME,
+    requires_dp3,
+)
 
 pytestmark = [pytest.mark.integration, requires_dp3]
 
@@ -81,11 +87,20 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
     ``di_h5parm`` its amplitudes are pre-applied to the data through the
     stand-alone applycal step, as the pipeline does for DI solutions. With
     ``averaging_steps`` (time slots, channels) the data are averaged before the
-    solves, which then solve every averaged sample. The step chain comes from
-    the production plan builder.
+    solves, which then solve every averaged sample. ``solve_options`` override
+    the options of both solves. The step chain comes from the production plan
+    builder.
     """
 
-    def run(name, normalize_h5parm, *, msin=None, di_h5parm=None, averaging_steps=None):
+    def run(
+        name,
+        normalize_h5parm,
+        *,
+        msin=None,
+        di_h5parm=None,
+        averaging_steps=None,
+        solve_options=None,
+    ):
         workdir = tmp_path_factory.mktemp(name)
         fast = workdir / "fast_phase_0.h5parm"
         slow = workdir / "slow_gain_0.h5parm"
@@ -145,6 +160,8 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
             chunk["average_timestep"], chunk["average_freqstep"] = averaging_steps
             for slot in chunk["solve_slots"]:
                 slot["solint"] = slot["nchan"] = 1
+        for slot in chunk["solve_slots"]:
+            slot.update(solve_options or {})
         records = run_calibrate_chunk(payload, chunk)
         return records["solve1"]["path"], records["solve2"]["path"]
 
@@ -424,15 +441,57 @@ def test_wsclean_model_solves_start_from_the_model_with_earlier_solutions_applie
         np.testing.assert_allclose(phases, 0.0, atol=0.01)
 
 
-def test_wsclean_model_solves_run_when_normalization_is_requested(
-    model_columns_ms, test_ms_info, normalization_h5parm, tmp_path
-):
-    """The normalization is left out, as DP3 cannot apply it to the model columns.
+@pytest.fixture(scope="module")
+def write_channel_normalization(test_ms, test_ms_info, tmp_path_factory):
+    """Return a function that writes a normalization h5parm that changes linearly
+    across the channels, from the first to the second of the given values."""
 
-    DP3 stops with "Wrong direction name." when the stand-alone applycal step
-    applies the normalization to model data that msin reads from columns.
+    def write(first, last):
+        path = tmp_path_factory.mktemp("channel_normalize") / "normalize.h5"
+        create_normalization_h5parm(
+            antenna_file=f"{test_ms}/ANTENNA",
+            field_file=f"{test_ms}/FIELD",
+            h5parm_file=path.as_posix(),
+            frequencies=test_ms_info["frequencies"],
+            normalizations=np.linspace(first, last, len(test_ms_info["frequencies"])),
+        )
+        return path.as_posix()
+
+    return write
+
+
+@pytest.fixture(scope="module")
+def predicted_model_column_ms(predicted_model_ms, tmp_path_factory):
+    """Return a copy of the predicted-model MS with the model also in a model column.
+
+    The column stands in for the WSClean prediction of the one calibration
+    patch, so that both prediction paths solve the same data against the same
+    model.
     """
-    _, injected_phases = model_columns_ms
+    msin = tmp_path_factory.mktemp("model_column") / "model_column.ms"
+    shutil.copytree(predicted_model_ms, msin)
+    with pt.table(msin.as_posix(), readonly=False, ack=False) as table:
+        table.addcols(
+            pt.maketabdesc(pt.makearrcoldesc(TEST_PATCH_NAME, 0j, ndim=2, valuetype="complex"))
+        )
+        table.putcol(TEST_PATCH_NAME, table.getcol("DATA"))
+    return msin.as_posix()
+
+
+def _solve_with_model_and_data_normalization(
+    calibrate, msin, test_ms_info, normalize_h5parm, tmp_path, **solve_options
+):
+    """Run the fast-phase and slow-gain solves on the component and WSClean paths.
+
+    The component path scales its model by the normalization and the WSClean
+    path divides the data by it. The WSClean path also pre-applies DI phases
+    of zero, so that the DI correction and the normalization share one applycal
+    step. ``solve_options`` override the options of both solves on both paths.
+    Return the (fast, slow) h5parms of each path.
+    """
+    component = calibrate(
+        f"{tmp_path.name}_component", normalize_h5parm, msin=msin, solve_options=solve_options
+    )
     di_h5parm = write_scalar_h5parm(
         tmp_path / "di_solutions.h5",
         test_ms_info["antennas"],
@@ -440,18 +499,93 @@ def test_wsclean_model_solves_run_when_normalization_is_requested(
         times=test_ms_info["times"],
         frequencies=test_ms_info["frequencies"],
     )
-
-    fast, medium = _run_wsclean_model_solves(
-        model_columns_ms,
-        test_ms_info,
+    payload = _calibrate_payload(
         tmp_path,
+        msin,
+        test_ms_info,
+        "dd",
+        ["fast_phase", "slow_gains"],
+        wsclean_predict=True,
         di_h5parm=di_h5parm,
-        normalize_h5parm=normalization_h5parm,
+        normalize_h5parm=normalize_h5parm,
+    )
+    payload["modeldatacolumn"] = f"[{TEST_PATCH_NAME}]"
+    assert payload["applycal_steps"] == "[fastphase,datanormalization]"
+    for slot in payload["chunks"][0]["solve_slots"]:
+        slot.update(solve_options)
+    records = run_calibrate_chunk(payload, payload["chunks"][0])
+    return component, (records["solve1"]["path"], records["solve2"]["path"])
+
+
+def test_wsclean_model_solves_divide_the_data_by_the_normalization(
+    calibrate, predicted_model_column_ms, test_ms_info, write_channel_normalization, tmp_path
+):
+    """Dividing the data by the normalization, with the weights scaled by its square,
+    gives the solutions of the component path, which scales its model instead.
+
+    The normalization rises from 2 to 6 across the band, and one slow-gain
+    amplitude covers all channels, so it is a weighted fit to the normalization
+    of each channel. The two paths agree to about 1e-7; without the weight
+    update the amplitudes come out 12% higher.
+    """
+    (component_fast, component_slow), (wsclean_fast, wsclean_slow) = (
+        _solve_with_model_and_data_normalization(
+            calibrate,
+            predicted_model_column_ms,
+            test_ms_info,
+            write_channel_normalization(2.0, 6.0),
+            tmp_path,
+        )
     )
 
-    _assert_phases_match_the_injected_phases(fast, injected_phases, test_ms_info["antennas"][0])
-    for phases in medium.values():
-        np.testing.assert_allclose(phases, 0.0, atol=0.01)
+    np.testing.assert_allclose(
+        _solution_values(wsclean_fast, "phase000"),
+        _solution_values(component_fast, "phase000"),
+        atol=1e-4,
+    )
+    np.testing.assert_allclose(
+        _solution_values(wsclean_slow, "amplitude000"),
+        _solution_values(component_slow, "amplitude000"),
+        rtol=1e-5,
+    )
+
+
+# Frequency smoothing of the solutions, as a kernel width in channels of the test MS
+SMOOTHING_KERNEL_CHANNELS = 3
+# Change of the normalization across the 8 channels, about 2% per kernel width
+SMOOTHED_NORMALIZATION_CHANGE = 0.05
+# Bound on the relative difference of the smoothed slow-gain amplitudes of the two
+# paths, about three times the measured 7.4e-5
+SMOOTHED_AMPLITUDE_RTOL = 2e-4
+
+
+def test_wsclean_model_solves_with_smoothing_weight_channels_by_the_normalization(
+    calibrate, predicted_model_column_ms, test_ms_info, write_channel_normalization, tmp_path
+):
+    """With frequency smoothing, the two paths differ slightly where the normalization
+    changes within the smoothing kernel.
+
+    DDECal weights each channel in the kernel by the summed data weights, which
+    the data-side normalization has scaled by its square. With one solution per
+    channel and a normalization that changes by about 2% across the kernel, the
+    slow-gain amplitudes differ by up to 7.4e-5. Without smoothing they agree to
+    3e-7; with the normalization rising from 2 to 6 across the band they differ
+    by up to 4%.
+    """
+    channel_width = test_ms_info["frequencies"][1] - test_ms_info["frequencies"][0]
+    (_, component_slow), (_, wsclean_slow) = _solve_with_model_and_data_normalization(
+        calibrate,
+        predicted_model_column_ms,
+        test_ms_info,
+        write_channel_normalization(1.0, 1.0 + SMOOTHED_NORMALIZATION_CHANGE),
+        tmp_path,
+        nchan=1,
+        smoothnessconstraint=SMOOTHING_KERNEL_CHANNELS * channel_width,
+    )
+
+    component = _solution_values(component_slow, "amplitude000")
+    wsclean = _solution_values(wsclean_slow, "amplitude000")
+    np.testing.assert_allclose(wsclean, component, rtol=SMOOTHED_AMPLITUDE_RTOL)
 
 
 def test_di_model_column_solves_start_from_the_model_with_earlier_solutions_applied(

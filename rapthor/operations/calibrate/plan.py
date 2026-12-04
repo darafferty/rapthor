@@ -254,11 +254,18 @@ def build_calibration_preapply_steps(
     if mode == "dd" and has_fulljones_h5parm:
         steps.append("fulljones")
 
-    # The normalization step corrects the model buffers, whose names DP3
-    # expects as "<step>.<direction>". The WSClean model columns that msin
-    # reads carry bare column names, so DP3 cannot apply it to them.
-    if apply_normalizations and not use_wsclean_predict:
-        steps.append("normalization")
+    # The normalization step scales the model buffers onto the flux scale of
+    # the data. DP3 finds them by names of the form "<step>.<direction>", which
+    # the WSClean model columns that msin reads do not have. On that path the
+    # data are divided by the normalization instead, and their weights are
+    # multiplied by its square. The normalization is one positive number per
+    # channel, the same for all stations and polarizations, so it commutes with
+    # every gain and the weighted residuals are the same either way. DDECal's
+    # frequency smoothing, however, weights each channel by its summed data
+    # weights, so the smoothed solutions differ slightly where the
+    # normalization changes within the smoothing kernel.
+    if apply_normalizations:
+        steps.append("datanormalization" if use_wsclean_predict else "normalization")
 
     return steps
 
