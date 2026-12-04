@@ -1,0 +1,286 @@
+"""Real DP3 and WSClean checks of the beam that the calibration predictions apply.
+
+The calibration model is predicted from the sky model inside the DP3 solve, from
+model images with DP3 (``use_image_based_predict``) or with WSClean
+(``use_wsclean_predict``). DP3 applies the array factor with ``use_array_beam``
+and the full beam without it, in both of its predictions. WSClean always applies
+the full beam, divided by the beam that the Measurement Set records as already
+applied to the data. The tests run the production command builders and WSClean
+prediction task on copies of the small test Measurement Set, for a sky model with
+a source at the phase centre and one 1.5 degrees away, where the beam differs from
+the beam at the phase centre. Each model is written by the production solve
+command, so the checks also show that the solve does not apply the beam again to
+a model predicted from images.
+"""
+
+import math
+import shutil
+import subprocess
+
+import casacore.tables as pt
+import lsmtool
+import numpy as np
+import pytest
+
+from rapthor.execution.calibrate.prediction import (
+    draw_predict_model_images,
+    make_predict_region_file,
+    prepare_wsclean_predict_chunk,
+    wsclean_predict_facet_info,
+)
+from rapthor.execution.calibrate.solves import build_calibrate_chunk_command
+from rapthor.execution.config import ExecutionConfig
+from rapthor.execution.environments import dp3_environment
+from rapthor.execution.shell import run_external_command
+from tests.execution.conftest import requires_dp3
+
+pytestmark = [
+    pytest.mark.integration,
+    requires_dp3,
+    pytest.mark.skipif(shutil.which("wsclean") is None, reason="WSClean is not available"),
+]
+
+SOURCE_OFFSET_DEG = 1.5
+PATCH_NAMES = ["centre", "offset"]
+# The offset source lies due north of the image centre, exactly 600 pixels away
+# with this cell size, so the model images place it where the sky model does. The
+# cells (9 arcsec) are small enough for the longest baselines (1e4 wavelengths),
+# and the image is large enough to keep the source away from its edges, where
+# WSClean's gridding is less accurate.
+CELLSIZE_DEG = math.degrees(math.sin(math.radians(SOURCE_OFFSET_DEG))) / 600
+IMAGE_SIZE = 2048
+# Largest difference from the reference model, relative to its peak amplitude.
+# With the beam updated at every time sample, the image-based predictions agree to
+# 2e-5, and WSClean to 8e-5 when a beam has been applied to the data. Applying the
+# other beam mode, or ignoring the beam already applied, changes the model by
+# about 20% (checked).
+TOLERANCE = 3e-4
+
+
+def _solve_slot(workdir, **overrides):
+    slot = {
+        "slot": 1,
+        "solve_type": "fast_phase",
+        "solution_label": "fast_phase",
+        "h5parm": "fast_phase_0.h5parm",
+        "h5parm_path": (workdir / "fast_phase_0.h5parm").as_posix(),
+        "solint": 0,
+        "mode": "scalarphase",
+        "nchan": 0,
+        "solutions_per_direction": [1, 1],
+        "smoothness_dd_factors": [1.0, 1.0],
+        "smoothnessconstraint": 0.0,
+        "smoothnessreffrequency": None,
+        "smoothnessrefdistance": None,
+        "antennaconstraint": "[]",
+        "keepmodel": None,
+        "reusemodel": None,
+        "datause": "full",
+    }
+    slot.update(overrides)
+    return slot
+
+
+@pytest.fixture(scope="module")
+def sky(test_ms_info, tmp_path_factory):
+    """Write the two-source sky model, using the model image centre as positions."""
+    ra, dec = lsmtool.utils.format_coordinates(
+        math.degrees(test_ms_info["ra"]), math.degrees(test_ms_info["dec"])
+    )
+    dec_deg = math.degrees(test_ms_info["dec"])
+    _, offset_dec = lsmtool.utils.format_coordinates(0.0, dec_deg + SOURCE_OFFSET_DEG)
+    frequency = float(np.mean(test_ms_info["frequencies"]))
+    lines = [
+        "FORMAT = Name, Type, Patch, Ra, Dec, I, SpectralIndex='[]', LogarithmicSI, "
+        f"ReferenceFrequency='{frequency}', MajorAxis, MinorAxis, Orientation",
+        "",
+    ]
+    for patch, source_dec in zip(PATCH_NAMES, [dec, offset_dec]):
+        lines.append(f" , , {patch}, {ra}, {source_dec}")
+        lines.append(f"{patch}_src, POINT, {patch}, {ra}, {source_dec}, 1.0, [], false, , , , ")
+    path = tmp_path_factory.mktemp("beam_skymodel") / "calibration.skymodel"
+    path.write_text("\n".join(lines) + "\n")
+    return {"skymodel": path.as_posix(), "ra_dec": [ra, dec], "frequency": frequency}
+
+
+@pytest.fixture
+def predict_model(test_ms, test_ms_info, sky, tmp_path):
+    """Return a function that predicts the summed model of one prediction path."""
+
+    def predict(path, use_array_beam=False, applied_beam=None):
+        workdir = tmp_path / f"{path}_{use_array_beam}_{applied_beam}"
+        workdir.mkdir()
+        msin = _copy_test_ms(test_ms, workdir, applied_beam)
+        payload = {
+            "mode": "dd",
+            "calibration_kind": "dd_fast_phase",
+            "use_array_beam": use_array_beam,
+            "pipeline_working_dir": workdir.as_posix(),
+            "data_colname": "DATA",
+            "modeldatacolumn": None,
+            "image_based_predict": path == "dp3_image",
+            "wsclean_predict": path == "wsclean",
+            "max_threads": 2,
+            "maxiter": 1,
+            "llssolver": "qr",
+            "propagatesolutions": False,
+            "solveralgorithm": "directionsolve",
+            "solverlbfgs_dof": 200.0,
+            "solverlbfgs_iter": 4,
+            "solverlbfgs_minibatches": 1,
+            "stepsize": 0.2,
+            "stepsigma": 0.0,
+            "tolerance": 1e-6,
+            "uvlambdamin": 0.0,
+            "correctfreqsmearing": False,
+            "correcttimesmearing": False,
+            "sourcedb": sky["skymodel"],
+            "directions": [f"[{name}]" for name in PATCH_NAMES],
+            "onebeamperpatch": False,
+            "parallelbaselines": False,
+            "sagecalpredict": False,
+            "image_predict": {
+                "skymodel": sky["skymodel"],
+                "model_image_root": "calibration_model",
+                "model_image_ra_dec": sky["ra_dec"],
+                "model_image_imsize": [IMAGE_SIZE, IMAGE_SIZE],
+                "model_image_cellsize": CELLSIZE_DEG,
+                "model_image_frequency_bandwidth": [sky["frequency"], 1e6],
+                "max_predict_bandwidth_hz": 2e6,
+                # Update the beam at every time sample, as the reference does
+                "predict_beam_interval_s": 0.0,
+                "num_spectral_terms": 1,
+                "model_images": [(workdir / "calibration_model-term-0.fits").as_posix()],
+                "ra_mid": math.degrees(test_ms_info["ra"]),
+                "dec_mid": math.degrees(test_ms_info["dec"]),
+                "facet_region_width_ra": IMAGE_SIZE * CELLSIZE_DEG * 1.2,
+                "facet_region_width_dec": IMAGE_SIZE * CELLSIZE_DEG * 1.2,
+                "facet_region_file": "field_facets_ds9.reg",
+                "facet_region_path": (workdir / "field_facets_ds9.reg").as_posix(),
+            },
+        }
+        chunk = {
+            "msin": msin,
+            "starttime": test_ms_info["starttime"],
+            "ntimes": 0,
+            "solve_slots": [_solve_slot(workdir)],
+        }
+        config = ExecutionConfig(task_runner="sync")
+        region_record = make_predict_region_file(payload)
+
+        if path == "wsclean":
+            facet_info = wsclean_predict_facet_info(region_record)
+            payload["dp3_steps"] = "[solve1]"
+            payload["modeldatacolumn"] = facet_info["modeldatacolumn"]
+            chunk = prepare_wsclean_predict_chunk(payload, chunk, 0, facet_info, config)
+        elif path == "dp3_image":
+            payload["dp3_steps"] = "[predict,applybeam,solve1]"
+            payload["predict_regions"] = region_record["path"]
+            payload["predict_images"] = [
+                record["path"] for record in draw_predict_model_images(payload, config)
+            ]
+            chunk["solve_slots"] = [_solve_slot(workdir, reusemodel="[predict.*]")]
+        else:
+            payload["dp3_steps"] = "[solve1]"
+        # Write the model that the solve would fit instead of solving. The solve
+        # evaluates the beam in the middle of each 120-s interval, which for this
+        # 1-minute observation lies after its end and changes the model by up to 3%,
+        # so evaluate it at every time sample instead.
+        command = [
+            *build_calibrate_chunk_command(payload, chunk),
+            "solve1.onlypredict=True",
+            "solve1.beam_interval=0",
+            "msout=.",
+            "msout.datacolumn=MODEL",
+        ]
+        run_external_command(command, workdir.as_posix(), config, environment=dp3_environment())
+        with pt.table(chunk["msin"], ack=False) as table:
+            return table.getcol("MODEL")
+
+    return predict
+
+
+def _copy_test_ms(test_ms, workdir, applied_beam):
+    """Copy the test MS, optionally applying a beam at the phase centre, as LINC can.
+
+    DP3 records the applied beam in the keywords of the DATA column.
+    """
+    msin = (workdir / "input.ms").as_posix()
+    shutil.copytree(test_ms, msin)
+    if applied_beam is not None:
+        subprocess.run(
+            [
+                "DP3",
+                f"msin={msin}",
+                "msout=.",
+                "steps=[applybeam]",
+                f"applybeam.beammode={applied_beam}",
+            ],
+            check=True,
+            capture_output=True,
+        )
+    return msin
+
+
+@pytest.fixture
+def full_beam_model_relative_to_element_beam(test_ms, sky, tmp_path):
+    """Predict the model with the full beam, divided by the element beam at the phase centre.
+
+    This is the model for data to which the element beam has been applied.
+    """
+    msin = _copy_test_ms(test_ms, tmp_path, None)
+    subprocess.run(
+        [
+            "DP3",
+            f"msin={msin}",
+            "msout=.",
+            "msout.datacolumn=MODEL",
+            "steps=[predict,applybeam]",
+            f"predict.sourcedb={sky['skymodel']}",
+            "predict.usebeammodel=True",
+            "predict.beammode=full",
+            "applybeam.beammode=element",
+            "applybeam.invert=True",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    with pt.table(msin, ack=False) as table:
+        return table.getcol("MODEL")
+
+
+def _relative_difference(model, reference):
+    return np.max(np.abs(model - reference)) / np.max(np.abs(reference))
+
+
+@pytest.mark.parametrize(
+    "use_array_beam", [pytest.param(True, id="array-beam"), pytest.param(False, id="full-beam")]
+)
+def test_dp3_image_prediction_applies_the_beam_of_the_component_prediction(
+    predict_model, use_array_beam
+):
+    component = predict_model("component", use_array_beam)
+
+    image_based = predict_model("dp3_image", use_array_beam)
+
+    assert _relative_difference(image_based, component) < TOLERANCE
+    assert _relative_difference(predict_model("component", not use_array_beam), component) > 0.1
+
+
+def test_wsclean_prediction_applies_the_full_beam_without_an_applied_beam(predict_model):
+    full_beam = predict_model("component", use_array_beam=False)
+
+    wsclean = predict_model("wsclean")
+
+    assert _relative_difference(wsclean, full_beam) < TOLERANCE
+
+
+def test_wsclean_prediction_divides_by_the_applied_element_beam(
+    predict_model, full_beam_model_relative_to_element_beam
+):
+    reference = full_beam_model_relative_to_element_beam
+
+    wsclean = predict_model("wsclean", applied_beam="element")
+
+    assert _relative_difference(wsclean, reference) < TOLERANCE
+    assert _relative_difference(predict_model("component", use_array_beam=False), reference) > 0.1
