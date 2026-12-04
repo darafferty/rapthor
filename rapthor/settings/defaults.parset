@@ -186,7 +186,7 @@ bda_frequencybase = 5000.0
 # Correct for time and frequency smearing during prediction part of calibration
 # (default = False). Generally, if enabled and imaging is to be done, the
 # identical parameter in the [imaging] section should also be enabled
-correct_time_frequency_smearing = False
+correct_time_frequency_smearing = True
 
 # Average the visibilities in time and frequency before the calibration solves
 # (default = True). The averaging is chosen so that the peak flux density
@@ -322,8 +322,8 @@ use_mpi = False
 
 # Permit shared reads and writes during facet imaging. Used only with at least
 # two facets and unless sharing would more than halve the number of parallel
-# gridding tasks (see parallel_gridding_tasks). This policy is experimental.
-shared_facet_rw = False
+# gridding tasks (see parallel_gridding_tasks).
+shared_facet_rw = True
 
 # Reweight the visibility data before imaging (default = False)
 reweight = False
