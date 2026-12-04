@@ -59,6 +59,13 @@ This release includes the following changes:
       peeling of bright sources. The full-Jones calibration read the ``DATA``
       column of the input data whenever the outliers were not peeled. Rapthor
       now also checks at the start that every input MS file has this column.
+    - When the frequency bands of one epoch are concatenated and another epoch
+      is a single MS file, that file is now also written by the Concatenate
+      operation if the data are read from a column other than ``DATA`` or the
+      full beam is used (see :term:`use_array_beam`). Earlier versions read its
+      ``DATA`` column instead of :term:`data_colname`, and did not undo the
+      array beam in it as in the concatenated data. A run whose concatenation
+      an earlier version finished keeps its files.
 
 
 Version 3.0 (unreleased)
