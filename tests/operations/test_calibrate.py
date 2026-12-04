@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
+from rapthor.execution.calibrate.prediction import model_image_region_widths
 from rapthor.execution.calibrate.solves import build_calibrate_chunk_command
 from rapthor.lib.field import Field as RapthorField
 from rapthor.lib.records import file_record
@@ -459,6 +460,23 @@ class TestCalibrate:
         assert center_coords == ("0:16:00.000000", "+2.00.00.000000")
         # 64 pixels on each side of the source at the center
         assert size == [128, 128]
+
+    def test_facet_region_covers_the_model_image(self, calibrate_field):
+        """The facet region box is centered with the model image on the phase center
+        and covers it exactly."""
+        field = calibrate_field
+        field.use_image_based_predict = True
+        calibrate = Calibrate("dd", field=field, index=2)
+
+        calibrate.set_input_parameters()
+
+        inputs = calibrate.input_parms
+        assert inputs["model_image_ra_dec"] == ["2:48:00.000000", "-42.00.00.000000"]
+        assert (inputs["ra_mid"], inputs["dec_mid"]) == (42.0, -42.0)
+        assert [
+            inputs["facet_region_width_ra"],
+            inputs["facet_region_width_dec"],
+        ] == model_image_region_widths(inputs["model_image_imsize"], inputs["model_image_cellsize"])
 
     @pytest.mark.parametrize(
         "cycle, center, expected_size",

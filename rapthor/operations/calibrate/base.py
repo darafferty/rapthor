@@ -10,7 +10,10 @@ import numpy as np
 
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
 from rapthor.execution.calibrate.flow import calibrate_flow
-from rapthor.execution.calibrate.prediction import model_image_geometry
+from rapthor.execution.calibrate.prediction import (
+    model_image_geometry,
+    model_image_region_widths,
+)
 from rapthor.lib import miscellaneous as misc
 from rapthor.lib.records import DirectoryRecord, FileRecord
 from rapthor.operations.calibrate.plan import (
@@ -101,7 +104,8 @@ class Calibrate(FlowOperation):
             # Define the input sky model
             num_spectral_terms = misc.get_max_spectral_terms(calibration_skymodel_file)
             model_image_frequency_bandwidth = model_image_ra_dec = model_image_imsize = None
-            model_image_cellsize = facet_region_width = None
+            model_image_cellsize = None
+            facet_region_widths = [None, None]
             # Only image-based prediction, which screen generation also uses, draws model
             # images, and their geometry reads all baseline coordinates of the data
             if self.use_image_based_predict or self.use_wsclean_predict:
@@ -114,7 +118,9 @@ class Calibrate(FlowOperation):
                 model_image_frequency_bandwidth = list(model_image_frequency_bandwidth)
                 model_image_ra_dec = [str(value) for value in model_image_ra_dec]
                 model_image_imsize = [int(value) for value in model_image_imsize]
-                facet_region_width = max(model_image_imsize) * model_image_cellsize * 1.2  # deg
+                facet_region_widths = model_image_region_widths(
+                    model_image_imsize, model_image_cellsize
+                )  # deg
 
             core_stations = self._get_core_stations()
             core_antenna_constraint = f"[[{','.join(core_stations)}]]" if core_stations else "[]"
@@ -187,13 +193,14 @@ class Calibrate(FlowOperation):
                 "wsclean_predict_bw": field.wsclean_predict_bw,
                 "wsclean_predict_beam_interval": field.wsclean_predict_beam_interval,
                 "num_spectral_terms": num_spectral_terms,
-                # Geometry / field setup
+                # Geometry / field setup. The facets cover the model image, which is
+                # centered on the phase center.
                 "ra_mid": field.ra,
                 "dec_mid": field.dec,
                 "phase_center_ra": field.ra,
                 "phase_center_dec": field.dec,
-                "facet_region_width_ra": facet_region_width,
-                "facet_region_width_dec": facet_region_width,
+                "facet_region_width_ra": facet_region_widths[0],
+                "facet_region_width_dec": facet_region_widths[1],
                 "facet_region_file": "field_facets_ds9.reg",
                 "predict_facet_region_file": "predict_field_facets_ds9.reg",
                 # Smoothness / regularisation constraints
