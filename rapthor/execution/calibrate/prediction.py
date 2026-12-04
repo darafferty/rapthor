@@ -370,12 +370,10 @@ def _frequency_chunks_for_ms(
     ]
     channel_width = max(min(channel_widths), 1.0)
     total_bandwidth = abs(max(frequencies) - min(frequencies)) + channel_width
-    chunk_count = max(1, math.ceil(total_bandwidth / max_bandwidth_hz))
-    channels_per_chunk = math.ceil(len(frequencies) / chunk_count)
+    chunk_count = min(len(frequencies), max(1, math.ceil(total_bandwidth / max_bandwidth_hz)))
 
     chunks = []
-    for start_channel in range(0, len(frequencies), channels_per_chunk):
-        end_channel = min(start_channel + channels_per_chunk, len(frequencies))
+    for start_channel, end_channel in _wsclean_channel_ranges(len(frequencies), chunk_count):
         chunk_frequencies = frequencies[start_channel:end_channel]
         bandwidth = abs(max(chunk_frequencies) - min(chunk_frequencies)) + channel_width
         chunks.append(
@@ -388,6 +386,16 @@ def _frequency_chunks_for_ms(
             }
         )
     return chunks
+
+
+def _wsclean_channel_ranges(channel_count: int, band_count: int) -> list[tuple[int, int]]:
+    """Return the end-exclusive channel ranges of WSClean's ``-channels-out`` bands.
+
+    WSClean starts band ``k`` of ``N`` at channel ``floor(k * n / N)`` for ``n``
+    channels, so a model drawn for each of these ranges matches its band.
+    """
+    edges = [band * channel_count // band_count for band in range(band_count + 1)]
+    return list(zip(edges, edges[1:]))
 
 
 def _ensure_wsclean_model_fits(model_root: str) -> None:
