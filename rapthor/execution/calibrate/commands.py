@@ -114,7 +114,6 @@ SOLVE_SLOT_ARGUMENTS = [
     ("correcttimesmearing", "correcttimesmearing"),
     ("keepmodel", "keepmodel"),
     ("reusemodel", "reusemodel"),
-    ("modeldatacolumns", "modeldatacolumns"),
     ("normalize_h5parm", "applycal.normalization.parmdb"),
     ("applycal_steps", "applycal.steps"),
 ]

@@ -1097,7 +1097,6 @@ def _di_fulljones_solve_slots():
             "antennaconstraint": "[]",
             "correctfreqsmearing": False,
             "correcttimesmearing": True,
-            "keepmodel": "True",
         }
     ]
 
@@ -1156,7 +1155,7 @@ def _di_scalar_phase_solve_slots():
             "smoothnessreffrequency": 0,
             "smoothnessrefdistance": None,
             "antennaconstraint": "[]",
-            "modeldatacolumns": "[MODEL_DATA]",
+            "reusemodel": "[solve1.*]",
         },
     ]
 
@@ -1190,14 +1189,13 @@ def _dd_fast_phase_solve_slots():
             "antennaconstraint": "[[CS001HBA0,CS002HBA0]]",
             "correctfreqsmearing": False,
             "correcttimesmearing": True,
-            "keepmodel": "True",
         }
     ]
 
 
 def _dd_fast_medium_solve_slots():
     return [
-        *_dd_fast_phase_solve_slots(),
+        {**_dd_fast_phase_solve_slots()[0], "keepmodel": "True"},
         {
             "slot": 2,
             "h5parm": "medium1_phase_0.h5parm",
@@ -1628,7 +1626,7 @@ def test_calibrate_payload_from_inputs_builds_di_fulljones_payload(tmp_path):
                     "smoothnessreffrequency": None,
                     "smoothnessrefdistance": None,
                     "antennaconstraint": None,
-                    "keepmodel": "True",
+                    "keepmodel": None,
                     "reusemodel": None,
                     "initialsolutions_h5parm": None,
                 }
@@ -1658,7 +1656,7 @@ def test_calibrate_payload_from_inputs_builds_di_fulljones_payload(tmp_path):
                     "smoothnessreffrequency": None,
                     "smoothnessrefdistance": None,
                     "antennaconstraint": None,
-                    "keepmodel": "True",
+                    "keepmodel": None,
                     "reusemodel": None,
                     "initialsolutions_h5parm": None,
                 }
@@ -1767,7 +1765,7 @@ def test_calibrate_payload_from_inputs_builds_di_slow_payload(tmp_path):
         "smoothnessreffrequency": 0,
         "smoothnessrefdistance": None,
         "antennaconstraint": "[]",
-        "keepmodel": "True",
+        "keepmodel": None,
         "reusemodel": None,
         "initialsolutions_h5parm": None,
     }
@@ -1804,8 +1802,7 @@ def test_calibrate_payload_from_inputs_builds_di_phase_slow_payload(tmp_path):
         "smoothnessrefdistance": None,
         "antennaconstraint": "[]",
         "keepmodel": None,
-        "reusemodel": None,
-        "modeldatacolumns": "[MODEL_DATA]",
+        "reusemodel": "[solve1.*]",
         "initialsolutions_h5parm": None,
     }
 
@@ -1879,7 +1876,7 @@ def test_calibrate_payload_from_inputs_builds_dd_fast_phase_payload(tmp_path):
                 "smoothnessreffrequency": 150000000.0,
                 "smoothnessrefdistance": 2500.0,
                 "antennaconstraint": "[[CS001HBA0,CS002HBA0]]",
-                "keepmodel": "True",
+                "keepmodel": None,
                 "reusemodel": None,
                 "initialsolutions_h5parm": None,
             }
@@ -1915,7 +1912,7 @@ def test_calibrate_payload_from_inputs_builds_dd_slow_payload(tmp_path):
         "smoothnessreffrequency": 0,
         "smoothnessrefdistance": None,
         "antennaconstraint": "[[CS001HBA0,CS002HBA0]]",
-        "keepmodel": "True",
+        "keepmodel": None,
         "reusemodel": None,
         "initialsolutions_h5parm": None,
     }
@@ -2312,9 +2309,8 @@ def test_calibrate_commands_chain_wsclean_model_through_the_default_dd_solves(tm
     ]
     assert [token for token in command if ".keepmodel=" in token] == [
         "solve1.keepmodel=True",
-        "solve2.keepmodel=true",
-        "solve3.keepmodel=true",
-        "solve4.keepmodel=true",
+        "solve2.keepmodel=True",
+        "solve3.keepmodel=True",
     ]
     assert not any("modeldatacolumns=" in token for token in command)
 
@@ -2402,7 +2398,7 @@ def test_calibrate_payload_from_inputs_builds_dd_with_slow_payload(tmp_path):
         "smoothnessreffrequency": 0,
         "smoothnessrefdistance": None,
         "antennaconstraint": "[]",
-        "keepmodel": "true",
+        "keepmodel": "True",
         "reusemodel": "[solve1.*]",
         "datause": "full",
         "initialsolutions_h5parm": None,
@@ -2910,10 +2906,18 @@ def test_run_calibrate_flow_supports_di_phase_slow(
     assert _command_names(commands) == _calibration_command_names_after_collect_split(1, 1, 2)
     assert "steps=[solve1,solve2,solve3]" in commands[0]
     assert "solve3.h5parm=slow_gains_di_0.h5parm" in commands[0]
-    assert "solve2.modeldatacolumns=[MODEL_DATA]" in commands[0]
-    assert "solve3.modeldatacolumns=[MODEL_DATA]" in commands[0]
-    assert "solve2.reusemodel=[solve1.*]" not in commands[0]
-    assert "solve3.reusemodel=[solve1.*]" not in commands[0]
+    # MODEL_DATA is read once; each later solve starts from the model kept,
+    # and so corrected, by the solve before it.
+    assert "solve1.modeldatacolumns=[MODEL_DATA]" in commands[0]
+    assert [
+        token for token in commands[0] if ".keepmodel=" in token or ".reusemodel=" in token
+    ] == [
+        "solve1.keepmodel=True",
+        "solve2.keepmodel=True",
+        "solve2.reusemodel=[solve1.*]",
+        "solve3.reusemodel=[solve1.*]",
+    ]
+    assert not any(token.startswith("solve2.modeldatacolumns") for token in commands[0])
     assert "--first-dir" in commands[5]
     assert "--first-dir" in commands[6]
     assert "--first-dir" in commands[7]
@@ -3601,7 +3605,8 @@ def test_run_calibrate_flow_supports_dd_with_slow(
     assert _command_names(commands) == _calibration_command_names_after_collect_split(1, 1, 2, 1)
     assert "steps=[solve1,solve2,solve3,solve4]" in commands[0]
     assert "solve3.initialsolutions.soltab=[phase000,amplitude000]" in commands[0]
-    assert "solve3.keepmodel=true" in commands[0]
+    assert "solve3.keepmodel=True" in commands[0]
+    assert not any(token.startswith("solve4.keepmodel") for token in commands[0])
 
 
 @pytest.mark.parametrize("solution_combine_mode", ["p1p2a2_scalar", "p1p2a2_diagonal"])

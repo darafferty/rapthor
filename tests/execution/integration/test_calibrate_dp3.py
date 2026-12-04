@@ -236,9 +236,9 @@ def model_columns_ms(test_ms, test_ms_info, tmp_path_factory):
     """Return an MS with model columns and phase-corrupted data.
 
     The facet_1 and facet_2 columns stand in for the WSClean prediction of two
-    facets. DATA holds their sum corrupted by known station phases, so that a
-    first phase solve recovers the phases and leaves nothing for the later
-    solves to find.
+    facets, and MODEL_DATA for the DI prediction of both. DATA holds their sum
+    corrupted by known station phases, so that a first phase solve recovers the
+    phases and leaves nothing for the later solves to find.
     """
     msin = tmp_path_factory.mktemp("model_columns") / "model_columns.ms"
     shutil.copytree(test_ms, msin)
@@ -253,6 +253,7 @@ def model_columns_ms(test_ms, test_ms_info, tmp_path_factory):
             "facet_1": _point_source_visibilities(uvw, frequencies, 0.0),
             "facet_2": _point_source_visibilities(uvw, frequencies, SECOND_SOURCE_OFFSET),
         }
+        models["MODEL_DATA"] = models["facet_1"] + models["facet_2"]
         for column, model in models.items():
             table.addcols(
                 pt.maketabdesc(pt.makearrcoldesc(column, 0j, ndim=2, valuetype="complex"))
@@ -262,7 +263,7 @@ def model_columns_ms(test_ms, test_ms_info, tmp_path_factory):
             1j
             * (station_phases[test_ms_info["antenna1"]] - station_phases[test_ms_info["antenna2"]])
         )
-        table.putcol("DATA", gains[:, None, None] * (models["facet_1"] + models["facet_2"]))
+        table.putcol("DATA", gains[:, None, None] * models["MODEL_DATA"])
         table.putcol("FLAG", np.zeros_like(table.getcol("FLAG")))
     return msin.as_posix(), dict(zip(antennas, station_phases))
 
@@ -451,3 +452,26 @@ def test_wsclean_model_solves_run_when_normalization_is_requested(
     _assert_phases_match_the_injected_phases(fast, injected_phases, test_ms_info["antennas"][0])
     for phases in medium.values():
         np.testing.assert_allclose(phases, 0.0, atol=0.01)
+
+
+def test_di_model_column_solves_start_from_the_model_with_earlier_solutions_applied(
+    model_columns_ms, test_ms_info, tmp_path
+):
+    """The DI medium-phase and slow-gain solves find no corrections left to solve."""
+    msin, injected_phases = model_columns_ms
+    payload = _calibrate_payload(
+        tmp_path, msin, test_ms_info, "di", ["fast_phase", "medium_phase", "slow_gains"]
+    )
+
+    records = run_calibrate_chunk(payload, payload["chunks"][0])
+
+    reference = test_ms_info["antennas"][0]
+    fast, medium, slow = (records[f"solve{slot}"]["path"] for slot in (1, 2, 3))
+    _assert_phases_match_the_injected_phases(
+        _relative_solutions(fast, "phase000", reference), injected_phases, reference
+    )
+    for h5parm_path in (medium, slow):
+        for phases in _relative_solutions(h5parm_path, "phase000", reference).values():
+            np.testing.assert_allclose(phases, 0.0, atol=0.01)
+    for amplitudes in _relative_solutions(slow, "amplitude000", reference).values():
+        np.testing.assert_allclose(amplitudes, 1.0, rtol=1e-3)
