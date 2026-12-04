@@ -328,22 +328,31 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 
 #### P02. Port improved WSClean model rendering and reordered-data reuse
 
-- [ ] Adapt `d587eec5` to the current prediction tasks.
-- **Done:** DP3 copies only each chunk's rows to a
-  chunk MS, each band's model image is drawn once per cycle and set of
-  channels, and WSClean predicts each facet over the whole band with
-  `-channels-out`, saving the reordered data for the first facet and reusing
-  them for the others in one worker-local directory. The bands start at
-  WSClean's channel edges, floor(k·n/N). The model equals the per-band
+- [x] **Done.** DP3 copies only each chunk's rows to a chunk MS, each band's
+  model image is drawn once per cycle and set of channels, and WSClean
+  predicts each facet over the whole band with `-channels-out`, saving the
+  reordered data for the first facet and reusing them for the others in one
+  worker-local directory. The bands start at WSClean's channel edges,
+  floor(k·n/N), in order of frequency. The model equals the per-band
   `-channel-range` prediction bit for bit
   (`tests/execution/integration/test_calibrate_wsclean_prediction.py`).
-- **Gap:** the model images still use the supplied image geometry. Master
-  derives the rendering resolution from the sky extent, UVW coordinates and
-  frequency, and limits the image size.
-- **Change:** implement the rendering calculation in
-  `rapthor/execution/calibrate/prediction.py`.
-- **Done when:** model visibilities agree within documented tolerances; CPU,
-  memory, scratch and elapsed time are measured.
+- Both image-based paths size their model images with
+  `model_image_geometry`: s = 0.4 / (max(|u|,|v|) + d|w|) from the absolute
+  UVW maxima of the observations (master's `d587eec5` takes signed maxima, and
+  WSClean's documented rule leaves small Gaussians wrong), 64 pixels beyond
+  the farthest source, sizes that are multiples of 4 (DP3's `wgridderpredict`
+  gives a wrong model otherwise) and a warning above 16384 pixels, where
+  master silently coarsens the cells. The images are centred on the phase
+  centre, which both predictors assume, and the facet box covers them
+  exactly. WSClean predicts with `-no-min-grid-resolution`. Against the
+  component prediction, a point source 64 pixels from the image edge agrees
+  to 6e-5 and 6 and 12 arcsec Gaussians to 2e-3 and 3e-3
+  (`test_calibrate_prediction_beam.py`).
+- Known limitation: the UVW maxima (`Observation.get_max_uvw_wavelengths` in
+  `rapthor/lib/observation.py`) include flagged rows and stations, so a long
+  baseline that is fully flagged makes the cells smaller and the image larger
+  than the data need.
+- Still to do: measure CPU, memory, scratch and elapsed time on full-size data.
 
 #### P03. Accept observations with different station sets
 
@@ -644,7 +653,7 @@ This table records source-review findings, not fresh runtime validation.
 | Facet RMS, missing/invalid regions, off-image facets (`eb1b6f2f`, `908f83c9`, `da442dfc`) | Runtime behavior exists in the image execution owner (`ffa64f6d`, `f3617f41` and subsequent fixes). Only the test/fixture gaps in P14/P16 remain. |
 | Astrometry corrections (`ebe35408`) | Ported by `c0127ac6`, with subsequent error handling and survey-fallback fixes including `b5884ade`. |
 | Later-cycle normalization and empty-source handling (`fc79ef7f`, `3e4eca19`) | Implemented in strategy/normalization execution and tests; `5974f354` records the catch-up. Supplied-survey metadata still needs P04. |
-| Basic WSClean prediction and configurable narrow-band models (`d90786e8`, `e8867abd`, `c4dfcfd8`) | Present through `5c3c9471` and `d201dded`; end-exclusive channels fixed by `706556f6`. Remaining changes are P02/D02. |
+| Basic WSClean prediction and configurable narrow-band models (`d90786e8`, `e8867abd`, `c4dfcfd8`) | Present through `5c3c9471` and `d201dded`; end-exclusive channels fixed by `706556f6`. P02 is done; D02 remains. |
 | Model-data and residual-visibility products (`971a2b25`, `17448437`) | Ported by `d51e08a2`, including current output records/finalizers. |
 | Parallel gridding/shared-facet selection (`38abdb92`, `01a81e11`) and per-sector input shape (`18cf2d72`) | Current `Image` builds one gridding value per sector; builders preserve that mapping. Selection behavior was ported by `5974f354`/`d201dded`; remaining integration coverage is P15/L01. |
 | Flexible strategies and image-only application (`0ebc0690`) | Present with explicit execution validation and image-only integration cases. Only the support decision D01 remains; retain documented cycle/seeding differences. |
