@@ -84,6 +84,32 @@ def test_select_concatenation_command_copies_single_measurement_set(test_ms, tmp
     assert command == copy_measurement_set_command(test_ms, output_file.as_posix())
 
 
+def test_select_concatenation_command_can_convert_single_measurement_set(tmp_path):
+    """Without copying, DP3 writes the single MS as it writes a concatenated one."""
+    output_file = (tmp_path / "converted.ms").as_posix()
+
+    # The MS is not opened, as a single MS needs no ordering or dummies for gaps
+    command = select_concatenation_command(
+        ["input.ms"],
+        output_file,
+        data_colname="CORRECTED_DATA",
+        use_array_beam=False,
+        copy_single=False,
+    )
+
+    assert command == [
+        "DP3",
+        "msin=[input.ms]",
+        "msin.datacolumn=CORRECTED_DATA",
+        f"msout={output_file}",
+        "steps=[applybeam]",
+        "msin.orderms=False",
+        "msin.missingdata=True",
+        "msout.storagemanager=Dysco",
+        "applybeam.beammode=None",
+    ]
+
+
 def test_select_concatenation_command_can_choose_time_concatenation(monkeypatch, tmp_path):
     output_file = tmp_path / "time.ms"
     start_times = {"first.ms": 2.0, "second.ms": 1.0}
