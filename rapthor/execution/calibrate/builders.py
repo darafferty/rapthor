@@ -29,7 +29,10 @@ DEFAULT_WSCLEAN_PREDICT_BEAM_INTERVAL_S = 120.0
 # These are the DP3 step names supported for the standalone applycal that runs
 # before DD solves. `fastphase` applies phase000, `slowgain` applies
 # amplitude000, and DI fast+medium already points at the combined phase product.
-SUPPORTED_DD_PREAPPLY_STEPS = {"fastphase", "slowgain", "fulljones", "normalization"}
+# `normalization` scales the model buffers and `datanormalization` divides the
+# data by the same normalization.
+NORMALIZATION_PREAPPLY_STEPS = {"normalization", "datanormalization"}
+SUPPORTED_DD_PREAPPLY_STEPS = {"fastphase", "slowgain", "fulljones", *NORMALIZATION_PREAPPLY_STEPS}
 SOLUTION_LABELS_BY_SOLVE_TYPE = {
     "fast_phase": {"fast"},
     "medium_phase": {"medium1", "medium2"},
@@ -437,6 +440,10 @@ def _validate_applycal_inputs(
     unsupported_steps = [step for step in applycal_steps if step not in SUPPORTED_DD_PREAPPLY_STEPS]
     if unsupported_steps:
         raise ValueError("Unsupported DD pre-apply step(s): " + ",".join(sorted(unsupported_steps)))
+    if NORMALIZATION_PREAPPLY_STEPS.issubset(applycal_steps):
+        raise ValueError(
+            "DD pre-application applies the normalization to the model or to the data, not both"
+        )
 
     missing_inputs = []
     if (
@@ -446,7 +453,10 @@ def _validate_applycal_inputs(
         missing_inputs.append("applycal_h5parm")
     if "fulljones" in applycal_steps and input_parms.get("fulljones_h5parm") is None:
         missing_inputs.append("fulljones_h5parm")
-    if "normalization" in applycal_steps and input_parms.get("normalize_h5parm") is None:
+    if (
+        NORMALIZATION_PREAPPLY_STEPS.intersection(applycal_steps)
+        and input_parms.get("normalize_h5parm") is None
+    ):
         missing_inputs.append("normalize_h5parm")
 
     if missing_inputs:
@@ -491,8 +501,12 @@ def _validate_image_predict_inputs(
         and "normalization" in parse_steps(applycal_steps)
     ):
         # DP3 applies the normalization to model buffers named
-        # "<step>.<direction>", which the WSClean model columns are not.
-        raise ValueError("DD WSClean prediction does not support the normalization pre-apply step")
+        # "<step>.<direction>", which the WSClean model columns are not, so
+        # this path divides the data by it instead.
+        raise ValueError(
+            "DD WSClean prediction applies the normalization to the data "
+            "(datanormalization), not to the model"
+        )
 
     required = [
         "calibration_skymodel_file",

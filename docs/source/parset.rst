@@ -182,7 +182,11 @@ The available options are described below under their respective sections.
         is used in every cycle until a cycle with :term:`do_normalize` replaces it.
         Before imaging, the corrections are applied to the data. During calibration
         and when sources are subtracted, the data are left unchanged and the
-        corrections scale the predicted model to the flux scale of the data instead.
+        corrections scale the predicted model to the flux scale of the data instead,
+        except that with :term:`use_wsclean_predict` the calibration divides the
+        data by them. The file must hold one amplitude per frequency, the same for
+        all stations, with no direction axis, as the normalization done by Rapthor
+        writes it.
 
     facet_layout
         Full path to a text file that defines the facet layout (default = None). This file
@@ -252,10 +256,17 @@ The available options are described below under their respective sections.
         if both are enabled, Rapthor keeps ``use_wsclean_predict`` and disables
         ``use_image_based_predict``. The model images are made as for
         :term:`use_image_based_predict`. Direction-independent solutions are still applied
-        to the data before the solves. Note that DP3 cannot apply the flux-scale
-        normalization to model data columns, so with this option the slow-gain
-        amplitudes absorb the normalization instead; Rapthor logs a warning when this
-        happens.
+        to the data before the solves. DP3 cannot scale the model columns by the
+        flux-scale normalization, so the data are divided by it instead, and their
+        weights are multiplied by its square. Since the normalization is the same for
+        all stations and polarizations, the solves fit the same weighted residuals as
+        when the model is scaled, as with the other prediction methods. The frequency
+        smoothing of the solutions, however, weights each channel by its scaled
+        weights, so the solutions differ slightly where the normalization changes
+        within the smoothing width: by less than 1e-4 for a change of 2% across it.
+        These weights are, if anything, closer to the inverse variance of the
+        solution in each channel, which grows with the square of the model flux on
+        the flux scale of the data.
 
         WSClean predicts into an uncompressed copy of the data of each calibration
         time chunk, which is kept in :term:`dir_working` and removed when the

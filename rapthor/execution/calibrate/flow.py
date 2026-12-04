@@ -14,6 +14,7 @@ from rapthor.execution.calibrate.collection import (
     plot_processed_solve_product,
     process_collected_solve_product,
 )
+from rapthor.execution.calibrate.commands import parse_steps
 from rapthor.execution.calibrate.payloads import (
     CalibrateChunkPayload,
     CalibratePayload,
@@ -188,7 +189,7 @@ def _prepare_prediction_payload_with_tasks(
         )
 
     normalization_future = None
-    if payload.get("normalize_h5parm"):
+    if payload.get("normalize_h5parm") and _normalizes_model_buffers(payload):
         normalization_future = adjust_prediction_normalization_h5parm_task.with_options(
             **task_run_options("adjust_normalization_h5parm", tags=["python"])
         ).submit(payload)
@@ -213,6 +214,17 @@ def _prepare_prediction_payload_with_tasks(
 
     assert_serializable_payload(prepared_payload)
     return prepared_payload
+
+
+def _normalizes_model_buffers(payload: CalibratePayload) -> bool:
+    """Return whether the pre-apply scales the predicted model buffers by the normalization.
+
+    That step looks up the direction of each model buffer in the normalization
+    h5parm, so the h5parm is first given one direction per calibration patch.
+    The step that divides the data instead needs the single direction that the
+    normalization has, as DP3 cannot choose among several.
+    """
+    return "normalization" in parse_steps(payload.get("applycal_steps") or "")
 
 
 def _submit_wsclean_prediction(payload: CalibratePayload, region_future, config: ExecutionConfig):

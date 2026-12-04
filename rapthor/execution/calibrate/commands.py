@@ -34,6 +34,13 @@ CALIBRATION_SOLVE_ARGUMENTS = [
     "applycal.normalization.solset=sol000",
     "applycal.normalization.usemodeldata=True",
     "applycal.normalization.invert=False",
+    # The same normalization, applied to the data instead of the model: it
+    # divides the data and multiplies the weights by its square, so that the
+    # weighted residuals are those against a scaled model. DDECal's frequency
+    # smoothing then also weights each channel by the scaled weights
+    "applycal.datanormalization.correction=amplitude000",
+    "applycal.datanormalization.solset=sol000",
+    "applycal.datanormalization.updateweights=True",
     "avg.type=averager",
     "bdaavg.type=bdaaverager",
     "predict.type=wgridderpredict",
@@ -240,6 +247,12 @@ def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[st
         ("applycal.parmdb", options.applycal_h5parm),
         ("applycal.fulljones.parmdb", options.fulljones_h5parm),
         ("applycal.normalization.parmdb", options.normalize_h5parm),
+        (
+            "applycal.datanormalization.parmdb",
+            options.normalize_h5parm
+            if "datanormalization" in parse_steps(options.applycal_steps or "")
+            else None,
+        ),
         ("avg.timestep", options.average_timestep),
         ("avg.freqstep", options.average_freqstep),
         ("bdaavg.timebase", options.timebase),

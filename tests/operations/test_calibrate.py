@@ -1195,6 +1195,7 @@ class TestCalibrate:
             (["fastphase", "slowgain", "fulljones"], []),
             (["normalization"], ["normalization"]),
             (["fastphase", "fulljones", "normalization"], ["normalization"]),
+            (["fastphase", "datanormalization"], []),
         ],
     )
     def test_build_calibration_solve_applycal_steps_keeps_only_model_corrections(
@@ -1222,6 +1223,27 @@ class TestCalibrate:
             )
             == expected_steps
         )
+
+    @pytest.mark.parametrize(
+        "use_wsclean_predict, expected_normalization",
+        [
+            pytest.param(False, "normalization", id="model"),
+            # DP3 cannot scale the WSClean model columns, so the data are
+            # divided by the normalization instead
+            pytest.param(True, "datanormalization", id="wsclean_data"),
+        ],
+    )
+    def test_build_calibration_preapply_steps_applies_the_normalization_last(
+        self, use_wsclean_predict, expected_normalization
+    ):
+        assert build_calibration_preapply_steps(
+            "dd",
+            has_di_h5parm=True,
+            has_fulljones_h5parm=True,
+            apply_amplitudes=True,
+            apply_normalizations=True,
+            use_wsclean_predict=use_wsclean_predict,
+        ) == ["fastphase", "slowgain", "fulljones", expected_normalization]
 
     def test_build_calibration_solve_slot_inputs_for_scalar_phase_slot(self):
         assert build_calibration_solve_slot_inputs(
@@ -1992,23 +2014,24 @@ class TestCalibrate:
         else:
             assert params["calibration_applycal_steps"] is None
 
-    def test_set_input_parameters_dd_wsclean_predict_leaves_normalization_out(
-        self, calibrate_field, tmp_path, caplog
+    def test_set_input_parameters_dd_wsclean_predict_applies_normalization_to_the_data(
+        self, calibrate_field, tmp_path
     ):
-        """DP3 cannot apply the normalization to the WSClean model columns."""
+        """DP3 cannot scale the WSClean model columns, so it divides the data instead."""
         calibrate_field.use_wsclean_predict = True
         calibrate_field.apply_normalizations = True
-        calibrate_field.normalize_h5parm = str(tmp_path / "normalize.h5parm")
+        normalize_h5parm = tmp_path / "normalize.h5parm"
+        normalize_h5parm.touch()
+        calibrate_field.normalize_h5parm = str(normalize_h5parm)
 
         calibrate_dd = Calibrate("dd", field=calibrate_field, index=1)
-        with caplog.at_level("WARNING"):
-            calibrate_dd.set_input_parameters()
+        calibrate_dd.set_input_parameters()
         params = calibrate_dd.input_parms
 
-        assert params["applycal_steps"] is None
+        assert params["applycal_steps"] == "[datanormalization]"
         assert params["calibration_applycal_steps"] is None
-        assert "applycal" not in parse_dp3(params["dp3_steps"])
-        assert "Flux-scale normalization is not applied" in caplog.text
+        assert params["normalize_h5parm"]["path"] == str(normalize_h5parm)
+        assert parse_dp3(params["dp3_steps"])[0] == "applycal"
 
     @pytest.mark.parametrize(
         "diagonal_flag, expected_mode",

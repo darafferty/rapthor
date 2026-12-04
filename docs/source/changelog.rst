@@ -96,6 +96,14 @@ This release includes the following changes:
       model images at their own resolution. It resampled them to the resolution
       of the longest baseline when their cells were smaller than needed, which
       changed the model by up to 1%.
+    - With :term:`use_wsclean_predict`, the flux-scale normalization is now
+      used in the calibration solves. DP3 cannot scale the model columns that
+      WSClean predicts, so the data are divided by the normalization instead,
+      and their weights are multiplied by its square. The solves fit the same
+      weighted residuals as with a scaled model; only the frequency smoothing of
+      the solutions weights the channels slightly differently. Earlier
+      development versions left the normalization out, so the slow-gain
+      amplitudes absorbed it.
 
 
 Version 3.0 (unreleased)
@@ -156,8 +164,7 @@ This release includes the following changes:
     - ``field-solutions.h5`` now always holds the slow-gain amplitudes when
       the ``slow_gains`` solve is done.
     - The flux-scale normalization is now applied to the model used in the
-      slow-gain solve. With :term:`use_wsclean_predict`, DP3 cannot apply the
-      normalization to the model and Rapthor logs a warning.
+      slow-gain solve.
     - The prediction before a direction-independent solve can now apply
       a flux-scale normalization when no other solutions are applied.
     - Ensured that for :term:`dde_method` = ``single``, the direction-dependent
