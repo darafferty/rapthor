@@ -127,12 +127,20 @@ def sky(test_ms_info, tmp_path_factory):
 def predict_model(test_ms, test_ms_info, sky, tmp_path):
     """Return a function that predicts the summed model of one prediction path."""
 
-    def predict(path, use_array_beam=False, applied_beam=None, geometry=None, sky_model=None):
+    def predict(
+        path,
+        use_array_beam=False,
+        applied_beam=None,
+        geometry=None,
+        sky_model=None,
+        center=None,
+    ):
         cellsize, imsize = geometry or (CELLSIZE_DEG, [IMAGE_SIZE, IMAGE_SIZE])
         sky_model = sky_model or sky
+        center = center or sky_model["ra_dec"]
         workdir = tmp_path / (
             f"{path}_{use_array_beam}_{applied_beam}_{cellsize * 3600:.4f}_"
-            f"{Path(sky_model['skymodel']).stem}"
+            f"{Path(sky_model['skymodel']).stem}_{center[1]}"
         )
         workdir.mkdir()
         msin = _copy_test_ms(test_ms, workdir, applied_beam)
@@ -167,7 +175,7 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
             "image_predict": {
                 "skymodel": sky_model["skymodel"],
                 "model_image_root": "calibration_model",
-                "model_image_ra_dec": sky_model["ra_dec"],
+                "model_image_ra_dec": center,
                 "model_image_imsize": imsize,
                 "model_image_cellsize": cellsize,
                 "model_image_frequency_bandwidth": [sky_model["frequency"], 1e6],
@@ -361,3 +369,21 @@ def test_prediction_from_sampled_model_image_matches_component_prediction_at_its
 
     tolerance = TOLERANCE if offset_fwhm_arcsec is None else GAUSSIAN_TOLERANCE
     assert _relative_difference(image_based, component) < tolerance
+
+
+@pytest.mark.parametrize("path", ["dp3_image", "wsclean"])
+def test_prediction_places_the_model_image_at_the_phase_centre(predict_model, test_ms_info, path):
+    """Neither DP3 nor WSClean reads the centre of the model image: both place it at the
+    phase centre. A model image drawn 0.05 degrees north of the phase centre therefore
+    gives a model with the sources displaced, so Rapthor centres the model images on the
+    phase centre."""
+    ra, dec = (math.degrees(test_ms_info[key]) for key in ("ra", "dec"))
+    component = predict_model("component", use_array_beam=False)
+
+    shifted = predict_model(
+        path,
+        use_array_beam=False,
+        center=list(lsmtool.utils.format_coordinates(ra, dec + 0.05)),
+    )
+
+    assert _relative_difference(shifted, component) > 1.0
