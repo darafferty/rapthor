@@ -15,6 +15,13 @@ from .utils import (
 # The shared_facet_rw=False case is the default single-loop run, which
 # tests/integration/test_dd_calibration.py checks.
 @pytest.mark.parametrize(
+    "shared_facet_rw",
+    [
+        pytest.param(False, id="shared_facet_rw_false"),
+        pytest.param(True, id="shared_facet_rw_true"),
+    ],
+)
+@pytest.mark.parametrize(
     "generated_parset_path",
     [
         (
