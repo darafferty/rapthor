@@ -234,6 +234,12 @@ This release includes the following changes:
       models with ordinary polynomial spectra, such as those that Rapthor makes
       after the first cycle, keep their own number of terms. The model images
       of screen generation are now drawn at the centre of the band.
+    - With the full beam (:term:`use_array_beam` = ``False``), the beam applied
+      to the input data is now undone whether or not the data are
+      concatenated, so that calibration and prediction do not model the beam
+      on data that are already corrected for it. Earlier versions undid it
+      only in concatenated data. This writes a copy of the data at the start
+      of the run.
 
 
 Version 3.0 (unreleased)
