@@ -271,8 +271,16 @@ task that runs an external command also writes its output to
        ``combine_h5parms`` and ``finalize_solutions`` make the final solution
        table. When the model is predicted from images (see
        :term:`use_image_based_predict` and :term:`use_wsclean_predict`),
-       ``make_predict_region`` and then ``draw_model``, or ``copy_chunk_N``
-       and ``wsclean_predict_chunk_N``, run first.
+       tasks before the solves prepare it. ``make_predict_region`` writes the
+       facet regions and, if the solves use a normalization h5parm,
+       ``adjust_normalization_h5parm`` sets one direction per calibration
+       patch in it. With ``use_image_based_predict``, ``draw_model`` draws
+       the model images that DP3 predicts from. With
+       ``use_wsclean_predict``, ``read_predict_facets`` reads the facet names,
+       ``copy_chunk_N`` copies the data of each chunk, ``plan_model_bands``
+       splits the channels into frequency bands, ``draw_model_M_band_B``
+       draws the model image of each band once, and
+       ``wsclean_predict_chunk_N`` predicts them into the copy.
    * - Predict
      - ``predict_dd_X``, ``predict_di_X``
      - ``dp3_predict_chunk_N`` predicts the model visibilities and

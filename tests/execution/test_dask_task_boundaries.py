@@ -877,6 +877,13 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
             | {"msin": f"/work/calibrate_1/predict_{index}.ms", "ntimes": 0}
         )
     )
+    # The chunks have different channels, so each has its own model
+    models = [
+        {"name": "/work/calibrate_1/model_1", "bands": [{}, {}], "chunks": [0]},
+        {"name": "/work/calibrate_1/model_2", "bands": [{}], "chunks": [1]},
+    ]
+    plan_task = _CapturedTask(lambda index: models)
+    model_draw_task = _CapturedTask(lambda index: file_record(f"/work/model_{index}.fits"))
     wsclean_task = _CapturedTask(lambda index: copy_task.futures[index].result())
     normalization_task = _CapturedTask(lambda index: "/work/calibrate_1/normalize.h5")
     calibrate_task, _, _, _, _, _ = _minimal_calibrate_task_graph(monkeypatch, payload)
@@ -884,6 +891,8 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     monkeypatch.setattr(calibrate_module, "draw_predict_model_task", draw_task)
     monkeypatch.setattr(calibrate_module, "wsclean_predict_facet_info_task", facet_task)
     monkeypatch.setattr(calibrate_module, "copy_chunk_task", copy_task)
+    monkeypatch.setattr(calibrate_module, "plan_wsclean_predict_models_task", plan_task)
+    monkeypatch.setattr(calibrate_module, "draw_wsclean_model_task", model_draw_task)
     monkeypatch.setattr(calibrate_module, "wsclean_predict_chunk_task", wsclean_task)
     monkeypatch.setattr(
         calibrate_module,
@@ -904,9 +913,23 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
         "copy_chunk_2",
     ]
     assert copy_task.submissions[0]["options"]["tags"] == ["dp3"]
+    assert [
+        submission["options"]["task_run_name"] for submission in model_draw_task.submissions
+    ] == ["draw_model_1_band_1", "draw_model_1_band_2", "draw_model_2_band_1"]
+    assert [submission["args"][1:3] for submission in model_draw_task.submissions] == [
+        (models[0], 0),
+        (models[0], 1),
+        (models[1], 0),
+    ]
     assert [submission["options"]["task_run_name"] for submission in wsclean_task.submissions] == [
         "wsclean_predict_chunk_1",
         "wsclean_predict_chunk_2",
+    ]
+    # Each chunk is predicted from the bands of its own model, once they are drawn
+    assert [submission["args"][4] for submission in wsclean_task.submissions] == models
+    assert [submission["kwargs"]["wait_for"] for submission in wsclean_task.submissions] == [
+        model_draw_task.futures[:2],
+        model_draw_task.futures[2:],
     ]
     assert draw_task.submissions == []
     assert normalization_task.submissions == []
@@ -921,6 +944,8 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     _assert_worker_submission_is_serializable(region_task.submissions[0], config)
     _assert_worker_submission_is_serializable(facet_task.submissions[0], config)
     _assert_worker_submission_is_serializable(copy_task.submissions[0], config)
+    _assert_worker_submission_is_serializable(plan_task.submissions[0], config)
+    _assert_worker_submission_is_serializable(model_draw_task.submissions[0], config)
     _assert_worker_submission_is_serializable(wsclean_task.submissions[0], config)
     assert facet_task.submissions[0]["args"][0] is region_task.futures[0]
     assert facet_task.submissions[0]["args"][1] == payload["pipeline_working_dir"]
