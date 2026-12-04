@@ -50,8 +50,11 @@ which they are run, are:
 
 Concatenate
     Run once, at the start, and only if an epoch was supplied as several
-    Measurement Sets at different frequencies (as output by LINC). The
-    operation is named ``concatenate_1``.
+    Measurement Sets at different frequencies (as output by LINC). When the
+    data are read from a column other than ``DATA`` (see :term:`data_colname`)
+    or the full beam is used (see :term:`use_array_beam`), the Measurement Set
+    of an epoch supplied as one is written in the same way, so that the data
+    of all epochs are read alike. The operation is named ``concatenate_1``.
 
 Initial image
     Run once, and only if :term:`generate_initial_skymodel` is set and the

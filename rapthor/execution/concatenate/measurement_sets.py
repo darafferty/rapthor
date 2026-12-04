@@ -76,16 +76,24 @@ def select_concatenation_command(
     concat_property: str = "frequency",
     overwrite: bool = False,
     use_array_beam: bool = True,
+    copy_single: bool = True,
 ) -> list[str]:
     """
     Validate inputs and choose the external command for Measurement Set concatenation.
 
     Frequency concatenation uses DP3, time concatenation uses TAQL, and a single
-    input Measurement Set is copied to the output path.
+    input Measurement Set is copied to the output path. With ``copy_single`` false,
+    DP3 writes a single input Measurement Set as it writes a frequency
+    concatenation: from ``data_colname`` to DATA, with the array beam undone
+    unless ``use_array_beam`` is set.
     """
     _validate_concat_inputs(msfiles, output_file, concat_property, overwrite)
 
     if len(msfiles) == 1:
+        if not copy_single:
+            return concat_freq_command(
+                msfiles, data_colname, output_file, use_array_beam=use_array_beam
+            )
         return copy_measurement_set_command(msfiles[0], output_file)
     if concat_property.lower() == "frequency":
         return concat_freq_command(
@@ -110,9 +118,13 @@ def concat_freq_command(
     When ``make_dummies`` is true, dummy Measurement Set placeholders are
     inserted into the DP3 input list when frequency gaps are detected.
     """
-    mslist = _frequency_ordered_ms_list(msfiles)
-    if make_dummies:
-        mslist = _insert_dummy_ms_for_frequency_gaps(msfiles, mslist)
+    # A single Measurement Set needs no ordering and has no gaps between files
+    if len(msfiles) > 1:
+        mslist = _frequency_ordered_ms_list(msfiles)
+        if make_dummies:
+            mslist = _insert_dummy_ms_for_frequency_gaps(msfiles, mslist)
+    else:
+        mslist = list(msfiles)
 
     # The data is assumed to be corrected for the element beam at the target direction.
     # Therefore, if the array beam is to be used in calibration, we do not have to do
