@@ -132,7 +132,8 @@ This release includes the following changes:
     - With :term:`use_wsclean_predict`, WSClean now predicts the model only for
       the time range of each calibration chunk, which DP3 copies from the input
       data. Earlier versions copied the whole Measurement Set for every chunk
-      and predicted all of it. WSClean also now divides the model by the beam
+      and predicted all of it. The model image of each frequency band is drawn
+      once, instead of once for every chunk. WSClean also now divides the model by the beam
       applied to the data in :term:`data_colname`, instead of the one applied to
       the ``DATA`` column.
 

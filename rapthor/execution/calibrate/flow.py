@@ -22,7 +22,9 @@ from rapthor.execution.calibrate.prediction import (
     adjust_prediction_normalization_h5parm,
     copy_wsclean_predict_chunk,
     draw_predict_model_images,
+    draw_wsclean_predict_model,
     make_predict_region_file,
+    plan_wsclean_predict_models,
     prediction_intermediate_paths,
     prepare_wsclean_predict_chunk,
     wsclean_predict_facet_info,
@@ -181,27 +183,9 @@ def _prepare_prediction_payload_with_tasks(
     facet_info_future = None
     prepared_chunk_futures = None
     if payload.get("wsclean_predict"):
-        facet_info_future = wsclean_predict_facet_info_task.with_options(
-            **task_run_options("read_predict_facets", tags=["python"])
-        ).submit(region_future, payload["pipeline_working_dir"])
-        copied_chunk_futures = [
-            copy_chunk_task.with_options(
-                **task_run_options("copy_chunk", index + 1, tags=["dp3"])
-            ).submit(payload, chunk, index, execution_config=config)
-            for index, chunk in enumerate(payload["chunks"])
-        ]
-        prepared_chunk_futures = [
-            wsclean_predict_chunk_task.with_options(
-                **task_run_options("wsclean_predict_chunk", index + 1, tags=["wsclean"])
-            ).submit(
-                payload,
-                copied_chunk_future,
-                index,
-                facet_info_future,
-                execution_config=config,
-            )
-            for index, copied_chunk_future in enumerate(copied_chunk_futures)
-        ]
+        facet_info_future, prepared_chunk_futures = _submit_wsclean_prediction(
+            payload, region_future, config
+        )
 
     normalization_future = None
     if payload.get("normalize_h5parm"):
@@ -229,6 +213,58 @@ def _prepare_prediction_payload_with_tasks(
 
     assert_serializable_payload(prepared_payload)
     return prepared_payload
+
+
+def _submit_wsclean_prediction(payload: CalibratePayload, region_future, config: ExecutionConfig):
+    """Submit the tasks that predict the WSClean model columns into a copy of each chunk."""
+    facet_info_future = wsclean_predict_facet_info_task.with_options(
+        **task_run_options("read_predict_facets", tags=["python"])
+    ).submit(region_future, payload["pipeline_working_dir"])
+    copied_chunk_futures = [
+        copy_chunk_task.with_options(
+            **task_run_options("copy_chunk", index + 1, tags=["dp3"])
+        ).submit(payload, chunk, index, execution_config=config)
+        for index, chunk in enumerate(payload["chunks"])
+    ]
+    models = (
+        plan_wsclean_predict_models_task.with_options(
+            **task_run_options("plan_model_bands", tags=["python"])
+        )
+        .submit(payload)
+        .result()
+    )
+    # Each band is drawn once, for all chunks with the channels of its model
+    draw_futures = [
+        [
+            draw_wsclean_model_task.with_options(
+                **task_run_options(
+                    "draw_model", model_index + 1, "band", band_index + 1, tags=["wsclean"]
+                )
+            ).submit(payload, model, band_index, execution_config=config)
+            for band_index in range(len(model["bands"]))
+        ]
+        for model_index, model in enumerate(models)
+    ]
+    chunk_models = {
+        chunk_index: model_index
+        for model_index, model in enumerate(models)
+        for chunk_index in model["chunks"]
+    }
+    prepared_chunk_futures = [
+        wsclean_predict_chunk_task.with_options(
+            **task_run_options("wsclean_predict_chunk", index + 1, tags=["wsclean"])
+        ).submit(
+            payload,
+            copied_chunk_future,
+            index,
+            facet_info_future,
+            models[chunk_models[index]],
+            execution_config=config,
+            wait_for=draw_futures[chunk_models[index]],
+        )
+        for index, copied_chunk_future in enumerate(copied_chunk_futures)
+    ]
+    return facet_info_future, prepared_chunk_futures
 
 
 @task(name="chunk")
@@ -437,12 +473,47 @@ def copy_chunk_task(
     return result
 
 
+@task(name="plan_model_bands")
+def plan_wsclean_predict_models_task(payload: CalibratePayload) -> list[dict]:
+    """Prefect task wrapper for planning the WSClean model images."""
+    assert_serializable_payload(payload)
+    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
+        result = plan_wsclean_predict_models(payload)
+    assert_serializable_payload(result)
+    return result
+
+
+@task(name="draw_model_band")
+def draw_wsclean_model_task(
+    payload: CalibratePayload,
+    model: Mapping[str, object],
+    band_index: int,
+    execution_config: Optional[ExecutionConfig] = None,
+    shell_operation_cls=None,
+) -> dict:
+    """Prefect task wrapper for drawing one band of a WSClean model."""
+    assert_serializable_payload(payload)
+    assert_serializable_payload(model)
+    config = execution_config or ExecutionConfig(task_runner="sync")
+    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
+        result = draw_wsclean_predict_model(
+            payload,
+            model,
+            band_index,
+            config,
+            shell_operation_cls=shell_operation_cls,
+        )
+    assert_serializable_payload(result)
+    return result
+
+
 @task(name="wsclean_predict_chunk")
 def wsclean_predict_chunk_task(
     payload: CalibratePayload,
     chunk: CalibrateChunkPayload,
     chunk_index: int,
     facet_info: Mapping[str, object],
+    model: Mapping[str, object],
     execution_config: Optional[ExecutionConfig] = None,
     shell_operation_cls=None,
 ) -> dict:
@@ -450,6 +521,7 @@ def wsclean_predict_chunk_task(
     assert_serializable_payload(payload)
     assert_serializable_payload(chunk)
     assert_serializable_payload(facet_info)
+    assert_serializable_payload(model)
     config = execution_config or ExecutionConfig(task_runner="sync")
     with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
         result = prepare_wsclean_predict_chunk(
@@ -457,6 +529,7 @@ def wsclean_predict_chunk_task(
             chunk,
             chunk_index,
             facet_info,
+            model,
             config,
             shell_operation_cls=shell_operation_cls,
         )

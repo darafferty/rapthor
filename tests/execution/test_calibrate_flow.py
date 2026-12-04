@@ -187,7 +187,7 @@ def fake_direct_calibrate_helpers(monkeypatch):
         "combine_h5parms": [],
         "make_region_file": [],
         "patch_names_from_region": [],
-        "frequency_chunks_for_ms": [],
+        "channel_frequencies": [],
         "process_gains": [],
     }
 
@@ -268,25 +268,9 @@ def fake_direct_calibrate_helpers(monkeypatch):
         calls["patch_names_from_region"].append(region_file)
         return ["patch1", "patch2"]
 
-    def fake_frequency_chunks_for_ms(
-        msin,
-        fallback_frequency_bandwidth,
-        *,
-        max_bandwidth_hz,
-    ):
-        calls["frequency_chunks_for_ms"].append(
-            {
-                "msin": msin,
-                "fallback_frequency_bandwidth": list(fallback_frequency_bandwidth),
-                "max_bandwidth_hz": max_bandwidth_hz,
-            }
-        )
-        return [
-            {
-                "frequency_bandwidth": [150000000.0, 1000000.0],
-                "channel_range": (0, 4),
-            }
-        ]
+    def fake_measurement_set_channel_frequencies(msin):
+        calls["channel_frequencies"].append(msin)
+        return [149625000.0, 149875000.0, 150125000.0, 150375000.0]
 
     monkeypatch.setattr(
         calibrate_collection,
@@ -316,8 +300,8 @@ def fake_direct_calibrate_helpers(monkeypatch):
     )
     monkeypatch.setattr(
         calibrate_prediction,
-        "_frequency_chunks_for_ms",
-        fake_frequency_chunks_for_ms,
+        "_measurement_set_channel_frequencies",
+        fake_measurement_set_channel_frequencies,
     )
     return calls
 
@@ -3221,26 +3205,26 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
     )
     assert Path(outputs["combined_solutions"]["path"]).is_file()
     assert (tmp_path / "predict_field_facets_ds9.reg").exists() is keep_temporary_files
+    # Both chunks have the same channels, so they share one model, drawn once
+    root = "wsclean_predict_model_1"
+    assert (tmp_path / f"{root}-term-0.fits").exists() is keep_temporary_files
+    model_link = tmp_path / f"{root}-model-fpb.fits"
+    assert (model_link.exists() or model_link.is_symlink()) is keep_temporary_files
     for index in range(2):
-        root = f"wsclean_predict_chunk_{index + 1}_band_1"
-        assert (tmp_path / f"{root}-term-0.fits").exists() is keep_temporary_files
-        model_link = tmp_path / f"{root}-model-fpb.fits"
-        assert (model_link.exists() or model_link.is_symlink()) is keep_temporary_files
         assert (tmp_path / f"wsclean_predict_chunk_{index + 1}.ms").exists() is keep_temporary_files
         assert (tmp_path / f"input_chunk_{index}.ms").is_dir()
     assert fake_direct_calibrate_helpers["patch_names_from_region"] == [
         str(tmp_path / "predict_field_facets_ds9.reg")
     ]
-    assert [
-        call["max_bandwidth_hz"]
-        for call in fake_direct_calibrate_helpers["frequency_chunks_for_ms"]
-    ] == [2000000.0, 2000000.0]
+    assert fake_direct_calibrate_helpers["channel_frequencies"] == [
+        str(tmp_path / f"input_chunk_{index}.ms") for index in range(2)
+    ]
 
     commands = _command_tokens(fake_calibrate_shell_operation_cls)
     assert _command_names(commands) == _calibration_command_names_after_collect_split(
         1,
         1,
-        prefix=["DP3", "DP3", "wsclean", "wsclean", "wsclean", "wsclean", "wsclean", "wsclean"],
+        prefix=["DP3", "DP3", "wsclean", "wsclean", "wsclean", "wsclean", "wsclean"],
     )
     for index, (starttime, ntimes) in enumerate([("50000.0", 10), ("50010.0", 12)]):
         assert commands[index] == [
@@ -3270,7 +3254,7 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
         "-select-facets",
         "patch1",
         "-name",
-        str(tmp_path / "wsclean_predict_chunk_1_band_1"),
+        str(tmp_path / "wsclean_predict_model_1"),
         "-channel-range",
         "0",
         "4",
@@ -3280,7 +3264,7 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
         str(tmp_path / "wsclean_predict_chunk_1.ms"),
     ]
 
-    solve_command = commands[6]
+    solve_command = commands[5]
     assert f"msin={tmp_path / 'wsclean_predict_chunk_1.ms'}" in solve_command
     assert "msin.datacolumn=DATA" in solve_command
     assert not any(token.startswith("msin.starttime=") for token in solve_command)
@@ -3434,10 +3418,9 @@ def test_run_calibrate_flow_retains_intermediates_on_late_failure(
         if payload["image_based_predict"]:
             assert all(Path(path).is_file() for path in payload["image_predict"]["model_images"])
         else:
+            assert (tmp_path / "wsclean_predict_model_1-term-0.fits").is_file()
+            assert (tmp_path / "wsclean_predict_model_1-model-fpb.fits").is_file()
             for index in range(2):
-                root = f"wsclean_predict_chunk_{index + 1}_band_1"
-                assert (tmp_path / f"{root}-term-0.fits").is_file()
-                assert (tmp_path / f"{root}-model-fpb.fits").is_file()
                 assert (tmp_path / f"wsclean_predict_chunk_{index + 1}.ms").is_dir()
 
 
