@@ -3,8 +3,9 @@
 These tests run the production calibration chunk task (``run_calibrate_chunk``)
 with DP3 on the small test Measurement Set, with the data set equal to the
 predicted sky model. They verify where the flux-scale normalization reaches the
-solve model and that the solve leaves its input MS untouched, not the
-scientific quality of the solutions.
+solve model, that later solves start from the model with the solutions of the
+earlier ones applied and that the solve leaves its input MS untouched, not the scientific quality of
+the solutions.
 """
 
 import shutil
@@ -14,8 +15,15 @@ import numpy as np
 import pytest
 from losoto.h5parm import h5parm
 
+from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
 from rapthor.execution.calibrate.solves import run_calibrate_chunk
-from rapthor.operations.calibrate.plan import build_calibration_dp3_steps
+from rapthor.lib.records import directory_record
+from rapthor.operations.calibrate.plan import (
+    build_calibration_dp3_steps,
+    build_calibration_preapply_steps,
+    build_calibration_solve_applycal_steps,
+    build_calibration_solve_plan,
+)
 from tests.conftest import write_scalar_h5parm
 from tests.execution.conftest import TEST_DIRECTION_NAME, TEST_NORMALIZATION, requires_dp3
 
@@ -205,3 +213,241 @@ def test_solves_on_averaged_data_give_one_solution_per_averaged_sample(calibrate
         assert len(soltab.freq) == len(test_ms_info["frequencies"]) / 4
     np.testing.assert_allclose(_solution_values(fast, "phase000"), 0.0, atol=0.02)
     np.testing.assert_allclose(_solution_values(slow, "amplitude000"), 1.0, rtol=1e-4)
+
+
+# Largest station phase (rad) that corrupts the data of the solve-chaining tests.
+INJECTED_PHASE_RANGE = 1.0
+# Offset (rad) of the second model source from the phase centre, in l and m.
+SECOND_SOURCE_OFFSET = 0.01
+
+
+def _point_source_visibilities(uvw, frequencies, offset):
+    """Return unpolarized 1 Jy point-source visibilities, as XX, XY, YX, YY."""
+    wavelengths = 2.99792458e8 / frequencies
+    phase = -2.0 * np.pi * (uvw[:, 0:1] * offset + uvw[:, 1:2] * offset) / wavelengths
+    stokes_i = np.exp(1j * phase).astype(np.complex64)
+    visibilities = np.zeros((*stokes_i.shape, 4), dtype=np.complex64)
+    visibilities[..., 0] = visibilities[..., 3] = stokes_i
+    return visibilities
+
+
+@pytest.fixture(scope="module")
+def model_columns_ms(test_ms, test_ms_info, tmp_path_factory):
+    """Return an MS with model columns and phase-corrupted data.
+
+    The facet_1 and facet_2 columns stand in for the WSClean prediction of two
+    facets. DATA holds their sum corrupted by known station phases, so that a
+    first phase solve recovers the phases and leaves nothing for the later
+    solves to find.
+    """
+    msin = tmp_path_factory.mktemp("model_columns") / "model_columns.ms"
+    shutil.copytree(test_ms, msin)
+    antennas = test_ms_info["antennas"]
+    station_phases = np.random.default_rng(1).uniform(
+        -INJECTED_PHASE_RANGE, INJECTED_PHASE_RANGE, len(antennas)
+    )
+    with pt.table(msin.as_posix(), readonly=False, ack=False) as table:
+        uvw = table.getcol("UVW")
+        frequencies = test_ms_info["frequencies"]
+        models = {
+            "facet_1": _point_source_visibilities(uvw, frequencies, 0.0),
+            "facet_2": _point_source_visibilities(uvw, frequencies, SECOND_SOURCE_OFFSET),
+        }
+        for column, model in models.items():
+            table.addcols(
+                pt.maketabdesc(pt.makearrcoldesc(column, 0j, ndim=2, valuetype="complex"))
+            )
+            table.putcol(column, model)
+        gains = np.exp(
+            1j
+            * (station_phases[test_ms_info["antenna1"]] - station_phases[test_ms_info["antenna2"]])
+        )
+        table.putcol("DATA", gains[:, None, None] * (models["facet_1"] + models["facet_2"]))
+        table.putcol("FLAG", np.zeros_like(table.getcol("FLAG")))
+    return msin.as_posix(), dict(zip(antennas, station_phases))
+
+
+def _relative_solutions(h5parm_path, soltab_name, reference_antenna):
+    """Return solutions per station, relative to a reference station for phases."""
+    with h5parm(h5parm_path) as solutions:
+        soltab = solutions.getSolset("sol000").getSoltab(soltab_name)
+        axes = soltab.getAxesNames()
+        values = np.moveaxis(soltab.getValues()[0], axes.index("ant"), 0)
+        antennas = [str(name) for name in soltab.getAxisValues("ant")]
+    if soltab_name.startswith("phase"):
+        values = np.angle(np.exp(1j * (values - values[antennas.index(reference_antenna)])))
+    return dict(zip(antennas, values))
+
+
+def _calibrate_payload(tmp_path, msin, test_ms_info, mode, solves, **options):
+    """Return a calibration payload made by the production plan and payload builders.
+
+    Every solve covers the whole chunk. ``options`` are ``wsclean_predict``, a
+    ``di_h5parm`` to pre-apply and a ``normalize_h5parm`` to request.
+    """
+    wsclean_predict = options.get("wsclean_predict", False)
+    solve_plan = build_calibration_solve_plan(mode, solves)
+    preapply_steps = build_calibration_preapply_steps(
+        mode,
+        has_di_h5parm=options.get("di_h5parm") is not None,
+        has_fulljones_h5parm=False,
+        apply_amplitudes=False,
+        apply_normalizations=options.get("normalize_h5parm") is not None,
+        use_wsclean_predict=wsclean_predict,
+    )
+    dp3_steps = build_calibration_dp3_steps(
+        0,
+        0,
+        all_channels_regular=True,
+        use_image_based_predict=False,
+        use_wsclean_predict=wsclean_predict,
+        solve_steps=[solve.step for solve in solve_plan],
+        preapply_solutions=bool(preapply_steps),
+    )
+    model_applycal_steps = build_calibration_solve_applycal_steps(preapply_steps)
+    input_parms = {
+        "timechunk_filename": [directory_record(msin)],
+        "starttime": [test_ms_info["starttime"]],
+        "ntimes": [0],
+        "data_colname": "DATA",
+        "modeldatacolumn": None if wsclean_predict else "[MODEL_DATA]",
+        "use_wsclean_predict": wsclean_predict,
+        "dp3_steps": f"[{','.join(dp3_steps)}]",
+        "applycal_steps": f"[{','.join(preapply_steps)}]" if preapply_steps else None,
+        "calibration_applycal_steps": (
+            f"[{','.join(model_applycal_steps)}]" if model_applycal_steps else None
+        ),
+        "applycal_h5parm": options.get("di_h5parm"),
+        "normalize_h5parm": options.get("normalize_h5parm"),
+        "max_threads": 2,
+        "maxiter": 100,
+        "llssolver": "qr",
+        "propagatesolutions": False,
+        "solveralgorithm": "directionsolve",
+        "solverlbfgs_dof": 200.0,
+        "solverlbfgs_iter": 4,
+        "solverlbfgs_minibatches": 1,
+        "stepsize": 0.2,
+        "stepsigma": 0.0,
+        "tolerance": 1e-6,
+        "uvlambdamin": 0.0,
+        "correctfreqsmearing": False,
+        "correcttimesmearing": False,
+        "combined_phase_1_2_h5parm": "combined_phases.h5parm",
+        "combined_h5parms": "combined_solutions.h5parm",
+        "max_normalization_delta": 0.3,
+        "scale_normalization_delta": "False",
+        "phase_center_ra": test_ms_info["ra"],
+        "phase_center_dec": test_ms_info["dec"],
+    }
+    if wsclean_predict:
+        # Only the prediction, which this test does without WSClean, reads these.
+        input_parms.update(
+            {
+                "calibration_skymodel_file": "unused.skymodel",
+                "model_image_root": "calibration_model",
+                "model_image_ra_dec": ["0.0", "0.0"],
+                "model_image_imsize": [64, 64],
+                "model_image_cellsize": 0.01,
+                "model_image_frequency_bandwidth": [1.3e8, 1.0e6],
+                "num_spectral_terms": 1,
+                "ra_mid": 0.0,
+                "dec_mid": 0.0,
+                "facet_region_width_ra": 1.0,
+                "facet_region_width_dec": 1.0,
+                "facet_region_file": "facets.reg",
+            }
+        )
+    for solve in solve_plan:
+        slot = solve.slot
+        input_parms.update(
+            {
+                f"output_solve{slot}_h5parm": solve.output_h5parms(1),
+                f"collected_solve{slot}_h5parm": solve.collected_h5parm,
+                f"solve{slot}_type": solve.solve_type,
+                f"solve{slot}_mode": solve.mode,
+                f"solve{slot}_solution_label": solve.solution_label,
+                f"solve{slot}_medium_index": solve.medium_index,
+                f"solint_solve{slot}_timestep": [0],
+                f"solint_solve{slot}_freqstep": [0],
+            }
+        )
+    return calibrate_payload_from_inputs(mode, input_parms, tmp_path.as_posix())
+
+
+def _run_wsclean_model_solves(model_columns_ms, test_ms_info, tmp_path, **options):
+    """Run fast- and medium-phase solves on the facet model columns.
+
+    Return the phases of the two solves, relative to the first station.
+    """
+    msin, _ = model_columns_ms
+    payload = _calibrate_payload(
+        tmp_path,
+        msin,
+        test_ms_info,
+        "dd",
+        ["fast_phase", "medium_phase"],
+        wsclean_predict=True,
+        **options,
+    )
+    # The flow names the model columns once WSClean has predicted them.
+    payload["modeldatacolumn"] = "[facet_1,facet_2]"
+    records = run_calibrate_chunk(payload, payload["chunks"][0])
+    reference = test_ms_info["antennas"][0]
+    return [
+        _relative_solutions(records[f"solve{slot}"]["path"], "phase000", reference)
+        for slot in (1, 2)
+    ]
+
+
+def _assert_phases_match_the_injected_phases(solved, injected_phases, reference):
+    for antenna, phase in injected_phases.items():
+        expected = np.angle(np.exp(1j * (phase - injected_phases[reference])))
+        np.testing.assert_allclose(solved[antenna], expected, atol=0.01)
+
+
+def test_wsclean_model_solves_start_from_the_model_with_earlier_solutions_applied(
+    model_columns_ms, test_ms_info, tmp_path
+):
+    """A second phase solve on the WSClean path finds no phases left to solve.
+
+    Without solve chaining, the second solve reads the model columns again and
+    recovers the full injected phases a second time.
+    """
+    _, injected_phases = model_columns_ms
+
+    fast, medium = _run_wsclean_model_solves(model_columns_ms, test_ms_info, tmp_path)
+
+    _assert_phases_match_the_injected_phases(fast, injected_phases, test_ms_info["antennas"][0])
+    for phases in medium.values():
+        np.testing.assert_allclose(phases, 0.0, atol=0.01)
+
+
+def test_wsclean_model_solves_run_when_normalization_is_requested(
+    model_columns_ms, test_ms_info, normalization_h5parm, tmp_path
+):
+    """The normalization is left out, as DP3 cannot apply it to the model columns.
+
+    DP3 stops with "Wrong direction name." when the stand-alone applycal step
+    applies the normalization to model data that msin reads from columns.
+    """
+    _, injected_phases = model_columns_ms
+    di_h5parm = write_scalar_h5parm(
+        tmp_path / "di_solutions.h5",
+        test_ms_info["antennas"],
+        directions=[TEST_DIRECTION_NAME],
+        times=test_ms_info["times"],
+        frequencies=test_ms_info["frequencies"],
+    )
+
+    fast, medium = _run_wsclean_model_solves(
+        model_columns_ms,
+        test_ms_info,
+        tmp_path,
+        di_h5parm=di_h5parm,
+        normalize_h5parm=normalization_h5parm,
+    )
+
+    _assert_phases_match_the_injected_phases(fast, injected_phases, test_ms_info["antennas"][0])
+    for phases in medium.values():
+        np.testing.assert_allclose(phases, 0.0, atol=0.01)

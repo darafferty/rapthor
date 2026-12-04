@@ -199,14 +199,15 @@ def calibrate_payload_from_inputs(
             slot_modeldatacolumns = None
             if slot == first_solve_slot:
                 keepmodel = "True"
-                if image_based_predict:
-                    reusemodel = "[predict.*]"
-            else:
-                if image_based_predict:
-                    reusemodel = "[predict.*]"
-                elif wsclean_predict:
-                    slot_modeldatacolumns = modeldatacolumn
-                elif uses_modeldatacolumn and not (mode == "di" and slow_solve_count == 0):
+            # Each solve reuses the model kept, and so corrected, by the solve
+            # before it. With image-based prediction the model is made before
+            # the first solve, which then reuses it as well. The WSClean model
+            # columns are named only once they are predicted, so their reuse
+            # is set when the chunk command is built.
+            if image_based_predict:
+                reusemodel = "[predict.*]"
+            elif slot != first_solve_slot and not wsclean_predict:
+                if uses_modeldatacolumn and not (mode == "di" and slow_solve_count == 0):
                     slot_modeldatacolumns = modeldatacolumn
                 else:
                     reusemodel = f"[solve{first_solve_slot}.*]"
@@ -505,6 +506,15 @@ def _validate_image_predict_inputs(
         # The DP3 averager does not average the extra data columns that hold
         # the WSClean model, so they would no longer match the averaged data.
         raise ValueError("DD WSClean prediction does not support the avg step")
+    applycal_steps = input_parms.get("applycal_steps")
+    if (
+        uses_wsclean_predict
+        and applycal_steps is not None
+        and "normalization" in parse_steps(applycal_steps)
+    ):
+        # DP3 applies the normalization to model buffers named
+        # "<step>.<direction>", which the WSClean model columns are not.
+        raise ValueError("DD WSClean prediction does not support the normalization pre-apply step")
 
     required = [
         "calibration_skymodel_file",

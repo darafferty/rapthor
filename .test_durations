@@ -2,6 +2,7 @@
     "tests/execution/integration/test_calibrate_dp3.py::test_preapply_chain_leaves_the_input_ms_unchanged": 0.6175455580087146,
     "tests/execution/integration/test_calibrate_dp3.py::test_slow_gain_amplitudes_absorb_the_inverse_normalization": 0.6336910529935267,
     "tests/execution/integration/test_calibrate_dp3.py::test_slow_gain_amplitudes_are_unity_without_normalization": 2.1552603960008128,
+    "tests/execution/integration/test_calibrate_dp3.py::test_wsclean_model_solves_start_from_the_model_with_earlier_solutions_applied": 0.61,
     "tests/execution/integration/test_calibrate_prediction_beam.py::test_dp3_image_prediction_applies_the_beam_of_the_component_prediction[array-beam]": 2.931059307004034,
     "tests/execution/integration/test_calibrate_prediction_beam.py::test_dp3_image_prediction_applies_the_beam_of_the_component_prediction[full-beam]": 2.424387666000257,
     "tests/execution/integration/test_calibrate_prediction_beam.py::test_wsclean_prediction_applies_the_full_beam_without_an_applied_beam": 2.8262740799946187,

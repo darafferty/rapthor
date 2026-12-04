@@ -1940,6 +1940,24 @@ class TestCalibrate:
         else:
             assert params["calibration_applycal_steps"] is None
 
+    def test_set_input_parameters_dd_wsclean_predict_leaves_normalization_out(
+        self, calibrate_field, tmp_path, caplog
+    ):
+        """DP3 cannot apply the normalization to the WSClean model columns."""
+        calibrate_field.use_wsclean_predict = True
+        calibrate_field.apply_normalizations = True
+        calibrate_field.normalize_h5parm = str(tmp_path / "normalize.h5parm")
+
+        calibrate_dd = Calibrate("dd", field=calibrate_field, index=1)
+        with caplog.at_level("WARNING"):
+            calibrate_dd.set_input_parameters()
+        params = calibrate_dd.input_parms
+
+        assert params["applycal_steps"] is None
+        assert params["calibration_applycal_steps"] is None
+        assert "applycal" not in parse_dp3(params["dp3_steps"])
+        assert "Flux-scale normalization is not applied" in caplog.text
+
     @pytest.mark.parametrize(
         "diagonal_flag, expected_mode",
         [

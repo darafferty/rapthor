@@ -117,10 +117,11 @@ class Calibrate(FlowOperation):
             self.solve_plan = solve_plan
             has_slow_gain_solve = self._solve_plan_has_slow_gain(solve_plan)
             applycal_inputs = self._build_applycal(field)
-            if self.use_wsclean_predict and applycal_inputs["calibration_applycal_steps"]:
-                # DP3 cannot apply corrections to model data columns, neither in
-                # the stand-alone applycal step nor inside DDECal, so the WSClean
-                # model keeps the normalized flux scale.
+            if self.use_wsclean_predict and getattr(field, "apply_normalizations", False):
+                # DP3 cannot apply the normalization to the WSClean model
+                # columns, neither in the stand-alone applycal step nor inside
+                # DDECal, so the step is left out and the WSClean model keeps
+                # the normalized flux scale.
                 self.log.warning(
                     "Flux-scale normalization is not applied to WSClean-predicted model "
                     "columns; the slow-gain amplitudes will absorb the normalization"
@@ -732,6 +733,7 @@ class Calibrate(FlowOperation):
             apply_amplitudes=getattr(field, "di_apply_amplitudes", False),
             apply_normalizations=getattr(field, "apply_normalizations", False),
             calibration_strategy=getattr(field, "calibration_strategy", None),
+            use_wsclean_predict=self.use_wsclean_predict,
         )
         applycal_steps = f"[{','.join(steps)}]" if steps else None
         solve_steps = build_calibration_solve_applycal_steps(steps)
