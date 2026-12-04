@@ -2415,6 +2415,12 @@ def test_calibrate_payload_from_inputs_builds_dd_screen_slow_payload(tmp_path):
         ),
         (
             "dd",
+            _dd_wsclean_predict_input_parms,
+            {"dp3_steps": "[avg,solve1,solve2,null]"},
+            "DD WSClean prediction does not support the avg step",
+        ),
+        (
+            "dd",
             _dd_image_predict_input_parms,
             {"model_image_imsize": [1024]},
             "model_image_imsize must contain exactly 2 entries",

@@ -486,6 +486,10 @@ def _validate_image_predict_inputs(
         raise ValueError("Image-based prediction is only supported for DD calibration")
     if uses_dp3_image_predict and ("predict" not in steps or "applybeam" not in steps):
         raise ValueError("DD image-based prediction requires predict and applybeam steps")
+    if uses_wsclean_predict and "avg" in steps:
+        # The DP3 averager does not average the extra data columns that hold
+        # the WSClean model, so they would no longer match the averaged data.
+        raise ValueError("DD WSClean prediction does not support the avg step")
 
     required = [
         "calibration_skymodel_file",
