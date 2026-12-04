@@ -3495,6 +3495,52 @@ def test_run_calibrate_flow_retains_intermediates_on_late_failure(
                 assert (tmp_path / f"wsclean_predict_chunk_{index + 1}.ms").is_dir()
 
 
+def test_run_calibrate_flow_reruns_wsclean_prediction_over_retained_intermediates(
+    prefect_server, tmp_path, monkeypatch, fake_calibrate_shell_operation_cls
+):
+    """A rerun after a failed run overwrites the chunk copies and model images that the
+    failed run kept, and removes them once it succeeds."""
+    input_parms = _use_local_timechunk_dirs(_dd_wsclean_predict_input_parms(), tmp_path)
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+    finalize = calibrate_module.finalize_processed_solution_products
+
+    def fail_after_final_outputs(*args, **kwargs):
+        finalize(*args, **kwargs)
+        raise RuntimeError("calibration finalization failed")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(
+            calibrate_module, "finalize_processed_solution_products", fail_after_final_outputs
+        )
+        with pytest.raises(RuntimeError, match="calibration finalization failed"):
+            run_flow_for_test(
+                calibrate_flow,
+                payload,
+                execution_config=ExecutionConfig(task_runner="sync"),
+                shell_operation_cls=fake_calibrate_shell_operation_cls,
+            )
+    retained = [tmp_path / f"wsclean_predict_chunk_{index + 1}.ms" for index in range(2)]
+    retained.append(tmp_path / "wsclean_predict_model_1-term-0.fits")
+    assert all(path.exists() for path in retained)
+
+    run_flow_for_test(
+        calibrate_flow,
+        payload,
+        execution_config=ExecutionConfig(task_runner="sync"),
+        shell_operation_cls=fake_calibrate_shell_operation_cls,
+    )
+
+    copy_commands = [
+        command
+        for command in _command_tokens(fake_calibrate_shell_operation_cls)
+        if command[0] == "DP3" and "steps=[]" in command
+    ]
+    assert len(copy_commands) == 4
+    assert all("msout.overwrite=True" in command for command in copy_commands)
+    assert not any(path.exists() for path in retained)
+    assert all((tmp_path / f"input_chunk_{index}.ms").is_dir() for index in range(2))
+
+
 def test_run_calibrate_flow_fails_when_image_predict_model_is_missing(
     prefect_server, tmp_path, fake_calibrate_shell_operation_cls
 ):
