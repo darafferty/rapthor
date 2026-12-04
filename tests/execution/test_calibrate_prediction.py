@@ -131,6 +131,7 @@ def test_wsclean_prediction_uses_owned_scratch_for_command_and_environment(
             "facet_region_path": "facets.reg",
             "model_image_ra_dec": ["12:00:00.0", "+45.00.00.0"],
             "model_image_frequency_bandwidth": [150_000_000.0, 1_000_000.0],
+            "predict_beam_interval_s": 120.0,
             "model_image_cellsize": 0.001,
             "model_image_imsize": [16, 16],
         },

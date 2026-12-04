@@ -55,7 +55,15 @@ class CalibrateChunkPayload(TypedDict, total=False):
     solint_slow: int
 
 
-class CalibrateImagePredictPayload(TypedDict):
+class _CalibrateImagePredictPathPayload(TypedDict, total=False):
+    """Image-prediction payload keys that only one prediction path sets."""
+
+    # WSClean prediction only. A total=False base stands in for NotRequired, which
+    # the typing module of Python 3.9 and 3.10 lacks
+    predict_beam_interval_s: float
+
+
+class CalibrateImagePredictPayload(_CalibrateImagePredictPathPayload):
     """Serializable payload for calibration image-based prediction setup."""
 
     skymodel: Optional[str]

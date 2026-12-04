@@ -38,6 +38,7 @@
                           'use_included_skymodels': False,
                           'use_image_based_predict': False,
                           'use_wsclean_predict': False,
+                          'wsclean_predict_beam_interval': 120.0,
                           'wsclean_predict_bw': 2000000.0},
  'cluster_specific': {'batch_system': 'single_machine',
                       'container_type': 'docker',

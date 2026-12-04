@@ -16,10 +16,15 @@ from rapthor.execution.payloads import (
     validate_basename,
     validate_required_list,
 )
-from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA, DDECAL_MODEL_APPLYCAL_STEPS
+from rapthor.lib.calibration import (
+    CALIBRATION_SOLVE_METADATA,
+    DDECAL_MODEL_APPLYCAL_STEPS,
+    wsclean_predict_beam_interval,
+)
 from rapthor.lib.records import directory_record_path
 
 DEFAULT_WSCLEAN_PREDICT_BANDWIDTH_HZ = 2.0e6
+DEFAULT_WSCLEAN_PREDICT_BEAM_INTERVAL_S = 120.0
 
 # These are the DP3 step names supported for the standalone applycal that runs
 # before DD solves. `fastphase` applies phase000, `slowgain` applies
@@ -758,7 +763,7 @@ def _image_predict_payload_from_inputs(
         else "facet_region_file"
     )
     region_filename = validate_basename(input_parms.get(region_key), region_key)
-    return {
+    image_predict: CalibrateImagePredictPayload = {
         "skymodel": optional_file_path(
             input_parms.get("calibration_skymodel_file"), "calibration_skymodel_file"
         ),
@@ -796,3 +801,10 @@ def _image_predict_payload_from_inputs(
         "facet_region_file": region_filename,
         "facet_region_path": os.path.join(pipeline_dir, region_filename),
     }
+    if _uses_wsclean_predict(input_parms):
+        image_predict["predict_beam_interval_s"] = wsclean_predict_beam_interval(
+            input_parms.get(
+                "wsclean_predict_beam_interval", DEFAULT_WSCLEAN_PREDICT_BEAM_INTERVAL_S
+            )
+        )
+    return image_predict
