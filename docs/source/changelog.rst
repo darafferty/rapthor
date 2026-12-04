@@ -62,6 +62,9 @@ This release includes the following changes:
       whenever the sectors were not centred on it, for example with
       :term:`grid_center_ra` and :term:`grid_center_dec` or with sectors
       defined by the user.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      calibration facets now cover exactly the model image. They were 20%
+      wider.
     - With :term:`use_image_based_predict` and :term:`use_array_beam` set to
       ``False``, DP3 now applies the full beam to the model predicted from the
       model images. Earlier versions applied only the array factor, so the

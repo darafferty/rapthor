@@ -384,3 +384,50 @@ def test_model_image_geometry_warns_about_a_large_image(tmp_path, caplog):
 
     assert size[0] > calibrate_prediction.MAX_MODEL_IMAGE_SIZE
     assert f"model image is {size[0]} x {size[1]} pixels" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("widths", "uncovered"),
+    [
+        pytest.param(None, False, id="model_image_region_widths"),
+        # A box as wide as the image in the TAN projection misses its edges
+        pytest.param([10.0, 5.0], True, id="image_widths"),
+    ],
+)
+def test_facet_region_covers_the_model_image_up_to_its_edges(tmp_path, widths, uncovered):
+    """The facets cover the 10 by 5 degree model image, drawn in WSClean's SIN
+    projection, without leaving out a pixel and with little to spare."""
+    from astropy.wcs import WCS
+    from shapely.geometry import Polygon, box
+    from shapely.ops import unary_union
+
+    from rapthor.execution.regions import read_facets
+
+    center = (150.0, 60.0)
+    size, cellsize = [1000, 500], 0.01
+    skymodel = tmp_path / "patches.txt"
+    patches = [
+        (name, *lsmtool.utils.format_coordinates(ra, dec))
+        for name, ra, dec in [("a", 142.0, 58.0), ("b", 157.0, 61.5), ("c", 150.0, 60.0)]
+    ]
+    skymodel.write_text(
+        "FORMAT = Name, Type, Patch, Ra, Dec, I\n"
+        + "".join(
+            f" , , {name}, {ra}, {dec}\n{name}_src, POINT, {name}, {ra}, {dec}, 1.0\n"
+            for name, ra, dec in patches
+        )
+    )
+    widths = widths or calibrate_prediction.model_image_region_widths(size, cellsize)
+    facets = read_facets(str(skymodel), *center, *widths)
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---SIN", "DEC--SIN"]
+    wcs.wcs.crval = center
+    wcs.wcs.crpix = [size[0] / 2 + 1, size[1] / 2 + 1]
+    wcs.wcs.cdelt = [-cellsize, cellsize]
+    image = box(-0.5, -0.5, size[0] - 0.5, size[1] - 0.5)
+
+    covered = unary_union([Polygon(wcs.wcs_world2pix(facet.vertices, 0)) for facet in facets])
+
+    assert len(facets) == 3
+    assert (image.difference(covered).area > 0.01) is uncovered
+    assert covered.area < 1.01 * image.area
