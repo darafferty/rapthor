@@ -23,9 +23,11 @@ class FieldStub:
         self.input_data_colname = "CORRECTED_DATA"
         self.ms_filenames = []
         self.scan_count = 0
+        self.scanned_data_colname = None
 
     def scan_observations(self):
         self.scan_count += 1
+        self.scanned_data_colname = self.input_data_colname
 
 
 def _operation_parset(tmp_path, batch_system="single_machine"):
@@ -99,8 +101,10 @@ def test_finalize_updates_field_state_and_marks_done(tmp_path):
         "epoch_1_single.ms",
     ]
     assert field.scan_count == 1
-    # The concatenated data, which later chunks of the input data read, are in DATA
+    # The concatenated data, which later chunks of the input data read, are in DATA.
+    # The scan checks that column, so it is set first
     assert field.data_colname == field.input_data_colname == "DATA"
+    assert field.scanned_data_colname == "DATA"
     assert Path(operation.done_file).is_file()
 
 
