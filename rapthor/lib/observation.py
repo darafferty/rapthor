@@ -10,6 +10,7 @@ import os
 import casacore.tables as pt
 import numpy as np
 from lsmtool.operations_lib import normalize_ra_dec
+from scipy.constants import speed_of_light
 from scipy.special import erf
 
 from rapthor.lib import miscellaneous as misc
@@ -670,6 +671,31 @@ class Observation(object):
             target_maxinterval * timestep_sec,
             self.parameters["image_bda_minchannels"],
         )
+
+    def get_max_uvw_wavelengths(self):
+        """
+        Returns the largest baseline coordinates of the observation
+
+        Returns
+        -------
+        max_uv : float
+            Largest absolute u or v coordinate in wavelengths at the highest channel
+            frequency
+        max_w : float
+            Largest absolute w coordinate in wavelengths at the highest channel
+            frequency
+        """
+        if not hasattr(self, "_max_uvw_m"):
+            # Read once, as it reads the UVW column of all rows in the time range
+            maxima = pt.taql(
+                "SELECT gmax(abs(UVW[0])) AS u, gmax(abs(UVW[1])) AS v, gmax(abs(UVW[2])) AS w "
+                f"FROM {self.ms_filename} "
+                f"WHERE TIME >= {self.starttime} AND TIME <= {self.endtime}"
+            )
+            self._max_uvw_m = [float(maxima.getcell(axis, 0)) for axis in ("u", "v", "w")]
+        wavelength = speed_of_light / self.endfreq
+        max_u, max_v, max_w = self._max_uvw_m
+        return max(max_u, max_v) / wavelength, max_w / wavelength
 
     def get_nearest_freqstep(self, freqstep):
         """
