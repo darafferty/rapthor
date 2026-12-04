@@ -329,21 +329,21 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 #### P02. Port improved WSClean model rendering and reordered-data reuse
 
 - [ ] Adapt `d587eec5` to the current prediction tasks.
-- **Gap:** the branch uses the supplied image geometry and predicts each
-  frequency group/facet separately with `-no-reorder`. Master derives rendering
-  resolution from the sky extent, UVW coordinates and frequency, limits the
-  image size, predicts the full band per facet, and reuses reordered data.
-- **Change:** implement the rendering calculation and bounded fallback in
-  `rapthor/execution/calibrate/prediction.py`; extend command options for
-  `-channels-out`, `-parallel-reordering`, `-save-reordered` and
-  `-reuse-reordered`. Keep reusable scratch alive through all facet consumers,
-  isolate it by chunk, and preserve recovery behavior on failure.
-- **Done when:** single-band, multi-band and single-channel cases cover every
-  requested channel; model visibilities agree within documented tolerances;
-  CPU, memory, scratch and elapsed time are measured. Preserve the migration's
-  correction of WSClean's end-exclusive channel ranges. With `-channels-out`,
-  WSClean reads one `<name>-NNNN-model-fpb.fits` per channel, so
-  `_ensure_wsclean_model_fits` must link the per-channel model images.
+- **Done:** DP3 copies only each chunk's rows to a
+  chunk MS, each band's model image is drawn once per cycle and set of
+  channels, and WSClean predicts each facet over the whole band with
+  `-channels-out`, saving the reordered data for the first facet and reusing
+  them for the others in one worker-local directory. The bands start at
+  WSClean's channel edges, floor(k·n/N). The model equals the per-band
+  `-channel-range` prediction bit for bit
+  (`tests/execution/integration/test_calibrate_wsclean_prediction.py`).
+- **Gap:** the model images still use the supplied image geometry. Master
+  derives the rendering resolution from the sky extent, UVW coordinates and
+  frequency, and limits the image size.
+- **Change:** implement the rendering calculation in
+  `rapthor/execution/calibrate/prediction.py`.
+- **Done when:** model visibilities agree within documented tolerances; CPU,
+  memory, scratch and elapsed time are measured.
 
 #### P03. Accept observations with different station sets
 
@@ -624,11 +624,11 @@ fragment alone does not establish a regression in these cases.
   evaluates its beam in the middle of each 120-s `beam_interval`. For the
   1-minute test MS and a source 1.5 degrees from the phase centre, DDECal's
   beam, evaluated after the last sample, changed the model by up to 3%.
-- [ ] **L04 — WSClean reads the applied beam from `DATA`.** WSClean takes the
-  applied-beam keywords from the `DATA` column even when the solves read
-  another `data_colname`, which is possible when no epoch is concatenated. A
-  later change that writes chunk MSs whose `DATA` is the calibrated column
-  resolves it.
+- [x] **L04 — WSClean reads the applied beam from `DATA`.** Resolved:
+  WSClean predicts into a DP3 copy of each chunk, whose `DATA`
+  column holds the column that the solves read. DP3 writes that column's
+  applied-beam keywords to `DATA` (also `None` when it has none), which
+  `tests/execution/integration/test_calibrate_wsclean_prediction.py` checks.
 
 ### Changes Already Covered or Superseded
 
@@ -784,7 +784,7 @@ profiling shows a useful benefit.
 | Medium | Build requested Stokes cubes independently | Bound simultaneous dense allocations and reads, preserve specification order, and attach catalog dependencies only to the required cube. Compare I/Q/U/V products. |
 | Medium | Run independent diagnostic checks concurrently | Give substantial photometry, astrometry and RMS work distinct outputs and plotting processes, followed by one JSON writer. Preserve offline, empty-catalog and survey-fallback behavior. |
 | Medium | Compare astrometry facets concurrently | Return plain offset/statistics records and retain ordered reduction, query limits, skipped-facet handling and averaging semantics. Cache catalogs where their footprint permits. |
-| Conditional | Render prediction bands concurrently | Keep a single writer per MS. Concurrent predictions require isolated outputs and a deterministic merge; measure the additional memory and scratch costs. |
+| Conditional | Predict the facets of a chunk concurrently | The bands are already drawn concurrently, one task each, and WSClean predicts each facet over all bands in one run. Keep a single writer per MS: concurrent facet predictions require isolated outputs and a deterministic merge; measure the additional memory and scratch costs. |
 | Low | Regrid mosaic sectors concurrently | Use distinct product/sector paths and bound memory and filesystem traffic. Compare multi-sector mosaic products. |
 | Low | Compress independent images or batches | Keep outputs disjoint, preserve compression semantics and measure storage throughput. |
 | Low | Plot slow-gain phase and amplitude concurrently | Establish per-task PNG ownership, use independent plotting processes and preserve safe read access. Compare plots and h5parm products. |
