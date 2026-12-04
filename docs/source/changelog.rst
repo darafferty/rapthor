@@ -47,6 +47,10 @@ This release includes the following changes:
       first cycle, so the outlier sources were left out of the model. The
       model images also keep a pixel beyond the farthest source, which could
       otherwise be left out, also in the first cycle.
+    - Setting :term:`dd_interval_factor` above 1 no longer switches the solver
+      to ``directioniterative``. Direction-dependent solution intervals are not
+      supported yet, so the factor is reset to 1 and the requested
+      :term:`solveralgorithm` is kept.
 
 
 Version 3.0 (unreleased)
