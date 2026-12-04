@@ -120,6 +120,19 @@ class TestObservation:
             "visibilities": 3 * 8 * 28,
         }
 
+    def test_data_summary_counts_only_the_baselines_with_data(self, test_ms, tmp_path):
+        """The baselines of a station removed from the data, but not from the ANTENNA
+        table, are not counted."""
+        filtered_ms = str(tmp_path / "filtered.ms")
+        with pt.table(test_ms, ack=False) as tab:
+            with tab.query("ANTENNA1 != 0 && ANTENNA2 != 0") as selection:
+                selection.copy(filtered_ms, deep=True, valuecopy=True)
+
+        summary = Observation(filtered_ms).data_summary()
+
+        assert summary["baselines"] == 21
+        assert summary["visibilities"] == 6 * 8 * 21
+
     def check_single_timechunk(self, observation, test_ms):
         """Check that the whole observation is calibrated as one time chunk."""
         params = observation.parameters

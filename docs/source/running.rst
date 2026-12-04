@@ -72,9 +72,11 @@ is in progress:
     One line for each calibration, prediction and imaging operation that was
     run, with the amount of data it processed: the number of chunks, and the
     time slots, duration and number of visibilities of each chunk and in total,
-    with the fraction of the observations they make up. Together with the run
-    times in ``logs/commands.jsonl``, it gives the processing time per amount of
-    data, for example to compare runs on different numbers of nodes. The same
+    with the fraction of the observations they make up. The visibilities are
+    counted over the baselines with data in each chunk, so stations removed from
+    the data but not from its ``ANTENNA`` table are not counted. Together with
+    the run times in ``logs/commands.jsonl``, it gives the processing time per
+    amount of data, for example to compare runs on different numbers of nodes. The same
     amount is also given in the main log at the end of each of these operations.
 
 ``logs/diagnostics.txt``
