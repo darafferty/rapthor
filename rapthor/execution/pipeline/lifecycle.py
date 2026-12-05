@@ -31,8 +31,8 @@ def do_final_pass(field, selfcal_steps, final_step):
     Check the processing state to determine whether a final pass is needed.
 
     A final pass is needed when selfcal was not done, when the final strategy step
-    differs from the last selfcal step, or when the final cycle would use other data
-    or the QUV settings require another pass.
+    differs from the last selfcal step, or when the final cycle would use other data,
+    switch to screens (in hybrid mode) or the QUV settings require another pass.
     """
     if not selfcal_steps:
         return True
@@ -45,10 +45,13 @@ def do_final_pass(field, selfcal_steps, final_step):
         return False
 
     if final_step == selfcal_steps[field.cycle_number - 1]:
+        # In hybrid mode, the final cycle switches to screens, so it is not a repeat
+        if field.dde_mode == "hybrid" or field.make_quv_images:
+            return True
         final_plan = _chunk_plan(
             field, [final_step], field.parset["final_data_fraction"], shared=False
         )
-        return not _is_chunked_as_planned(field.observations, final_plan) or field.make_quv_images
+        return not _is_chunked_as_planned(field.observations, final_plan)
 
     return True
 
