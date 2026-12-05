@@ -846,6 +846,49 @@ class TestObservation:
         assert observation.parameters["image_numchannels"] == expected_numchannels
         assert observation.parameters["image_bda_minchannels"] == expected_minchannels
 
+    def set_test_imaging_parameters(self, observation, preapply_dd_solutions, channel_step):
+        observation.set_imaging_parameters(
+            sector_name="sector_1",
+            cellsize_arcsec=3.0,
+            max_peak_smearing=0.1,
+            width_ra=1.2,
+            width_dec=0.8,
+            min_solve_timestep=20.0,
+            min_solve_timestep_short_baselines=60.0,
+            min_solve_freqstep=observation.channelwidth,
+            min_solve_freqstep_short_baselines=observation.channelwidth,
+            preapply_dd_solutions=preapply_dd_solutions,
+            channel_step=channel_step,
+        )
+
+    @pytest.mark.parametrize(
+        "channel_step, expected_first_channel, expected_numchannels",
+        [
+            pytest.param(1, 0, 8, id="all-channels"),
+            pytest.param(2, 0, 4, id="every-second-channel"),
+            pytest.param(4, 1, 2, id="every-fourth-channel"),
+        ],
+    )
+    def test_set_imaging_parameters_thins_the_averaged_channels(
+        self, observation, channel_step, expected_first_channel, expected_numchannels
+    ):
+        """The middle channel of each group (the lower one for an even step) is used."""
+        self.set_test_imaging_parameters(observation, False, channel_step)
+
+        assert observation.parameters["image_freqstep"] == 1
+        assert observation.parameters["image_channel_step"] == channel_step
+        assert observation.parameters["image_first_channel"] == expected_first_channel
+        assert observation.parameters["image_numchannels"] == expected_numchannels
+        # BDA cannot keep more channels than are left
+        assert observation.parameters["image_bda_minchannels"] == expected_numchannels
+
+    def test_set_imaging_parameters_rejects_a_step_that_does_not_divide_the_channels(
+        self, observation
+    ):
+        # With preapplied DD solutions, the 8 channels are averaged into one
+        with pytest.raises(ValueError, match="channel step 2 does not divide the 1 averaged"):
+            self.set_test_imaging_parameters(observation, True, 2)
+
     @pytest.mark.parametrize("time_slots", [6, 29])
     def test_set_imaging_parameters_gives_the_bda_interval_in_seconds(
         self, observation, time_slots
