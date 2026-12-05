@@ -293,6 +293,10 @@ class TestImage:
             image.set_input_parameters()
 
         assert calls == [4] * len(field.imaging_sectors)
+        # A thinned cycle needs a final cycle with all channels
+        assert field.channels_thinned is any(
+            step > 1 for steps in image.input_parms["image_channel_step"] for step in steps
+        )
         assert "The images use one of every" in caplog.text
         assert image.input_parms["image_channel_step"] == [
             sector.get_obs_parameters("image_channel_step") for sector in field.imaging_sectors

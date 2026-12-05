@@ -284,6 +284,14 @@ class Calibrate(FlowOperation):
                 core_antenna_constraint=core_antenna_constraint,
             )
             self._log_channel_step()
+            if any(step > 1 for step in field.get_obs_parameters("calibration_channel_step")):
+                field.channels_thinned = True
+                if "bdaavg" in dp3_steps:
+                    self.log.warning(
+                        "The thinned direction-dependent solves do not use baseline-"
+                        "dependent averaging, so they may be little faster than solves of "
+                        "all channels with it"
+                    )
         elif self.mode == "di":
             solve_plan = self._build_solve_plan()
             self.solve_plan = solve_plan
