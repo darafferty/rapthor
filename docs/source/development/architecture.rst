@@ -272,9 +272,11 @@ task that runs an external command also writes its output to
        table. When the model is predicted from images (see
        :term:`use_image_based_predict` and :term:`use_wsclean_predict`),
        tasks before the solves prepare it. ``make_predict_region`` writes the
-       facet regions. With ``use_image_based_predict``, ``draw_model`` draws
-       the model images that DP3 predicts from. With
-       ``use_wsclean_predict``, ``read_predict_facets`` reads the facet names,
+       facet regions. ``write_draw_skymodel`` writes the copy of the sky model
+       that the model images of both paths are drawn from. With
+       ``use_image_based_predict``, ``draw_model`` draws the model images
+       that DP3 predicts from. With ``use_wsclean_predict``,
+       ``read_predict_facets`` reads the facet names,
        ``copy_chunk_N`` copies the data of each chunk, ``plan_model_bands``
        splits the channels into frequency bands no wider than
        :term:`wsclean_predict_bw`, which can be as narrow as one channel,

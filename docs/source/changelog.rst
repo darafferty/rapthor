@@ -201,6 +201,17 @@ This release includes the following changes:
       positions of the model columns that WSClean predicts, so it started every
       direction from the solutions of the same one, which could make the solves
       of the other directions converge to wrong phases.
+    - With :term:`use_image_based_predict`, a calibration sky model whose
+      sources have different numbers of spectral indices is now predicted
+      correctly. WSClean drew the higher spectral terms of the sources with
+      fewer indices from values beyond the end of their lists, which made the
+      model wrong by many orders of magnitude. Each source is now drawn with
+      its list padded with zeros, and with an explicit ``LogarithmicSI`` value
+      as DP3 reads it: WSClean read a blank value under a default of ``false``
+      in the ``FORMAT`` line, or a value such as ``False``, as true. With
+      :term:`use_wsclean_predict`, the model images are now drawn from the same
+      copy, so such ordinary polynomial spectra are no longer drawn as
+      logarithmic ones either.
 
 
 Version 3.0 (unreleased)

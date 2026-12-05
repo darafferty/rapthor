@@ -40,6 +40,9 @@ WSCLEAN_PREDICT_MODEL_ROOT = "wsclean_predict_model_{model}"
 WSCLEAN_PREDICT_CHUNK_MS = "wsclean_predict_chunk_{chunk}.ms"
 # Holds the reordered data when there is no local scratch directory
 WSCLEAN_PREDICT_CHUNK_TEMP_DIR = "wsclean_predict_chunk_{chunk}_tmp"
+# The copy of the sky model that the model images of both prediction paths are drawn
+# from
+DRAW_MODEL_SKYMODEL = "{root}-skymodel.txt"
 
 
 def prediction_intermediate_paths(payload: Mapping) -> list:
@@ -50,6 +53,7 @@ def prediction_intermediate_paths(payload: Mapping) -> list:
     ):
         return []
     paths = [image_predict["facet_region_path"]]
+    paths.append(_draw_model_skymodel_path(payload, image_predict))
     if payload.get("image_based_predict"):
         paths.extend(payload["predict_images"])
     if payload.get("wsclean_predict"):
@@ -67,12 +71,29 @@ def make_predict_region_file(payload: CalibratePayload) -> dict:
     return _run_make_region_file(_image_predict_payload(payload))
 
 
+def write_draw_model_skymodel(payload: CalibratePayload) -> dict:
+    """Write the copy of the calibration sky model that the model images are drawn from.
+
+    Both prediction paths draw from this copy, so it must be written before any model
+    image is drawn. A rerun writes it again. See ``_write_padded_skymodel``.
+    """
+    image_predict = _image_predict_payload(payload)
+    skymodel = _draw_model_skymodel_path(payload, image_predict)
+    _write_padded_skymodel(
+        str(image_predict["skymodel"]), int(image_predict["num_spectral_terms"]), skymodel
+    )
+    return require_file(skymodel, "Calibration sky model to draw")
+
+
 def draw_predict_model_images(
     payload: CalibratePayload,
     execution_config: ExecutionConfig,
     shell_operation_cls=None,
 ) -> list[dict]:
-    """Draw model images for DP3 image-based calibration prediction."""
+    """Draw model images for DP3 image-based calibration prediction.
+
+    The sky model must have been written by ``write_draw_model_skymodel``.
+    """
     return _run_draw_model(
         payload,
         _image_predict_payload(payload),
@@ -124,7 +145,12 @@ def draw_wsclean_predict_model(
     execution_config: ExecutionConfig,
     shell_operation_cls=None,
 ) -> dict:
-    """Draw the model image of one band of a planned WSClean model."""
+    """Draw the model image of one band of a planned WSClean model.
+
+    The sky model must have been written by ``write_draw_model_skymodel``. Its spectral
+    indices are padded to the terms of the DP3 path, which changes nothing in a single
+    term.
+    """
     image_predict = _image_predict_payload(payload)
     bands = list(model["bands"])
     model_root = _band_model_name(str(model["name"]), band_index, len(bands))
@@ -132,6 +158,7 @@ def draw_wsclean_predict_model(
         _wsclean_draw_model_options(
             payload,
             image_predict,
+            _drawn_skymodel(payload, image_predict),
             model_root=model_root,
             frequency_bandwidth=list(bands[band_index]["frequency_bandwidth"]),
         )
@@ -420,7 +447,8 @@ def _run_draw_model(
     shell_operation_cls=None,
 ) -> list[dict]:
     pipeline_working_dir = str(payload["pipeline_working_dir"])
-    command = build_draw_model_command(_draw_model_options(payload, image_predict))
+    skymodel = _drawn_skymodel(payload, image_predict)
+    command = build_draw_model_command(_draw_model_options(payload, image_predict, skymodel))
     run_external_command(
         command,
         pipeline_working_dir,
@@ -428,6 +456,78 @@ def _run_draw_model(
         shell_operation_cls=shell_operation_cls,
     )
     return [require_file(path, "Calibration model image") for path in image_predict["model_images"]]
+
+
+def _draw_model_skymodel_path(payload: Mapping, image_predict: CalibrateImagePredictPayload) -> str:
+    root = DRAW_MODEL_SKYMODEL.format(root=image_predict["model_image_root"])
+    return os.path.join(str(payload["pipeline_working_dir"]), root)
+
+
+def _drawn_skymodel(payload: Mapping, image_predict: CalibrateImagePredictPayload) -> str:
+    """Return the copy of the sky model that ``write_draw_model_skymodel`` wrote."""
+    skymodel = _draw_model_skymodel_path(payload, image_predict)
+    return require_file(skymodel, "Calibration sky model to draw")["path"]
+
+
+def _write_padded_skymodel(skymodel_file: str, num_terms: int, output_file: str) -> None:
+    """Write a copy of a sky model in which every source has ``num_terms - 1`` spectral
+    indices and an explicit ``LogarithmicSI`` value.
+
+    WSClean's -draw-model reads spectral term k of each source for the image of term k,
+    past the end of the list of a source with fewer terms, which gives arbitrary values.
+    LSMTool writes only the spectral indices of each source, without the zeros that pad
+    the shorter lists, and leaves out a list equal to the default of the FORMAT line,
+    which WSClean does not read. So the zeros are written explicitly, without a default.
+    WSClean also ignores the default of ``LogarithmicSI``, and reads every value but
+    ``false`` as true, so each source is given ``true`` or ``false`` as DP3 reads its
+    value (see ``_logarithmic_spectra``).
+    """
+    import lsmtool
+    from astropy.table import Column
+
+    skymodel = lsmtool.load(skymodel_file)
+    if num_terms > 1:
+        spectral_indices = skymodel.getColValues("SpectralIndex")
+        padded = np.zeros((spectral_indices.shape[0], num_terms - 1))
+        padded[:, : spectral_indices.shape[1]] = spectral_indices
+        skymodel.table.replace_column("SpectralIndex", Column(padded))
+        skymodel.table.meta.pop("SpectralIndex", None)
+    logarithmic = Column(np.where(_logarithmic_spectra(skymodel), "true", "false"))
+    if "LogarithmicSI" in skymodel.table.colnames:
+        skymodel.table.replace_column("LogarithmicSI", logarithmic)
+    else:
+        skymodel.table.add_column(logarithmic, name="LogarithmicSI")
+    skymodel.table.meta.pop("LogarithmicSI", None)
+    skymodel.write(output_file, clobber=True)
+
+
+def _logarithmic_spectra(skymodel) -> np.ndarray:
+    """Return whether the spectral indices of each source of a sky model are logarithmic,
+    as DP3 reads its ``LogarithmicSI`` values.
+
+    DP3 reads a value by its first character, in either case: t, y or 1 for true, and
+    f, n or 0 for false. It reads a blank value as the default of the FORMAT line, or as
+    true without one, and LSMTool fills blank values with that default when it loads the
+    sky model.
+    """
+    default = skymodel.table.meta.get("LogarithmicSI")
+    if "LogarithmicSI" not in skymodel.getColNames():
+        return np.full(len(skymodel), _logarithmic_value(default))
+    values = np.ma.filled(np.ma.asarray(skymodel.getColValues("LogarithmicSI")), "")
+    return np.array([_logarithmic_value(value, default) for value in values], dtype=bool)
+
+
+def _logarithmic_value(value, default=None) -> bool:
+    """Return a ``LogarithmicSI`` value as DP3 reads it (see ``_logarithmic_spectra``)."""
+    text = "" if value is None else str(value).strip().strip("'\"")
+    if not text:
+        return True if default is None else _logarithmic_value(default)
+    first = text[0].lower()
+    if first in "ty1":
+        return True
+    if first in "fn0":
+        return False
+    raise ValueError(f"LogarithmicSI value {value!r} is not a boolean value")
 
 
 def _band_model_name(model_name: str, band_index: int, band_count: int) -> str:
@@ -446,9 +546,10 @@ def _image_predict_payload(payload: CalibratePayload) -> CalibrateImagePredictPa
 def _draw_model_options(
     payload: CalibratePayload,
     image_predict: CalibrateImagePredictPayload,
+    skymodel: str,
 ) -> DrawModelOptions:
     return DrawModelOptions(
-        skymodel=str(image_predict["skymodel"]),
+        skymodel=skymodel,
         num_terms=int(image_predict["num_spectral_terms"]),
         name=str(image_predict["model_image_root"]),
         ra_dec=list(image_predict["model_image_ra_dec"]),
@@ -462,12 +563,13 @@ def _draw_model_options(
 def _wsclean_draw_model_options(
     payload: CalibratePayload,
     image_predict: CalibrateImagePredictPayload,
+    skymodel: str,
     *,
     model_root: str,
     frequency_bandwidth: list[object],
 ) -> DrawModelOptions:
     return DrawModelOptions(
-        skymodel=str(image_predict["skymodel"]),
+        skymodel=skymodel,
         num_terms=1,
         name=model_root,
         ra_dec=list(image_predict["model_image_ra_dec"]),
