@@ -1034,7 +1034,7 @@ def test_selfcal_cycles_chunk_the_whole_observation_for_their_own_solves(
     """On three nodes, 69 samples make three chunks for 30-second phase solves and for
     150-second slow-gain solves, but with different edges (24 and 48 samples, or 30
     and 45). Both cycles use all the data, each in chunks of its own solves, so the
-    slow-gain cycle chunks (and peels) again."""
+    slow-gain cycle chunks again."""
     obs, sample_times = make_chunking_observation(69)
     field.full_observations = [obs]
     field.parset["cluster_specific"]["max_nodes"] = 3
@@ -1058,7 +1058,7 @@ def test_selfcal_cycles_chunk_the_whole_observation_for_their_own_solves(
     observations = field.observations
 
     chunks = samples_in_chunks(sample_times, observations)
-    step = rechunk_observations(field, steps, 1)
+    rechunk_observations(field, steps, 1)
 
     assert [len(chunk) for chunk in chunks] == [24, 24, 21]
     assert [len(chunk) for chunk in samples_in_chunks(sample_times, field.observations)] == [
@@ -1066,7 +1066,6 @@ def test_selfcal_cycles_chunk_the_whole_observation_for_their_own_solves(
         15,
         24,
     ]
-    assert step == {**steps[1], "peel_outliers": True}
 
 
 def test_rechunking_does_not_scan_the_data_for_unchanged_chunks(
@@ -1093,7 +1092,7 @@ def test_rechunking_does_not_scan_the_data_for_unchanged_chunks(
 
     monkeypatch.setattr(Observation, "scan_ms", scan_ms)
 
-    assert rechunk_observations(field, steps, 1) is steps[1]
+    rechunk_observations(field, steps, 1)
     assert field.observations is observations
 
 
@@ -1116,7 +1115,7 @@ def test_rechunking_keeps_a_chunk_whose_first_sample_is_missing(
 
     monkeypatch.setattr(Observation, "scan_ms", scan_ms)
 
-    assert rechunk_observations(field, steps, 1) is steps[1]
+    rechunk_observations(field, steps, 1)
     assert field.observations is observations
 
 
@@ -1135,9 +1134,8 @@ def test_rechunking_keeps_the_chunks_of_a_cycle_without_calibration(
     chunk_observations(field, steps[:1], data_fraction=1.0)
     observations = field.observations
 
-    step = rechunk_observations(field, steps, 1)
+    rechunk_observations(field, steps, 1)
 
-    assert step is steps[-1]
     assert field.observations is observations
     assert len(observations) == 2
 
@@ -1153,8 +1151,8 @@ def test_rechunking_follows_the_chunks_of_the_cycle(
     field, make_chunking_observation, fulljones_timestep_sec, max_nodes, expected_chunk_count
 ):
     """A 60-second solve gives two 6-sample chunks; a 30-second solve gives four
-    3-sample chunks unless the node count limits them to two again. Calibrating steps
-    need not set the peeling flag."""
+    3-sample chunks unless the node count limits them to two again. The steps are
+    not changed."""
     obs, _ = make_chunking_observation(12)
     field.full_observations = [obs]
     field.parset["cluster_specific"]["max_nodes"] = max_nodes
@@ -1162,14 +1160,11 @@ def test_rechunking_follows_the_chunks_of_the_cycle(
     chunk_observations(field, steps[:1], data_fraction=1.0)
     observations = field.observations
 
-    step = rechunk_observations(field, steps, 1)
+    rechunk_observations(field, steps, 1)
 
     assert len(field.observations) == expected_chunk_count
     if expected_chunk_count == len(observations):
         assert field.observations is observations
-        assert step is steps[-1]
-    else:
-        assert step == {**steps[-1], "peel_outliers": False}
     assert "peel_outliers" not in steps[-1]
 
 
@@ -1503,7 +1498,7 @@ def test_selfcal_cycles_use_the_same_data_in_chunks_of_their_own_solves(
     cycle with 2-minute solves splits each range into as many chunks of whole solves as
     fit on the nodes at once: one 30-minute range into three 10-minute chunks on three
     nodes, or five 6-minute chunks on five. Otherwise the cycles share the same chunks.
-    The slow-gain cycle chunks (and peels) the same data again when they differ."""
+    The slow-gain cycle chunks the same data again when they differ."""
     obs, sample_times = make_chunking_observation(120, timepersample=60)
     field.full_observations = [obs]
     field.parset["selfcal_data_minutes"] = selfcal_data_minutes
@@ -1513,7 +1508,7 @@ def test_selfcal_cycles_use_the_same_data_in_chunks_of_their_own_solves(
     chunk_observations(field, steps[:1], shared_steps=steps)
     observations = field.observations
     first_chunks = samples_in_chunks(sample_times, observations)
-    step = rechunk_observations(field, steps, 1)
+    rechunk_observations(field, steps, 1)
     second_chunks = samples_in_chunks(sample_times, field.observations)
 
     assert [len(chunk) for chunk in first_chunks] == first_sizes
@@ -1521,9 +1516,6 @@ def test_selfcal_cycles_use_the_same_data_in_chunks_of_their_own_solves(
     assert sum(first_chunks, []) == sum(second_chunks, [])
     if first_sizes == second_sizes:
         assert field.observations is observations
-        assert step is steps[1]
-    else:
-        assert step == {**steps[1], "peel_outliers": False}
 
 
 def test_selfcal_cycles_share_the_chunks_of_the_intervals_inherited_from_earlier_steps(
@@ -1553,7 +1545,7 @@ def test_selfcal_cycles_share_the_chunks_of_the_intervals_inherited_from_earlier
     field.slow_timestep_sec = 1800
 
     assert [len(chunk) for chunk in samples_in_chunks(sample_times, observations)] == [30] * 3
-    assert rechunk_observations(field, steps, 1) is steps[1]
+    rechunk_observations(field, steps, 1)
     assert field.observations is observations
 
 

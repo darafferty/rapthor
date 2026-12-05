@@ -424,7 +424,6 @@ class RecordingPipelineLifecycle:
                 "step_count": len(steps),
             }
         )
-        return steps[index]
 
     def do_final_pass(self, field, selfcal_steps, final_step):
         field.events.append(
@@ -929,7 +928,7 @@ def test_run_pipeline_repeats_final_cycle_on_the_data_of_the_cycle_before():
 def test_run_pipeline_chunks_each_selfcal_cycle_before_it_starts():
     """The first selfcal cycle is chunked sharing the chunks of all of selfcal.
     Each later cycle is passed to the re-chunk hook before it starts, and runs with
-    the step that the hook returns. The flow leaves the strategy unchanged."""
+    its own step. The flow leaves the strategy unchanged."""
     parset = _pipeline_parset()
     selfcal_steps = [
         _single_step({"dd": ["fast_phase"]}, peel_outliers=True),
@@ -942,15 +941,10 @@ def test_run_pipeline_chunks_each_selfcal_cycle_before_it_starts():
         parset=parset, strategy_steps=strategy_steps, final_pass=False
     )
 
-    def rechunk_and_peel_again(field, steps, index):
-        lifecycle.rechunk_observations(field, steps, index)
-        # Stand in for new chunks of the input data, which are peeled again
-        return {**steps[index], "peel_outliers": True}
-
     field = run_pipeline(
         "input.parset",
         operation_factories=RECORDING_FACTORIES,
-        lifecycle_hooks=replace(lifecycle.hooks(), rechunk_observations=rechunk_and_peel_again),
+        lifecycle_hooks=lifecycle.hooks(),
     )
 
     events = [
@@ -972,7 +966,7 @@ def test_run_pipeline_chunks_each_selfcal_cycle_before_it_starts():
     assert [(event["step_count"], event["shared_step_count"]) for event in chunks] == [(1, 3)]
     rechunks = [event for event in field.events if event["operation"] == "rechunk"]
     assert [event["step_count"] for event in rechunks] == [3, 3]
-    assert field.updates == [(1, 0, True), (2, 0, True), (3, 0, True)]
+    assert field.updates == [(1, 0, True), (2, 0, False), (3, 0, False)]
     assert strategy_steps == original_strategy
 
 

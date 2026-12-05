@@ -4,7 +4,12 @@ import logging
 import math
 import os
 
+from rapthor.execution.concatenate.measurement_sets import select_concatenation_command
+from rapthor.execution.config import ExecutionConfig
+from rapthor.execution.outputs import make_product
 from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA
+from rapthor.lib.observation import Observation
+from rapthor.lib.records import partial_product_path
 from rapthor.lib.strategy import default_calibration_strategy
 
 log = logging.getLogger("rapthor")
@@ -91,11 +96,12 @@ def rechunk_observations(field, steps, index):
 
     Each cycle uses the same data, chosen with the longest solution interval of all
     selfcal cycles, chunked for its own calibration solution intervals (see
-    chunk_observations). The current observations are kept
-    when the chunks do not change, as they may point to data with the outliers
-    peeled, and in a cycle without calibration, which applies the solutions of the
-    cycles before it (and so needs their chunks). New chunks start again from the
-    input data, so the outliers are peeled again if any cycle so far peeled them.
+    chunk_observations). The current observations are kept when the chunks do not
+    change, and in a cycle without calibration, which applies the solutions of the
+    cycles before it (and so needs their chunks). New chunks are cut from the data
+    that the current observations hold: once the outliers are peeled, from the peeled
+    data, so that they are not peeled again and every number of nodes calibrates the
+    same data.
 
     Parameters
     ----------
@@ -105,31 +111,85 @@ def rechunk_observations(field, steps, index):
         The selfcal strategy steps
     index : int
         The index in steps of the step of the cycle to chunk
-
-    Returns
-    -------
-    step : dict
-        The strategy step to run the cycle with. When the observations are chunked
-        again, this is a copy with the peeling flag set (the strategy is unchanged)
     """
     step = steps[index]
     if not step["do_calibrate"]:
-        return step
+        return
 
     plan = _chunk_plan(field, [step], None)
     if _is_chunked_as_planned(field.observations, plan):
-        return step
+        return
 
     _log_chunk_plan(plan)
-    field.update_observations(_chunked_observations(plan))
-    # The peeling flag is only required in imaging cycles
-    peel_outliers = any(
-        earlier_step.get("peel_outliers", False) for earlier_step in steps[: index + 1]
-    )
-    if peel_outliers:
-        # Restore the outliers to the calibration sky model, as in the final cycle
-        field.imaged_sources_only = False
-    return {**step, "peel_outliers": peel_outliers}
+    input_filenames = {obs.ms_filename for obs in field.full_observations}
+    if all(obs.ms_filename in input_filenames for obs in field.observations):
+        field.update_observations(_chunked_observations(plan))
+        return
+
+    ranges = _peeled_ranges(field)
+    field.update_observations([_chunk_of_ranges(ranges, times) for _, times in plan])
+    # The peeled data are written to DATA
+    field.data_colname = "DATA"
+
+
+def _peeled_ranges(field):
+    """
+    Return the Measurement Set, start and end time of each time range of the peeled data.
+
+    The chunks of a range are contiguous. When they are in more than one Measurement
+    Set, they are joined in time into one beside them, from which the new chunks are
+    cut. A range in one Measurement Set (a single chunk, or one joined in an earlier
+    cycle) is used as it is.
+    """
+    ranges = []
+    for obs in sorted(field.observations, key=lambda obs: obs.starttime):
+        if ranges and abs(obs.starttime - ranges[-1][-1].endtime - obs.timepersample) < (
+            obs.timepersample / 2
+        ):
+            ranges[-1].append(obs)
+        else:
+            ranges.append([obs])
+
+    execution_config = ExecutionConfig.from_parset(field.parset)
+    peeled_ranges = []
+    for chunks in ranges:
+        msfiles = list(dict.fromkeys(obs.ms_filename for obs in chunks))
+        ms_filename = msfiles[0]
+        if len(msfiles) > 1:
+            ms_filename = f"{msfiles[0]}_range"
+            pipeline_working_dir = os.path.dirname(ms_filename)
+            command = select_concatenation_command(
+                msfiles,
+                partial_product_path(ms_filename),
+                concat_property="time",
+                overwrite=True,
+            )
+            make_product(
+                ms_filename,
+                command,
+                "Joined peeled MS",
+                pipeline_working_dir,
+                execution_config,
+                directory=True,
+            )
+        # The planned chunk times can be just outside those of their first and last
+        # samples (see Observation.range_times)
+        margin = chunks[0].timepersample / 2
+        peeled_ranges.append(
+            (ms_filename, chunks[0].starttime - margin, chunks[-1].endtime + margin)
+        )
+    return peeled_ranges
+
+
+def _chunk_of_ranges(ranges, times):
+    """Return the chunk with the given name and times, cut from the range that holds it."""
+    name, starttime, endtime = times
+    for ms_filename, range_starttime, range_endtime in ranges:
+        if range_starttime <= starttime and endtime <= range_endtime:
+            chunk = Observation(ms_filename, starttime=starttime, endtime=endtime, name=name)
+            chunk.planned_times = times
+            return chunk
+    raise ValueError(f"The peeled data do not hold the planned chunk {name}")
 
 
 def make_report(field, outfile=None):

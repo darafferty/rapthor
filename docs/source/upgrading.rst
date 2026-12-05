@@ -185,9 +185,9 @@ Chunking of the data
     more nodes. For observations of a few hours or less, self calibration can
     therefore use more data than in version 2, and short observations are used
     whole. A :term:`final_data_fraction` below 1 is rounded in the same way. A
-    cycle whose chunks differ from those of the cycle before it starts again
-    from the input data, and peels the outliers again if an earlier cycle
-    peeled them.
+    cycle whose chunks differ from those of the cycle before it cuts them from
+    the data of that cycle, so outliers that an earlier cycle peeled are not
+    peeled again.
 
     The chunks also hold whole numbers of the longest solution interval of the
     cycle, counted in samples as DP3 counts them, so that only the end of an

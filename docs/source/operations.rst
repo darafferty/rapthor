@@ -77,6 +77,8 @@ Primary products:
         * ``sector_*_predict_skymodel.txt`` - sky models used when multiple imaging sectors are used
     * In ``pipelines/predict_X``, where ``X`` is the cycle number:
         * Temporary measurement sets used for subsequent operations.
+        * ``*_field_range`` - the peeled data of a time range, joined from those of
+          its chunks when a later selfcal cycle splits the range into other chunks.
 
 If a direction-independent solve was done for a given cycle, then a number of further products are created:
     * In ``skymodels/predict_X``, where ``X`` is the cycle number:
