@@ -16,6 +16,7 @@ def _field(parset, cycle_number):
         do_check=False,
         selfcal_state=SimpleNamespace(diverged=False, failed=False),
         make_quv_images=False,
+        channels_thinned=False,
     )
 
 
@@ -31,6 +32,29 @@ def test_do_final_pass_runs_the_narrower_final_cycle_of_the_selfcal_strategy(
     selfcal_steps, final_step = strategy_steps[:-1], strategy_steps[-1]
 
     assert do_final_pass(_field(field.parset, len(selfcal_steps)), selfcal_steps, final_step)
+
+
+@pytest.mark.parametrize(
+    "channels_thinned, expected_warning",
+    [
+        (False, "(with a data fraction of 1.00)"),
+        (True, "selfcal, which used only some of the channels"),
+    ],
+)
+def test_do_final_pass_skips_the_final_cycle_after_diverged_selfcal(
+    field, caplog, channels_thinned, expected_warning
+):
+    field.parset["final_data_fraction"] = 1.0
+    diverged_field = _field(field.parset, 1)
+    diverged_field.channels_thinned = channels_thinned
+    diverged_field.do_check = True
+    diverged_field.selfcal_state.diverged = True
+    step = {"do_calibrate": True}
+
+    with caplog.at_level("WARNING", logger="rapthor"):
+        assert not do_final_pass(diverged_field, [step], dict(step))
+
+    assert expected_warning in caplog.text
 
 
 SelfcalState = namedtuple("SelfcalState", ["converged", "diverged", "failed"])

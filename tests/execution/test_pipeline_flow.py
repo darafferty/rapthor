@@ -56,6 +56,7 @@ class RecordingField:
     apply_screens: bool = False
     num_patches: int = 1
     max_directions: int = 5
+    channel_step: int = 1
     observations: list[object] = field(default_factory=list)
     image_cube_stokes_list: list[str] = field(default_factory=lambda: ["I"])
     parset: dict = field(
@@ -328,6 +329,7 @@ def _pipeline_parset(**updates):
         "ntimes_to_repeat_final_cycle": 0,
         "input_h5parm": "input-solutions.h5",
         "input_skymodel": None,
+        "selfcal_channel_step": 1,
         "imaging_specific": {"skip_final_major_iteration": True},
     }
     parset.update(updates)
@@ -415,6 +417,7 @@ class RecordingPipelineLifecycle:
         field.events.append(
             {
                 "operation": "chunk",
+                "channel_step": field.channel_step,
                 "step_count": len(steps),
                 "shared_step_count": len(shared_steps or steps),
                 "data_fraction": data_fraction,
@@ -1042,6 +1045,79 @@ def test_run_pipeline_lifecycle_runs_initial_selfcal_and_repeated_final_cycles()
         (1, parset["final_data_fraction"]),
     ]
     assert field.events[-1]["operation"] == "report"
+
+
+def test_run_pipeline_thins_the_channels_of_selfcal_but_not_of_the_final_cycle():
+    """The initial sky model and selfcal use the channels that selfcal_channel_step
+    chooses; the final cycles use all channels."""
+    parset = _pipeline_parset(
+        generate_initial_skymodel=True, ntimes_to_repeat_final_cycle=1, selfcal_channel_step=4
+    )
+    lifecycle = RecordingPipelineLifecycle(
+        parset=parset,
+        strategy_steps=[_single_step({"dd": ["fast_phase"]}, peel_outliers=False), _image_step()],
+    )
+
+    field = run_pipeline(
+        "input.parset",
+        operation_factories=RECORDING_FACTORIES,
+        lifecycle_hooks=lifecycle.hooks(),
+    )
+
+    chunks = [event for event in field.events if event["operation"] == "chunk"]
+    assert [(event["data_fraction"], event["channel_step"]) for event in chunks] == [
+        (parset["generate_initial_skymodel_data_fraction"], 4),
+        (None, 4),
+        (parset["final_data_fraction"], 1),
+    ]
+    assert field.channel_step == 1
+
+
+@pytest.mark.parametrize(
+    "record, channel_step",
+    [
+        pytest.param(None, 2, id="no-record"),
+        pytest.param({}, 2, id="option-not-recorded"),
+        pytest.param({"selfcal_channel_step": 2}, 1, id="thinned-before"),
+        pytest.param({"selfcal_channel_step": 2}, 4, id="other-step"),
+    ],
+)
+def test_run_pipeline_refuses_to_resume_with_another_selfcal_channel_step(record, channel_step):
+    """Products of a run with another channel step hold other channels. Runs without a
+    record of the option used all channels."""
+    parset = _pipeline_parset(selfcal_channel_step=channel_step)
+    _finished_operations(parset, "calibrate_1")
+    if record is not None:
+        (Path(parset["dir_working"]) / "pipelines" / "channel_options.json").write_text(
+            json.dumps(record)
+        )
+    lifecycle = RecordingPipelineLifecycle(parset=parset, strategy_steps=[_image_step()])
+
+    with pytest.raises(ValueError, match=r"selfcal_channel_step = .*calibrate_1.*rapthor -r"):
+        run_pipeline(
+            "input.parset",
+            operation_factories=RECORDING_FACTORIES,
+            lifecycle_hooks=lifecycle.hooks(),
+        )
+
+
+@pytest.mark.parametrize("started", [(), ("concatenate_1",)])
+def test_run_pipeline_records_the_selfcal_channel_step_of_a_new_run(started):
+    parset = _pipeline_parset(selfcal_channel_step=2)
+    _finished_operations(parset, *started)
+    lifecycle = RecordingPipelineLifecycle(parset=parset, strategy_steps=[_image_step()])
+
+    run_pipeline(
+        "input.parset", operation_factories=RECORDING_FACTORIES, lifecycle_hooks=lifecycle.hooks()
+    )
+    # A resumed run with the same step is accepted
+    _finished_operations(parset, "image_1")
+    run_pipeline(
+        "input.parset", operation_factories=RECORDING_FACTORIES, lifecycle_hooks=lifecycle.hooks()
+    )
+
+    record = Path(parset["dir_working"]) / "pipelines" / "channel_options.json"
+    assert json.loads(record.read_text()) == {"selfcal_channel_step": 2}
 
 
 def test_run_pipeline_repeats_final_cycle_on_the_data_of_the_cycle_before():

@@ -233,6 +233,7 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
             self.apply_normalizations = False
             self.generate_screens = False
             self.channel_step = 1
+            self.channels_thinned = False
             self.calibration_strategy = {"dd": ["fast_phase", "medium_phase"], "di": ["full_jones"]}
             self._calibration_strategy_defaulted = False
             self.use_wsclean_predict = False
@@ -1192,10 +1193,10 @@ class TestCalibrate:
             pytest.param(2, [2, 2], None, "INFO", "use one of every 2 channels", id="as-requested"),
             pytest.param(
                 4,
-                [2, 4],
+                [2, 2],
                 None,
                 "WARNING",
-                "use one of every 2 or 4 channels instead of one of every 4",
+                "use one of every 2 channels instead of one of every 4",
                 id="fewer-than-requested",
             ),
             pytest.param(
@@ -1232,6 +1233,8 @@ class TestCalibrate:
             calibrate.set_input_parameters()
 
         assert calibrate.input_parms["calibration_channel_step"] == channel_steps
+        # A thinned cycle needs a final cycle with all channels
+        assert calibrate_field.channels_thinned is (max(channel_steps) > 1)
         assert calibrate.input_parms["calibration_first_channel"] == [
             (step - 1) // 2 for step in channel_steps
         ]
@@ -1243,6 +1246,26 @@ class TestCalibrate:
         assert len(messages) == 1
         assert messages[0].levelname == expected_level
         assert expected_message in messages[0].message
+
+    @pytest.mark.parametrize("bda_timebase, expect_warning", [(0, False), (20000, True)])
+    def test_set_input_parameters_dd_warns_that_thinned_solves_do_not_use_bda(
+        self, calibrate_field, caplog, bda_timebase, expect_warning
+    ):
+        """Thinned solves leave out BDA, which may take most of the gain in speed."""
+        obs_parameters = {
+            "calibration_channel_step": [2, 2],
+            "calibration_first_channel": [0, 0],
+            "calibration_channel_spacing": [1e5, 1e5],
+        }
+        calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
+        calibrate_field.channel_step = 2
+        calibrate_field.calibrate_bda_timebase = bda_timebase
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=1)
+        with caplog.at_level("WARNING"):
+            calibrate.set_input_parameters()
+
+        assert ("do not use baseline-dependent averaging" in caplog.text) is expect_warning
 
     def test_set_input_parameters_di_does_not_average(self, calibrate_field):
         """DI solves use predicted model data, which DP3 cannot average."""

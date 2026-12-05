@@ -1,5 +1,6 @@
 """Top-level Prefect flow for Rapthor pipeline orchestration."""
 
+import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +33,10 @@ from rapthor.lib.calibration_memory import check_calibration_memory
 from rapthor.reset import find_operations
 
 log = logging.getLogger("rapthor")
+
+# The file in dir_working/pipelines that records the options of a run that choose
+# its channels
+CHANNEL_OPTIONS_RECORD = "channel_options.json"
 
 
 @dataclass(frozen=True)
@@ -143,6 +148,9 @@ def _run_locked_pipeline(
         log.info("Prefect run tags: %s", ", ".join(config.run_tags))
 
     field = hooks.build_field(parset)
+    _check_channel_options_unchanged(
+        parset["dir_working"], {"selfcal_channel_step": parset["selfcal_channel_step"]}
+    )
     needs_concatenation = needs_concatenate_operation(field)
     if needs_concatenation:
         _check_concatenation_runs_first(parset["dir_working"])
@@ -185,6 +193,8 @@ def _run_locked_pipeline(
         else:
             field.define_full_field_sector(radius=parset["generate_initial_skymodel_radius"])
             log.info("Imaging full field to generate an initial sky model...")
+            # The initial sky model is made from the channels that selfcal uses
+            field.channel_step = parset["selfcal_channel_step"]
             hooks.chunk_observations(field, [], parset["generate_initial_skymodel_data_fraction"])
             _run_required_operation(factories.image_initial, "image_initial", field)
 
@@ -194,7 +204,11 @@ def _run_locked_pipeline(
         # any cycle), so that their images can be compared, and chunk them for each
         # cycle's own solves, so that cycles with shorter solution intervals can be split
         # into more chunks. The first cycle is always chunked, so that
-        # operations change copies of the input observations, not the originals
+        # operations change copies of the input observations, not the originals.
+        # Selfcal may also use only one of every selfcal_channel_step channels,
+        # which the operations record when they do
+        field.channel_step = parset["selfcal_channel_step"]
+        field.channels_thinned = False
         hooks.chunk_observations(field, selfcal_steps[:1], shared_steps=selfcal_steps)
         run_pipeline_steps(
             field,
@@ -205,6 +219,8 @@ def _run_locked_pipeline(
 
     field.do_final = hooks.do_final_pass(field, selfcal_steps, final_step)
     if field.do_final:
+        # The final cycle uses all channels
+        field.channel_step = 1
         for index in range(parset["ntimes_to_repeat_final_cycle"] + 1):
             if selfcal_steps:
                 if index == 0:
@@ -521,6 +537,38 @@ def _check_concatenation_runs_first(working_dir: str) -> None:
             "the input data. To redo the run with it, reset its first operation "
             f"({started[0]}) with 'rapthor -r', or start a new run in a new working "
             "directory."
+        )
+
+
+def _check_channel_options_unchanged(working_dir: str, options: dict[str, int]) -> None:
+    """
+    Refuse to resume a run whose operations used other channel options.
+
+    Their products, such as the data prepared for imaging, hold other channels, and
+    all selfcal cycles must use the same channels to be compared. The options are
+    recorded when no operation other than Concatenate, which uses all channels, has
+    started. An option missing from the record, as in runs started by earlier
+    versions, was 1.
+    """
+    pipelines_dir = Path(working_dir) / "pipelines"
+    record = pipelines_dir / CHANNEL_OPTIONS_RECORD
+    started = [name for name in find_operations(pipelines_dir) if name != "concatenate_1"]
+    if not started:
+        pipelines_dir.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps(options))
+        return
+    recorded = json.loads(record.read_text()) if record.is_file() else {}
+    changed = [
+        f"{name} = {recorded.get(name, 1)} (now {value})"
+        for name, value in options.items()
+        if recorded.get(name, 1) != value
+    ]
+    if changed:
+        raise ValueError(
+            f"Operations have already run in {working_dir} with {', '.join(changed)}. "
+            "Their products hold other channels, so they cannot be reused. To redo the "
+            f"run with the new values, reset its first operation ({started[0]}) with "
+            "'rapthor -r', or start a new run in a new working directory."
         )
 
 

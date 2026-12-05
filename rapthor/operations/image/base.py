@@ -510,11 +510,16 @@ class Image(FlowOperation):
             self.channel_step = self.field.channel_step
         sector_inputs = self._collect_sector_input_values()
         if self.channel_step > 1:
+            channel_steps = [
+                step for steps in sector_inputs["image_channel_step"] for step in steps
+            ]
+            if max(channel_steps) > 1:
+                self.field.channels_thinned = True
             misc.log_channel_steps(
                 self.log,
                 "The images",
                 self.channel_step,
-                [step for steps in sector_inputs["image_channel_step"] for step in steps],
+                channel_steps,
                 "the channel step must divide the channels after averaging and leave at "
                 f"least {MIN_IMAGE_CHANNELS} of them, and only evenly spaced channels are "
                 "thinned",

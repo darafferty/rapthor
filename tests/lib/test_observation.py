@@ -1813,21 +1813,30 @@ def test_selfcal_cycles_share_the_chunks_of_the_intervals_inherited_from_earlier
 
 
 @pytest.mark.parametrize(
-    "num_samples, final_data_fraction, expected",
+    "num_samples, final_data_fraction, channels_thinned, expected",
     [
-        pytest.param(15, 1.0, False, id="same_data"),
-        pytest.param(480, 1.0, True, id="more_data"),
+        pytest.param(15, 1.0, False, False, id="same_data"),
+        pytest.param(480, 1.0, False, True, id="more_data"),
+        pytest.param(15, 1.0, True, True, id="all_channels_after_thinned_selfcal"),
     ],
 )
 def test_final_pass_is_needed_for_different_data(
-    field, make_chunking_observation, num_samples, final_data_fraction, expected
+    field,
+    make_chunking_observation,
+    num_samples,
+    final_data_fraction,
+    channels_thinned,
+    expected,
 ):
     """A final step like the last selfcal step needs a final pass only if it uses other
-    data: all 8 hours rather than 96 minutes (20%), but not a 15-minute observation."""
+    data: all 8 hours rather than 96 minutes (20%), but not a 15-minute observation,
+    or all channels after a selfcal that used only some."""
     obs, _ = make_chunking_observation(num_samples, timepersample=60)
     field.full_observations = [obs]
     field.parset["cluster_specific"]["max_nodes"] = 1
     field.parset["final_data_fraction"] = final_data_fraction
+    # A selfcal_channel_step above 1 that the cycles could not use leaves all channels
+    field.channels_thinned = channels_thinned
     field.cycle_number = 1
     field.do_check = False
     field.make_quv_images = False

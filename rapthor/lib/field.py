@@ -183,6 +183,9 @@ class Field(object):
         # direction-dependent solves and imaging use one of every channel_step
         # channels (set by the pipeline when it chooses the data)
         self.channel_step = 1
+        # Whether the operations of the selfcal cycles used fewer than all channels
+        # (set by the Calibrate and Image operations), which the final cycle then uses
+        self.channels_thinned = False
         self.apply_amplitudes = False
         self.di_apply_amplitudes = False
         self.generate_screens = False
