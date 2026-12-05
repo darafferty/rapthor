@@ -122,6 +122,11 @@ This release includes the following changes:
       phase solve, imaging applied the solutions of one patch to every facet.
       With a single patch, its solutions recorded a placeholder position (RA 0,
       Dec 90).
+    - With :term:`use_wsclean_predict`, the direction-dependent solves no longer
+      start from the solutions of the previous cycle. DP3 does not know the
+      positions of the model columns that WSClean predicts, so it started every
+      direction from the solutions of the same one, which could make the solves
+      of the other directions converge to wrong phases.
 
 
 Version 3.0 (unreleased)

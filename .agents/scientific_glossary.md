@@ -83,7 +83,9 @@ a solve. DI seeds DI, DD seeds DD; reject known future-cycle products.
 DD seeds deliberately need not match the current patch names or direction count:
 DP3 selects the nearest h5parm direction (`GetNearestSource`). This requires
 correct sky positions in the h5parm `source` table, maintained by
-`adjust_h5parm_sources`. Do not extend this exception to applied corrections.
+`adjust_h5parm_sources`, and DP3 must know the positions of its own directions.
+It does not for model data columns, so DD solves are not seeded with
+`use_wsclean_predict`. Do not extend this exception to applied corrections.
 
 The implementation lives in
 [calibration adapters](../rapthor/operations/calibrate/base.py); regression cases
