@@ -120,6 +120,10 @@ use_wsclean_predict = False
 # If using WSClean predict, create separate model images with this bandwidth (Hz).
 wsclean_predict_bw = 2e6
 
+# If using WSClean predict, the interval (s) at which the beam applied to the model
+# is updated (default = 120).
+wsclean_predict_beam_interval = 120.0
+
 # Maximum factor by which the direction-dependent solution intervals can be
 # increased, so that fainter calibrators get longer intervals (default = 1).
 # The maximum factor by which the smoothnessconstraints are increased, such

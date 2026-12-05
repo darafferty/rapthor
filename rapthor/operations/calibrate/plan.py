@@ -234,6 +234,7 @@ def build_calibration_preapply_steps(
     apply_amplitudes: bool,
     apply_normalizations: bool,
     calibration_strategy: Optional[Mapping[str, list[str]]] = None,
+    use_wsclean_predict: bool = False,
 ) -> list[str]:
     """
     Build the ordered DP3 applycal step names used before calibration solves.
@@ -253,8 +254,18 @@ def build_calibration_preapply_steps(
     if mode == "dd" and has_fulljones_h5parm:
         steps.append("fulljones")
 
+    # The normalization step scales the model buffers onto the flux scale of
+    # the data. DP3 finds them by names of the form "<step>.<direction>", which
+    # the WSClean model columns that msin reads do not have. On that path the
+    # data are divided by the normalization instead, and their weights are
+    # multiplied by its square. The normalization is one positive number per
+    # channel, the same for all stations and polarizations, so it commutes with
+    # every gain and the weighted residuals are the same either way. DDECal's
+    # frequency smoothing, however, weights each channel by its summed data
+    # weights, so the smoothed solutions differ slightly where the
+    # normalization changes within the smoothing kernel.
     if apply_normalizations:
-        steps.append("normalization")
+        steps.append("datanormalization" if use_wsclean_predict else "normalization")
 
     return steps
 

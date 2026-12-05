@@ -30,7 +30,6 @@ class CalibrateSolveSlotPayload(TypedDict, total=False):
     antennaconstraint: Optional[object]
     keepmodel: Optional[str]
     reusemodel: Optional[str]
-    modeldatacolumns: str
     datause: object
     initialsolutions_h5parm: Optional[str]
 
@@ -39,6 +38,8 @@ class CalibrateChunkPayload(TypedDict, total=False):
     """Serializable payload for one calibration or screen-generation chunk."""
 
     msin: str
+    # Left out of a chunk copied for WSClean prediction, which the solve reads whole.
+    # Screen generation, which reads the starttime, never uses the copies.
     starttime: str
     ntimes: int
     output_h5parm: str
@@ -55,7 +56,15 @@ class CalibrateChunkPayload(TypedDict, total=False):
     solint_slow: int
 
 
-class CalibrateImagePredictPayload(TypedDict):
+class _CalibrateImagePredictPathPayload(TypedDict, total=False):
+    """Image-prediction payload keys that only one prediction path sets."""
+
+    # WSClean prediction only. A total=False base stands in for NotRequired, which
+    # the typing module of Python 3.9 and 3.10 lacks
+    predict_beam_interval_s: float
+
+
+class CalibrateImagePredictPayload(_CalibrateImagePredictPathPayload):
     """Serializable payload for calibration image-based prediction setup."""
 
     skymodel: Optional[str]

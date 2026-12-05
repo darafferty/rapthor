@@ -14,16 +14,21 @@ from rapthor.execution.calibrate.collection import (
     plot_processed_solve_product,
     process_collected_solve_product,
 )
+from rapthor.execution.calibrate.commands import parse_steps
 from rapthor.execution.calibrate.payloads import (
     CalibrateChunkPayload,
     CalibratePayload,
 )
 from rapthor.execution.calibrate.prediction import (
     adjust_prediction_normalization_h5parm,
+    copy_wsclean_predict_chunk,
     draw_predict_model_images,
+    draw_wsclean_predict_model,
     make_predict_region_file,
+    plan_wsclean_predict_models,
     prediction_intermediate_paths,
     prepare_wsclean_predict_chunk,
+    write_draw_model_skymodel,
     wsclean_predict_facet_info,
 )
 from rapthor.execution.calibrate.solves import run_calibrate_chunk, run_calibrate_screen_chunk
@@ -155,7 +160,7 @@ def _cleanup_calibrate_intermediates(original_payload, payload, result) -> None:
         if original_payload.get(key):
             inputs.append(original_payload[key])
     paths.extend(product["path"] for product in payload.get("combined_h5parms", {}).values())
-    paths.extend(prediction_intermediate_paths(original_payload, payload))
+    paths.extend(prediction_intermediate_paths(payload))
     cleanup_intermediate_outputs(paths, payload["pipeline_working_dir"], result, input_paths=inputs)
 
 
@@ -171,33 +176,26 @@ def _prepare_prediction_payload_with_tasks(
         **task_run_options("make_predict_region", tags=["python"])
     ).submit(payload)
 
+    # The model images of both paths are drawn from this copy of the sky model
+    skymodel_future = write_draw_skymodel_task.with_options(
+        **task_run_options("write_draw_skymodel", tags=["python"])
+    ).submit(payload)
+
     model_images_future = None
     if payload.get("image_based_predict"):
         model_images_future = draw_predict_model_task.with_options(
             **task_run_options("draw_model", tags=["wsclean"])
-        ).submit(payload, execution_config=config)
+        ).submit(payload, execution_config=config, wait_for=[skymodel_future])
 
     facet_info_future = None
     prepared_chunk_futures = None
     if payload.get("wsclean_predict"):
-        facet_info_future = wsclean_predict_facet_info_task.with_options(
-            **task_run_options("read_predict_facets", tags=["python"])
-        ).submit(region_future, payload["pipeline_working_dir"])
-        prepared_chunk_futures = [
-            wsclean_predict_chunk_task.with_options(
-                **task_run_options("wsclean_predict_chunk", index + 1, tags=["wsclean"])
-            ).submit(
-                payload,
-                chunk,
-                index,
-                facet_info_future,
-                execution_config=config,
-            )
-            for index, chunk in enumerate(payload["chunks"])
-        ]
+        facet_info_future, prepared_chunk_futures = _submit_wsclean_prediction(
+            payload, region_future, skymodel_future, config
+        )
 
     normalization_future = None
-    if payload.get("normalize_h5parm"):
+    if payload.get("normalize_h5parm") and _normalizes_model_buffers(payload):
         normalization_future = adjust_prediction_normalization_h5parm_task.with_options(
             **task_run_options("adjust_normalization_h5parm", tags=["python"])
         ).submit(payload)
@@ -214,12 +212,85 @@ def _prepare_prediction_payload_with_tasks(
         facet_info = facet_info_future.result()
         prepared_payload["modeldatacolumn"] = facet_info["modeldatacolumn"]
         prepared_payload["chunks"] = [future.result() for future in prepared_chunk_futures]
+        # The copied chunks hold the data in their DATA column
+        prepared_payload["data_colname"] = "DATA"
 
     if normalization_future is not None:
         prepared_payload["normalize_h5parm"] = normalization_future.result()
 
     assert_serializable_payload(prepared_payload)
     return prepared_payload
+
+
+def _normalizes_model_buffers(payload: CalibratePayload) -> bool:
+    """Return whether the pre-apply scales the predicted model buffers by the normalization.
+
+    That step looks up the direction of each model buffer in the normalization
+    h5parm, so the h5parm is first given one direction per calibration patch.
+    The step that divides the data instead needs the single direction that the
+    normalization has, as DP3 cannot choose among several.
+    """
+    return "normalization" in parse_steps(payload.get("applycal_steps") or "")
+
+
+def _submit_wsclean_prediction(
+    payload: CalibratePayload, region_future, skymodel_future, config: ExecutionConfig
+):
+    """Submit the tasks that predict the WSClean model columns into a copy of each chunk."""
+    facet_info_future = wsclean_predict_facet_info_task.with_options(
+        **task_run_options("read_predict_facets", tags=["python"])
+    ).submit(region_future, payload["pipeline_working_dir"])
+    copied_chunk_futures = [
+        copy_chunk_task.with_options(
+            **task_run_options("copy_chunk", index + 1, tags=["dp3"])
+        ).submit(payload, chunk, index, execution_config=config)
+        for index, chunk in enumerate(payload["chunks"])
+    ]
+    models = (
+        plan_wsclean_predict_models_task.with_options(
+            **task_run_options("plan_model_bands", tags=["python"])
+        )
+        .submit(payload)
+        .result()
+    )
+    # Each band is drawn once, for all chunks with the channels of its model
+    draw_futures = [
+        [
+            draw_wsclean_model_task.with_options(
+                **task_run_options(
+                    "draw_model", model_index + 1, "band", band_index + 1, tags=["wsclean"]
+                )
+            ).submit(
+                payload,
+                model,
+                band_index,
+                execution_config=config,
+                wait_for=[skymodel_future],
+            )
+            for band_index in range(len(model["bands"]))
+        ]
+        for model_index, model in enumerate(models)
+    ]
+    chunk_models = {
+        chunk_index: model_index
+        for model_index, model in enumerate(models)
+        for chunk_index in model["chunks"]
+    }
+    prepared_chunk_futures = [
+        wsclean_predict_chunk_task.with_options(
+            **task_run_options("wsclean_predict_chunk", index + 1, tags=["wsclean"])
+        ).submit(
+            payload,
+            copied_chunk_future,
+            index,
+            facet_info_future,
+            models[chunk_models[index]],
+            execution_config=config,
+            wait_for=draw_futures[chunk_models[index]],
+        )
+        for index, copied_chunk_future in enumerate(copied_chunk_futures)
+    ]
+    return facet_info_future, prepared_chunk_futures
 
 
 @task(name="chunk")
@@ -372,6 +443,16 @@ def make_predict_region_task(payload: CalibratePayload) -> dict:
     return result
 
 
+@task(name="write_draw_skymodel")
+def write_draw_skymodel_task(payload: CalibratePayload) -> dict:
+    """Prefect task wrapper for writing the sky model that the model images are drawn from."""
+    assert_serializable_payload(payload)
+    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
+        result = write_draw_model_skymodel(payload)
+    assert_serializable_payload(result)
+    return result
+
+
 @task(name="draw_model")
 def draw_predict_model_task(
     payload: CalibratePayload,
@@ -404,12 +485,71 @@ def wsclean_predict_facet_info_task(
     return result
 
 
+@task(name="copy_chunk")
+def copy_chunk_task(
+    payload: CalibratePayload,
+    chunk: CalibrateChunkPayload,
+    chunk_index: int,
+    execution_config: Optional[ExecutionConfig] = None,
+    shell_operation_cls=None,
+) -> dict:
+    """Prefect task wrapper for copying one chunk for WSClean prediction."""
+    assert_serializable_payload(payload)
+    assert_serializable_payload(chunk)
+    config = execution_config or ExecutionConfig(task_runner="sync")
+    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
+        result = copy_wsclean_predict_chunk(
+            payload,
+            chunk,
+            chunk_index,
+            config,
+            shell_operation_cls=shell_operation_cls,
+        )
+    assert_serializable_payload(result)
+    return result
+
+
+@task(name="plan_model_bands")
+def plan_wsclean_predict_models_task(payload: CalibratePayload) -> list[dict]:
+    """Prefect task wrapper for planning the WSClean model images."""
+    assert_serializable_payload(payload)
+    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
+        result = plan_wsclean_predict_models(payload)
+    assert_serializable_payload(result)
+    return result
+
+
+@task(name="draw_model_band")
+def draw_wsclean_model_task(
+    payload: CalibratePayload,
+    model: Mapping[str, object],
+    band_index: int,
+    execution_config: Optional[ExecutionConfig] = None,
+    shell_operation_cls=None,
+) -> dict:
+    """Prefect task wrapper for drawing one band of a WSClean model."""
+    assert_serializable_payload(payload)
+    assert_serializable_payload(model)
+    config = execution_config or ExecutionConfig(task_runner="sync")
+    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
+        result = draw_wsclean_predict_model(
+            payload,
+            model,
+            band_index,
+            config,
+            shell_operation_cls=shell_operation_cls,
+        )
+    assert_serializable_payload(result)
+    return result
+
+
 @task(name="wsclean_predict_chunk")
 def wsclean_predict_chunk_task(
     payload: CalibratePayload,
     chunk: CalibrateChunkPayload,
     chunk_index: int,
     facet_info: Mapping[str, object],
+    model: Mapping[str, object],
     execution_config: Optional[ExecutionConfig] = None,
     shell_operation_cls=None,
 ) -> dict:
@@ -417,6 +557,7 @@ def wsclean_predict_chunk_task(
     assert_serializable_payload(payload)
     assert_serializable_payload(chunk)
     assert_serializable_payload(facet_info)
+    assert_serializable_payload(model)
     config = execution_config or ExecutionConfig(task_runner="sync")
     with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
         result = prepare_wsclean_predict_chunk(
@@ -424,6 +565,7 @@ def wsclean_predict_chunk_task(
             chunk,
             chunk_index,
             facet_info,
+            model,
             config,
             shell_operation_cls=shell_operation_cls,
         )

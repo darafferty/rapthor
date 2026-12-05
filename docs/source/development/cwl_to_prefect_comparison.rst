@@ -504,7 +504,8 @@ ancestor.
    * - ``wsclean_predict.py`` †
      - 440
      - ``calibrate/prediction.py``
-     - ``read_predict_facets``, ``wsclean_predict_chunk_N`` (Calibrate)
+     - ``read_predict_facets``, ``copy_chunk_N``, ``wsclean_predict_chunk_N``
+       (Calibrate)
 
 .. _cwl_steps_map:
 
@@ -573,11 +574,11 @@ common ancestor.
    * - ``wsclean_draw_model``
      - WSClean
      - ``build_draw_model_command``
-     - ``draw_model``
+     - ``write_draw_skymodel``, ``draw_model``, ``draw_model_M_band_B``
    * - ``wsclean_predict``, ``wsclean_predict_readpatches`` †
      - ``wsclean_predict.py``
      - ``build_wsclean_predict_command``, ``calibrate/prediction.py``
-     - ``read_predict_facets``, ``wsclean_predict_chunk_N``
+     - ``read_predict_facets``, ``copy_chunk_N``, ``wsclean_predict_chunk_N``
    * - ``predict_model_data``
      - DP3
      - ``predict/commands.py`` (``build_predict_model_data_command``)
@@ -724,8 +725,8 @@ branch, so a plain merge keeps them. Each row names the branch's counterpart.
    * - ``CALIBRATION_STRATEGY.md``
      - ``.agents/scientific_glossary.md`` and :ref:`calibration_strategy_details`
 
-The option ``wsclean_predict_beam_interval`` was also added to ``master`` and
-is not on the branch.
+The option :term:`wsclean_predict_beam_interval` was also added to ``master``
+and has since been ported.
 
 
 Size of the change
@@ -1076,7 +1077,7 @@ Parset options
        ``prefect_fits_preview_clip_percentile``, ``filter_skymodel_ncores``
    * - Added to ``[imaging]``
      - ``model_mosaic_method``
-   * - On ``master`` only
+   * - Ported from ``master``
      - ``wsclean_predict_beam_interval`` (added after the ancestor)
 
 See :ref:`rapthor_parset` for the descriptions and :ref:`upgrading` for the

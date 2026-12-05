@@ -213,7 +213,11 @@ The available options are described below under their respective sections.
         is used in every cycle until a cycle with :term:`do_normalize` replaces it.
         Before imaging, the corrections are applied to the data. During calibration
         and when sources are subtracted, the data are left unchanged and the
-        corrections scale the predicted model to the flux scale of the data instead.
+        corrections scale the predicted model to the flux scale of the data instead,
+        except that with :term:`use_wsclean_predict` the calibration divides the
+        data by them. The file must hold one amplitude per frequency, the same for
+        all stations, with no direction axis, as the normalization done by Rapthor
+        writes it.
 
     facet_layout
         Full path to a text file that defines the facet layout (default = None). This file
@@ -246,6 +250,11 @@ The available options are described below under their respective sections.
 
             The ``hybrid`` mode should be considered experimental.
 
+            IDGCal solves the screens against the calibration sky model at the
+            centre of the band of the data only, so the spectral indices of the
+            sources are ignored, although the model images are still drawn with
+            all their spectral terms, at a cost in memory and time.
+
 
 .. _parset_calibration_options:
 
@@ -262,12 +271,35 @@ The available options are described below under their respective sections.
         Use image-based prediction (default = ``False``)? Image-based prediction can be
         faster than the normal prediction, especially for large sky models.
 
+        The sky model is drawn into a model image whose pixels are small enough for
+        the longest baseline of the data at its highest frequency, whatever the
+        :term:`cellsize_arcsec` of the imaging, and which covers all sources. Its size
+        therefore grows with the longest baseline and the extent of the sky model;
+        Rapthor logs a warning when it exceeds 16384 pixels on a side, or when its
+        spectral terms together exceed 1 GB, as WSClean keeps all of them in memory
+        for each thread that draws them.
+
+        Baseline-dependent averaging is not used in the calibration with this
+        option (see :term:`bda_timebase <bda_timebase (calibration)>`).
+
+        DP3 evaluates the beam once for each calibration patch, at the patch
+        position, whereas prediction from the sky model evaluates it for each source
+        unless :term:`onebeamperpatch` is enabled. The spectrum of each source is
+        represented by a polynomial across the band of the data: an ordinary
+        polynomial spectrum exactly, and a logarithmic spectrum with enough terms
+        (up to 8) to follow a spectral index of -0.8 to within 0.1% across up to two
+        octaves; steeper spectra are followed less closely, to about 0.9% for an
+        index of -2 at 30-80 MHz and 1.6% across two octaves. Each term is one more
+        model image, which WSClean keeps in memory for each thread that draws it and
+        DP3 predicts from, so more terms need more memory and time.
+
         .. note::
 
-            Currently, correction for time and frequency smearing cannot be done
-            when image-based prediction is used. If the averaging of the input data
-            is such that time or frequency smearing is significant within the field
-            of view of interest, then the use of image-based prediction is not
+            Time and frequency smearing cannot be included in the model when this
+            option is used (see :term:`correct_time_frequency_smearing
+            <correct_time_frequency_smearing (calibration)>`). If the averaging of
+            the input data is such that time or frequency smearing is significant
+            within the field of view of interest, then the use of this option is not
             recommended.
 
     use_wsclean_predict
@@ -275,17 +307,64 @@ The available options are described below under their respective sections.
         (default = ``False``)? This is an alternative image-based prediction path for
         large sky models. It is mutually exclusive with :term:`use_image_based_predict`;
         if both are enabled, Rapthor keeps ``use_wsclean_predict`` and disables
-        ``use_image_based_predict``. Direction-independent solutions are still applied
-        to the data before the solves. Note that DP3 cannot apply the flux-scale
-        normalization to model data columns, so with this option the slow-gain
-        amplitudes absorb the normalization instead; Rapthor logs a warning when this
-        happens.
+        ``use_image_based_predict``. The model images have the same pixels and extent
+        as for :term:`use_image_based_predict`, but one is drawn for each band of
+        :term:`wsclean_predict_bw`, with one spectral term. Both paths draw from a copy
+        of the calibration sky model that gives each source an explicit
+        ``LogarithmicSI`` value, as DP3 reads it. Direction-independent solutions are
+        still applied to the data before the solves. DP3 cannot scale the model
+        columns by the flux-scale normalization, so the data are divided by it
+        instead, and their
+        weights are multiplied by its square. Since the normalization is the same for
+        all stations and polarizations, the solves fit the same weighted residuals as
+        when the model is scaled, as with the other prediction methods. The frequency
+        smoothing of the solutions, however, weights each channel by its scaled
+        weights, so the solutions differ slightly where the normalization changes
+        within the smoothing width: by less than 1e-4 for a change of 2% across it.
+        These weights are, if anything, closer to the inverse variance of the
+        solution in each channel, which grows with the square of the model flux on
+        the flux scale of the data.
+        Baseline-dependent averaging is not used in the calibration with this
+        option (see :term:`bda_timebase <bda_timebase (calibration)>`).
+        WSClean applies the full beam, whatever the setting of :term:`use_array_beam`,
+        divided by the beam already applied to the data. It evaluates the beam once for
+        each calibration patch, at the patch position, whereas prediction from the sky
+        model evaluates it for each source unless :term:`onebeamperpatch` is enabled. If
+        :term:`correct_time_frequency_smearing
+        <correct_time_frequency_smearing (calibration)>` is enabled, WSClean includes
+        the time and frequency smearing of the data in the model, also evaluated at
+        the patch position.
+        WSClean predicts each band of :term:`wsclean_predict_bw` from the model at
+        its centre frequency, so the model spectrum is flat within each band: for a
+        spectral index of -0.8 and the default 2 MHz bands, the model is wrong by up
+        to about 0.5% at the band edges at 150 MHz and about 2.7% at 30 MHz, and
+        smaller bands reduce this error.
+
+        The solves do not start from the solutions of the previous cycle, as they
+        do with the other prediction methods. DP3 starts each direction from the
+        earlier solution nearest to it on the sky, but it does not know the
+        positions of the model columns that WSClean predicts, so it would start
+        every direction from the same earlier solution. The solves may therefore
+        need more iterations to converge.
+
+        WSClean predicts into an uncompressed copy of the data of each calibration
+        time chunk, which is kept in :term:`dir_working` and removed when the
+        calibration has finished. Each copy also holds one model column per
+        calibration patch, each as large as the data.
 
     wsclean_predict_bw
         Bandwidth in Hz for each model image drawn during WSClean-based prediction
         (default = ``2e6``). Wide-band data are split into channel groups no wider
-        than this value before model images are drawn and predicted into temporary
-        model-data columns.
+        than this value, and a model image is drawn for each group. WSClean predicts
+        the model of each calibration patch for all groups at once. The model
+        spectrum is flat within each group (see :term:`use_wsclean_predict`), so
+        smaller groups follow the source spectra more closely, at the cost of more
+        model images.
+
+    wsclean_predict_beam_interval
+        Time interval in seconds at which WSClean updates the beam that it applies to
+        the model during WSClean-based prediction (default = ``120``; ``0`` updates it
+        at every time sample; see :term:`use_wsclean_predict`).
 
     llssolver
         The linear least-squares solver to use (one of ``qr``, ``svd``, or ``lsmr``;
@@ -310,13 +389,15 @@ The available options are described below under their respective sections.
         also reduce the quality when the patches are large.
 
     use_array_beam
-        Use the DP3 array-factor beam mode during prediction (default = ``True``)? When
-        disabled, DP3 uses the full beam mode. When only the array beam is used, a small
-        beam error remains in the data, caused by not correcting for the differential
-        element beam. Use of the array beam leads to four times faster predict compared to
-        using the full beam. With the full beam, the beam applied to the input data
-        (for example by LINC) is undone at the start of the run, which writes a copy of
-        the data (see :ref:`structure`).
+        Use the array-factor beam mode when DP3 predicts the calibration model (default =
+        ``True``)? This applies to prediction from the sky model and from model images (see
+        :term:`use_image_based_predict`). When disabled, DP3 uses the full beam mode. When
+        only the array beam is used, a small beam error remains in the data, caused by not
+        correcting for the differential element beam. DP3 predicts about four times faster
+        with the array beam than with the full beam. Prediction with WSClean (see
+        :term:`use_wsclean_predict`) always uses the full beam. With the full
+        beam, the beam applied to the input data (for example by LINC) is undone at the
+        start of the run, which writes a copy of the data (see :ref:`structure`).
 
     parallelbaselines
         Parallelize model calculation over baselines, instead of parallelizing over
@@ -489,6 +570,20 @@ The available options are described below under their respective sections.
         activating this option may improve the speed of the solve and lower the memory
         usage during solving.
 
+        .. note::
+
+            DP3 builds without commit 0c894f84 ("Allow initial solutions in
+            ddecal when BDA is enabled", December 2026), including DP3 6.6,
+            ignore the initial solutions of a solve whenever BDA is used, which
+            is the default. The solves then do not start from the solutions of
+            the earlier cycles.
+
+            BDA is switched off during calibration when
+            :term:`use_image_based_predict` or :term:`use_wsclean_predict` is
+            enabled, and a warning is logged. It stays off for these options
+            until it has been tested with a DP3 build that keeps the initial
+            solutions.
+
     bda_frequencybase (calibration)
         Maximum baseline used in baseline-dependent frequency averaging (BDA) during the
         calibration, in m (default = 5000). A value of 0 will disable the averaging.
@@ -544,7 +639,8 @@ The available options are described below under their respective sections.
         data. If :term:`correct_time_frequency_smearing
         <correct_time_frequency_smearing (calibration)>` is enabled, the model
         visibilities predicted from the sky model include the smearing caused by
-        the averaging. Image-based prediction does not correct for smearing.
+        the averaging. Prediction from model images with
+        :term:`use_image_based_predict` does not include the smearing.
 
         .. note::
 
@@ -1150,6 +1246,11 @@ for how these options are used.
         If this parameter is not set, WSClean writes its temporary files to
         :term:`dir_working`, and the other commands use the default temporary
         directory of the node.
+
+        With :term:`use_wsclean_predict`, WSClean keeps the reordered data of a
+        calibration time chunk here while it predicts the model of each
+        calibration patch, which needs space for about one copy of the data of
+        the chunk.
 
         When Rapthor is run on a single machine, the Dask workers that it
         starts also use this directory for their own temporary data. If you

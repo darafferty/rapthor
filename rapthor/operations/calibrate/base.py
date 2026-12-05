@@ -6,11 +6,15 @@ import os
 import shutil
 
 import lsmtool
-import numpy as np
 
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
 from rapthor.execution.calibrate.flow import calibrate_flow
-from rapthor.execution.calibrate.prediction import covering_image_size
+from rapthor.execution.calibrate.prediction import (
+    model_image_frequency_bandwidth,
+    model_image_geometry,
+    model_image_region_widths,
+    model_image_spectral_terms,
+)
 from rapthor.lib import miscellaneous as misc
 from rapthor.lib.records import DirectoryRecord, FileRecord
 from rapthor.operations.calibrate.plan import (
@@ -50,8 +54,9 @@ class Calibrate(FlowOperation):
 
         # Add DD-specific parameters only when needed
         if self.mode == "dd":
-            # Set whether image-based prediction is used. Note that generation
-            # of screens (IDGCal) requires image-based prediction.
+            # Set which image-based prediction path is used. Screen generation
+            # (IDGCal) needs the model images that the DP3 path draws, so it
+            # selects the DP3 path instead of the WSClean path.
             self.use_image_based_predict = (
                 self.field.generate_screens or self.field.use_image_based_predict
             )
@@ -99,15 +104,26 @@ class Calibrate(FlowOperation):
             # --- Sky model configuration ---
             # Define the input sky model
             num_spectral_terms = misc.get_max_spectral_terms(calibration_skymodel_file)
-            (
-                model_image_frequency_bandwidth,
-                model_image_ra_dec,
-                model_image_imsize,
-                model_image_cellsize,
-            ) = self._get_model_image_parameters()
-            model_image_frequency_bandwidth = list(model_image_frequency_bandwidth)
-            model_image_ra_dec = [str(value) for value in model_image_ra_dec]
-            model_image_imsize = [int(value) for value in model_image_imsize]
+            model_image_frequency_bandwidth = model_image_ra_dec = model_image_imsize = None
+            model_image_cellsize = None
+            facet_region_widths = [None, None]
+            # Only the two image-based prediction paths, one of which screen generation
+            # also uses, draw model images, and their geometry reads all baseline
+            # coordinates of the data
+            if self.use_image_based_predict or self.use_wsclean_predict:
+                (
+                    model_image_frequency_bandwidth,
+                    model_image_ra_dec,
+                    model_image_imsize,
+                    model_image_cellsize,
+                    num_spectral_terms,
+                ) = self._get_model_image_parameters()
+                model_image_frequency_bandwidth = list(model_image_frequency_bandwidth)
+                model_image_ra_dec = [str(value) for value in model_image_ra_dec]
+                model_image_imsize = [int(value) for value in model_image_imsize]
+                facet_region_widths = model_image_region_widths(
+                    model_image_imsize, model_image_cellsize
+                )  # deg
 
             core_stations = self._get_core_stations()
             core_antenna_constraint = f"[[{','.join(core_stations)}]]" if core_stations else "[]"
@@ -117,14 +133,6 @@ class Calibrate(FlowOperation):
             self.solve_plan = solve_plan
             has_slow_gain_solve = self._solve_plan_has_slow_gain(solve_plan)
             applycal_inputs = self._build_applycal(field)
-            if self.use_wsclean_predict and applycal_inputs["calibration_applycal_steps"]:
-                # DP3 cannot apply corrections to model data columns, neither in
-                # the stand-alone applycal step nor inside DDECal, so the WSClean
-                # model keeps the normalized flux scale.
-                self.log.warning(
-                    "Flux-scale normalization is not applied to WSClean-predicted model "
-                    "columns; the slow-gain amplitudes will absorb the normalization"
-                )
 
             # --- DP3 pipeline steps ---
             dp3_steps = self._build_dp3_steps(
@@ -186,17 +194,16 @@ class Calibrate(FlowOperation):
                 "model_image_cellsize": model_image_cellsize,
                 "model_image_frequency_bandwidth": model_image_frequency_bandwidth,
                 "wsclean_predict_bw": field.wsclean_predict_bw,
+                "wsclean_predict_beam_interval": field.wsclean_predict_beam_interval,
                 "num_spectral_terms": num_spectral_terms,
-                # Geometry / field setup
+                # Geometry / field setup. The facets cover the model image, which is
+                # centered on the phase center.
                 "ra_mid": field.ra,
                 "dec_mid": field.dec,
                 "phase_center_ra": field.ra,
                 "phase_center_dec": field.dec,
-                "facet_region_width_ra": (
-                    facet_region_width := max(model_image_imsize) * model_image_cellsize * 1.2
-                    # deg
-                ),
-                "facet_region_width_dec": facet_region_width,
+                "facet_region_width_ra": facet_region_widths[0],
+                "facet_region_width_dec": facet_region_widths[1],
                 "facet_region_file": "field_facets_ds9.reg",
                 "predict_facet_region_file": "predict_field_facets_ds9.reg",
                 # Smoothness / regularisation constraints
@@ -205,10 +212,8 @@ class Calibrate(FlowOperation):
                 "dp3_steps": f"[{','.join(dp3_steps)}]",
                 # --- Applycal + H5parm inputs ---
                 # Set the DP3 applycal steps and input H5parm files depending on what
-                # solutions need to be applied. Note: applycal steps are needed for
-                # both the case in which applycal is part of the calibration solve step and
-                # the case in which it is a separate step that precedes the calibration step.
-                # The latter is used when image-based predict is done
+                # solutions need to be applied, both for the stand-alone applycal step
+                # and for the solves (see _build_applycal)
                 **applycal_inputs,
                 # Get the averaging steps, used if the DP3 steps include averaging
                 "average_timestep": field.get_obs_parameters("calibration_timestep"),
@@ -486,6 +491,7 @@ class Calibrate(FlowOperation):
         self.input_parms["has_slow_gain_solve"] = self._solve_plan_has_slow_gain(solve_plan)
 
         seen_slow_gain = False
+        unseeded_solves = False
         slot_map = {solve.slot: solve for solve in solve_plan}
         for slot in range(1, 5):
             solve = slot_map.get(slot)
@@ -518,7 +524,14 @@ class Calibrate(FlowOperation):
             self.input_parms[type_key] = solve.solve_type
             self.input_parms[label_key] = solve.solution_label
             self.input_parms[medium_index_key] = solve.medium_index
-            self.input_parms[initial_key] = self._solve_initial_solution_record(solve)
+            initial_record = self._solve_initial_solution_record(solve)
+            if initial_record is not None and self.use_wsclean_predict:
+                # DDECal has no sky position for the model columns that WSClean
+                # predicts, so it would seed every direction from the same
+                # h5parm direction: an unseeded solve is safer
+                unseeded_solves = True
+                initial_record = None
+            self.input_parms[initial_key] = initial_record
             self.input_parms[timestep_key] = field.get_obs_parameters(solve.timestep_key)
             self.input_parms[freqstep_key] = field.get_obs_parameters(solve.freqstep_key)
             self._apply_solve_slot_inputs(
@@ -533,6 +546,13 @@ class Calibrate(FlowOperation):
                 ),
             )
             seen_slow_gain = seen_slow_gain or solve.solve_type == "slow_gains"
+
+        if unseeded_solves:
+            self.log.info(
+                "The calibration solves do not start from earlier solutions, because "
+                "DP3 cannot match the directions of the model predicted by WSClean "
+                "to those of the solutions"
+            )
 
         if self.mode == "di":
             self.input_parms["combined_phase_1_2_h5parm"] = "combined_solve1_solve2_di.h5parm"
@@ -648,9 +668,8 @@ class Calibrate(FlowOperation):
         baseline-dependent averaging are activated (and supported) or not and
         whether solutions are pre-applied. Every chain ends with a "null" step so
         that DP3 never writes the averaged or corrected data back into the input MS.
-
-        TODO: image-based predict doesn't yet work with BDA; once it does,
-        the restriction on this mode should be removed
+        The parset switches BDA off for both image-based prediction methods (see
+        ``Parset``), and the step builder leaves it out for them as well.
         """
 
         all_regular = all(obs.channels_are_regular for obs in self.field.observations)
@@ -731,6 +750,7 @@ class Calibrate(FlowOperation):
             apply_amplitudes=getattr(field, "di_apply_amplitudes", False),
             apply_normalizations=getattr(field, "apply_normalizations", False),
             calibration_strategy=getattr(field, "calibration_strategy", None),
+            use_wsclean_predict=self.use_wsclean_predict,
         )
         applycal_steps = f"[{','.join(steps)}]" if steps else None
         solve_steps = build_calibration_solve_applycal_steps(steps)
@@ -836,59 +856,33 @@ class Calibrate(FlowOperation):
             Size of image as [RA, Dec] in pixels
         cellsize : float
             Size of image cell (pixel) in degrees/pixel
+        num_spectral_terms : int
+            Number of spectral terms of the model images
         """
-        # Set frequency parameters. For the central frequency, we use the reference
-        # frequency of the sky model (i.e., the frequency to which the fluxes are
-        # referenced). For the bandwidth, we use 1 MHz as it is appropriate for images at
-        # LOFAR frequencies, but the exact value is not important since the bandwidth does
-        # not have any effect on the processing done in Rapthor
+        # The model images are drawn for the whole band of the data, about its centre,
+        # so that DP3 evaluates the polynomial that represents each source spectrum only
+        # within the band that WSClean fits it to (see model_image_spectral_terms)
         skymodel = lsmtool.load(self.field.calibration_skymodel_file)
-        if "ReferenceFrequency" in skymodel.getColNames():
-            # Each source can have its own reference frequency, so use the median over all
-            # sources
-            ref_freq = np.median(skymodel.getColValues("ReferenceFrequency"))  # Hz
-        else:
-            ref_freq = skymodel.table.meta["ReferenceFrequency"]  # Hz
-        frequency_bandwidth = [ref_freq, 1e6]  # Hz
+        frequency_bandwidth = model_image_frequency_bandwidth(self.field.observations)  # Hz
+        num_spectral_terms = model_image_spectral_terms(skymodel, frequency_bandwidth)
 
-        # Set the image coordinates, size, and cellsize
-        if self.index == 1:
-            # For initial cycle, assume center is the field center
-            center_coords = [self.field.ra, self.field.dec]
-            if hasattr(self.field, "full_field_sector"):
-                # Sky model generated in initial image step
-                cellsize = self.field.full_field_sector.cellsize_deg  # deg/pixel
-                size = self.field.full_field_sector.imsize  # [xsize, ysize] in pixels
-            else:
-                # Sky model generated externally. Use the cellsize defined for imaging and
-                # analyze the sky model to find its extent
-                cellsize = self.parset["imaging_specific"]["cellsize_arcsec"] / 3600  # deg/pixel
-                size = covering_image_size(skymodel, center_coords, cellsize)  # pixels
-        else:
-            # Sky model generated in previous cycle's imaging step. Use the center and size
-            # of the bounding box of all imaging sectors (note that this bounding box
-            # includes a 20% padding, so it should include all model components, even
-            # those on the very edge of a sector)
-            cellsize = self.parset["imaging_specific"]["cellsize_arcsec"] / 3600  # deg/pixel
-            center_coords = [
-                self.field.sector_bounds_mid_ra,
-                self.field.sector_bounds_mid_dec,
-            ]  # deg
-            # The sky model can also hold sources outside of the imaging sectors (the
-            # outliers, restored when the data are used again from the start, as in the
-            # first final cycle), so widen the image to cover them
-            size = [
-                max(int(bounds_width / cellsize), covering_size)
-                for bounds_width, covering_size in zip(
-                    [self.field.sector_bounds_width_ra, self.field.sector_bounds_width_dec],
-                    covering_image_size(skymodel, center_coords, cellsize),
-                )
-            ]  # pixels
+        # Neither DP3 nor WSClean reads the center of the model image: both place it at
+        # the phase center of the data
+        center_coords = [self.field.ra, self.field.dec]  # deg
+        max_uvw = [obs.get_max_uvw_wavelengths() for obs in self.field.observations]
+        cellsize, size = model_image_geometry(
+            skymodel,
+            center_coords,
+            max(max_uv for max_uv, _ in max_uvw),
+            max(max_w for _, max_w in max_uvw),
+            # The WSClean path draws one term at a time, for each band
+            num_terms=1 if self.use_wsclean_predict else num_spectral_terms,
+        )
 
         # Convert RA and Dec to strings (required by WSClean)
         center_coords = lsmtool.utils.format_coordinates(*center_coords)
 
-        return frequency_bandwidth, center_coords, size, cellsize
+        return frequency_bandwidth, center_coords, size, cellsize, num_spectral_terms
 
     @staticmethod
     def _to_file_record_if_exists(filepath):

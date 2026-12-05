@@ -16,15 +16,23 @@ from rapthor.execution.payloads import (
     validate_basename,
     validate_required_list,
 )
-from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA, DDECAL_MODEL_APPLYCAL_STEPS
+from rapthor.lib.calibration import (
+    CALIBRATION_SOLVE_METADATA,
+    DDECAL_MODEL_APPLYCAL_STEPS,
+    wsclean_predict_beam_interval,
+)
 from rapthor.lib.records import directory_record_path
 
 DEFAULT_WSCLEAN_PREDICT_BANDWIDTH_HZ = 2.0e6
+DEFAULT_WSCLEAN_PREDICT_BEAM_INTERVAL_S = 120.0
 
 # These are the DP3 step names supported for the standalone applycal that runs
 # before DD solves. `fastphase` applies phase000, `slowgain` applies
 # amplitude000, and DI fast+medium already points at the combined phase product.
-SUPPORTED_DD_PREAPPLY_STEPS = {"fastphase", "slowgain", "fulljones", "normalization"}
+# `normalization` scales the model buffers and `datanormalization` divides the
+# data by the same normalization.
+NORMALIZATION_PREAPPLY_STEPS = {"normalization", "datanormalization"}
+SUPPORTED_DD_PREAPPLY_STEPS = {"fastphase", "slowgain", "fulljones", *NORMALIZATION_PREAPPLY_STEPS}
 SOLUTION_LABELS_BY_SOLVE_TYPE = {
     "fast_phase": {"fast"},
     "medium_phase": {"medium1", "medium2"},
@@ -176,9 +184,7 @@ def calibrate_payload_from_inputs(
         raise ValueError("modeldatacolumn must be a non-empty string or None")
 
     chunks: list[CalibrateChunkPayload] = []
-    uses_modeldatacolumn = (
-        modeldatacolumn is not None and not image_based_predict and not wsclean_predict
-    )
+    last_solve_slot = solve_slots[-1]
     uses_averaging = "avg" in dp3_steps
     for index in range(chunk_count):
         averaging_steps = {"average_timestep": 1, "average_freqstep": 1}
@@ -188,29 +194,18 @@ def calibrate_payload_from_inputs(
             }
         chunk_solve_slots: list[CalibrateSolveSlotPayload] = []
         for slot in solve_slots:
-            solve_type = solve_types[slot]
-            keepmodel = None
+            # Each solve reuses the model kept, and so corrected, by the solve
+            # before it. With image-based prediction the model is made before
+            # the first solve, which then reuses it as well. The WSClean model
+            # columns are named only once they are predicted, so their reuse
+            # is set when the chunk command is built. Keeping the model costs
+            # DDECal a copy of it, so the last solve does not keep it.
+            keepmodel = "True" if slot != last_solve_slot else None
             reusemodel = None
-            slot_modeldatacolumns = None
-            if slot == first_solve_slot:
-                keepmodel = "True"
-                if image_based_predict:
-                    reusemodel = "[predict.*]"
-            else:
-                if image_based_predict:
-                    reusemodel = "[predict.*]"
-                elif wsclean_predict:
-                    slot_modeldatacolumns = modeldatacolumn
-                elif uses_modeldatacolumn and not (mode == "di" and slow_solve_count == 0):
-                    slot_modeldatacolumns = modeldatacolumn
-                else:
-                    reusemodel = f"[solve{first_solve_slot}.*]"
-            if calibration_kind == "dd_phase_slow" and _keeps_model_for_phase_slow(
-                slot,
-                first_solve_slot,
-                solve_type,
-            ):
-                keepmodel = "true"
+            if image_based_predict:
+                reusemodel = "[predict.*]"
+            elif slot != first_solve_slot and not wsclean_predict:
+                reusemodel = f"[solve{first_solve_slot}.*]"
             chunk_solve_slots.append(
                 _solve_slot_from_inputs(
                     input_parms,
@@ -219,7 +214,6 @@ def calibrate_payload_from_inputs(
                     index=index,
                     keepmodel=keepmodel,
                     reusemodel=reusemodel,
-                    modeldatacolumns=slot_modeldatacolumns,
                     **averaging_steps,
                 )
             )
@@ -390,13 +384,6 @@ def _phase_combination_input_key(phase_index: int) -> str:
     raise ValueError(f"Unsupported phase-combination index: {phase_index}")
 
 
-def _keeps_model_for_phase_slow(slot: int, first_solve_slot: int, solve_type: str) -> bool:
-    """Return whether this solve should retain the predicted model for later solves."""
-    if slot == first_solve_slot:
-        return False
-    return solve_type in {"medium_phase", "slow_gains"}
-
-
 def _active_solve_types(input_parms: Mapping[str, object]) -> list[str]:
     return [
         _solve_type_from_slot(input_parms, int(step.removeprefix("solve")))
@@ -453,6 +440,10 @@ def _validate_applycal_inputs(
     unsupported_steps = [step for step in applycal_steps if step not in SUPPORTED_DD_PREAPPLY_STEPS]
     if unsupported_steps:
         raise ValueError("Unsupported DD pre-apply step(s): " + ",".join(sorted(unsupported_steps)))
+    if NORMALIZATION_PREAPPLY_STEPS.issubset(applycal_steps):
+        raise ValueError(
+            "DD pre-application applies the normalization to the model or to the data, not both"
+        )
 
     missing_inputs = []
     if (
@@ -462,7 +453,10 @@ def _validate_applycal_inputs(
         missing_inputs.append("applycal_h5parm")
     if "fulljones" in applycal_steps and input_parms.get("fulljones_h5parm") is None:
         missing_inputs.append("fulljones_h5parm")
-    if "normalization" in applycal_steps and input_parms.get("normalize_h5parm") is None:
+    if (
+        NORMALIZATION_PREAPPLY_STEPS.intersection(applycal_steps)
+        and input_parms.get("normalize_h5parm") is None
+    ):
         missing_inputs.append("normalize_h5parm")
 
     if missing_inputs:
@@ -495,7 +489,24 @@ def _validate_image_predict_inputs(
     if mode != "dd":
         raise ValueError("Image-based prediction is only supported for DD calibration")
     if uses_dp3_image_predict and ("predict" not in steps or "applybeam" not in steps):
-        raise ValueError("DD image-based prediction requires predict and applybeam steps")
+        raise ValueError("DD DP3 image-based prediction requires predict and applybeam steps")
+    if uses_wsclean_predict and "avg" in steps:
+        # The DP3 averager does not average the extra data columns that hold
+        # the WSClean model, so they would no longer match the averaged data.
+        raise ValueError("DD WSClean prediction does not support the avg step")
+    applycal_steps = input_parms.get("applycal_steps")
+    if (
+        uses_wsclean_predict
+        and applycal_steps is not None
+        and "normalization" in parse_steps(applycal_steps)
+    ):
+        # DP3 applies the normalization to model buffers named
+        # "<step>.<direction>", which the WSClean model columns are not, so
+        # this path divides the data by it instead.
+        raise ValueError(
+            "DD WSClean prediction applies the normalization to the data "
+            "(datanormalization), not to the model"
+        )
 
     required = [
         "calibration_skymodel_file",
@@ -653,7 +664,6 @@ def _solve_slot_from_inputs(
     index: int,
     keepmodel: Optional[str] = None,
     reusemodel: Optional[str] = None,
-    modeldatacolumns: Optional[str] = None,
     average_timestep: int = 1,
     average_freqstep: int = 1,
 ) -> CalibrateSolveSlotPayload:
@@ -694,8 +704,6 @@ def _solve_slot_from_inputs(
     medium_index = _medium_index_from_slot(input_parms, slot)
     if medium_index is not None:
         slot_record["medium_index"] = medium_index
-    if modeldatacolumns is not None:
-        slot_record["modeldatacolumns"] = modeldatacolumns
     datause_key = f"solve{slot}_datause"
     if datause_key in input_parms:
         slot_record["datause"] = input_parms.get(datause_key)
@@ -758,7 +766,7 @@ def _image_predict_payload_from_inputs(
         else "facet_region_file"
     )
     region_filename = validate_basename(input_parms.get(region_key), region_key)
-    return {
+    image_predict: CalibrateImagePredictPayload = {
         "skymodel": optional_file_path(
             input_parms.get("calibration_skymodel_file"), "calibration_skymodel_file"
         ),
@@ -796,3 +804,10 @@ def _image_predict_payload_from_inputs(
         "facet_region_file": region_filename,
         "facet_region_path": os.path.join(pipeline_dir, region_filename),
     }
+    if _uses_wsclean_predict(input_parms):
+        image_predict["predict_beam_interval_s"] = wsclean_predict_beam_interval(
+            input_parms.get(
+                "wsclean_predict_beam_interval", DEFAULT_WSCLEAN_PREDICT_BEAM_INTERVAL_S
+            )
+        )
+    return image_predict

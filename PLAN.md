@@ -1,6 +1,6 @@
 # Post-Merge Development Plan
 
-Updated: 2026-10-09.
+Updated: 2026-12-04.
 
 ## Scope and Review Baseline
 
@@ -55,10 +55,10 @@ paths. Runtime and cluster work can proceed independently of scientific fixes.
 
 | Order | Tasks | Reason / dependency |
 | --- | --- | --- |
-| 1 | E01, R11, R16, R01, R03, E02, R02, E03 | Incorrect or unexpectedly changed calibration/application; prioritize the modes actually used. R03's wiring gaps are confirmed, but its full scientific impact still needs a solve comparison. |
+| 1 | E01, R11, R01, E02, R02, E03 | Incorrect or unexpectedly changed calibration/application; prioritize the modes actually used. |
 | 2 | R12, R07, R08, E04 | Reliable restart, cancellation and reset; partial products must not be accepted as complete. |
 | 3 | R04, R06, R05 | Bound monitoring cost before large runs; fix launch validation before cluster testing. Complete B1's resource controls before increasing concurrency. |
-| 4 | P01, P03, P04, P06; P09–P12 | Scientific ports/defaults and build/CI reliability. P01 coordinates with R03; P02 follows P01 and D02; P05 follows P04. |
+| 4 | P03, P04, P06; P09–P12 | Scientific ports/defaults and build/CI reliability. P02 follows D02; P05 follows P04. |
 | 5 | R14, R15, R13, R09, R10; P07/P08 and remaining ports/decisions | Output ownership, retry behavior, less common products and diagnostics. R13 depends on R12's safe reruns. |
 
 The test ports and small independent fixes can proceed alongside higher-priority
@@ -96,18 +96,10 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 
 #### R16. Apply prediction normalization to the predicted visibility buffer
 
-- [ ] **High; Medium review's normalization question is reproduced.**
-- **Verified:** `rapthor/execution/predict/commands.py` places normalization
-  after `predict.operation=replace`, with `usemodeldata=True`. On DP3
-  `v6.6-136-g2cf52e0f`, a constant amplitude of 2 produced a visibility ratio
-  of 1 instead of 4 relative to prediction without normalization. Changing
-  only that setting to false produced 4. The existing test checks command
-  tokens, not the resulting visibilities.
-- **Change / done when:** apply the correction to the buffer actually written
-  by each supported predictor, preserving the intended non-inverted
-  normalization. Add real-tool comparisons with/without DD h5parms and for
-  supported predictor types; test the production normalization h5parm layout.
-  Keep this predict/subtract correction distinct from R03's solve corrections.
+- [x] **Done by `83f056c7`.** The predict step's own applycal substeps apply the
+  normalization; `tests/execution/integration/test_predict_dp3.py` checks the
+  written visibilities. SAGECal prediction cannot apply it (strict xfails,
+  documented under `sagecalpredict`).
 
 #### R01. Carry solution directions consistently into image-only cycles
 
@@ -127,20 +119,20 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 
 #### R03. Restore missing DI/normalization wiring in calibration commands
 
-- [ ] **High; source-confirmed wiring gaps, scientific comparison outstanding.**
-- **Verified:** `build_calibration_dp3_steps()` omits `applycal` when WSClean
-  prediction is enabled even with `preapply_solutions=True`. No replacement
-  DI/full-Jones application occurs in that prediction path. Separately,
-  `_build_applycal()` computes `calibration_applycal_steps`, but the payload and
-  `_solve_slots_for_chunk()` never forward per-solve `applycal_steps` or
-  `normalize_h5parm`, despite command-builder support. Master supplies the
-  slow-gain solve's normalization settings.
-- **Change / done when:** trace data and model corrections through DP3,
-  image-based and WSClean prediction; restore the required wiring without
-  applying corrections twice. Verify actual command use and compare normalized
-  slow-gain amplitudes and fluxes with a known reference. Check the top-level
-  model-data correction's placement too; do not infer its effect from tokens.
-  Coordinate with P01/P02 and R16.
+- [x] **Done by `d3f236dc`.** WSClean prediction keeps the stand-alone applycal,
+  and the normalization reaches the solve that predicts the model
+  (`tests/execution/integration/test_calibrate_dp3.py`). DP3 cannot scale WSClean
+  model columns, so with `use_wsclean_predict` the stand-alone applycal divides
+  the data by the normalization instead (`datanormalization`, with
+  `updateweights`). The normalization is a scalar per channel, so it commutes
+  with every gain and the weighted residuals are unchanged: on data with a
+  normalization rising from 2 to 6 across the band and one solution for the
+  band, the slow-gain amplitudes match the component path to 1.2e-7, and are
+  12% off without the weight update. DDECal's frequency smoothing weights each
+  channel by its summed data weights, which the update has scaled, so with
+  smoothing the solutions differ where the normalization changes within the
+  kernel: by 7.4e-5 for a change of 2% across a 3-channel kernel, and by 4%
+  for the 2-to-6 normalization.
 
 #### E02. Resolve the discarded medium-phase result in phase-only DD cycles
 
@@ -333,36 +325,43 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 
 #### P01. Apply the full beam during WSClean prediction
 
-- [ ] Port `23ed80e9` into the calibration prediction path.
-- **Gap:** the branch has no `wsclean_predict_beam_interval` option, predicts
-  without `-apply-facet-beam`, and still sets DP3's `applybeam.beammode` and
-  `solve1.beammode` to `array_factor`.
-- **Change:** add the option with master's 120-second default; pass it through
-  field/operation state, payloads and validation to WSClean's
-  `-facet-beam-update`. Use the required `-model-fpb.fits` names and disable the
-  corresponding DP3 beam application when WSClean has already applied it.
-  Main implementation: `rapthor/execution/calibrate/{prediction,commands,builders}.py`
-  and `rapthor/operations/calibrate/`.
-- **Done when:** both defaults, parset docs and test templates include the
-  option; command and real multi-facet tests demonstrate one beam application,
-  correct model-column names and consistent fluxes for WSClean and DP3 paths.
+- [x] **Done by `822e9b30` and `79561278`.** WSClean predicts with
+  `-apply-facet-beam` and its default `preapplied` normalisation, so it always
+  applies the full beam divided by the beam recorded as applied to the data, as
+  master does; master's `wsclean_predict_beam_interval` option is ported.
+  `use_array_beam` affects DP3 only, and DP3's image-based `applybeam` now
+  follows it. DDECal applies no beam to model columns or reused models, so no
+  DP3 beam step is disabled.
+  `tests/execution/integration/test_calibrate_prediction_beam.py` compares the
+  predictions, also for data with the element beam applied. See L02–L04.
 
 #### P02. Port improved WSClean model rendering and reordered-data reuse
 
-- [ ] Adapt `d587eec5` to the current prediction tasks.
-- **Gap:** the branch uses the supplied image geometry and predicts each
-  frequency group/facet separately with `-no-reorder`. Master derives rendering
-  resolution from the sky extent, UVW coordinates and frequency, limits the
-  image size, predicts the full band per facet, and reuses reordered data.
-- **Change:** implement the rendering calculation and bounded fallback in
-  `rapthor/execution/calibrate/prediction.py`; extend command options for
-  `-channels-out`, `-parallel-reordering`, `-save-reordered` and
-  `-reuse-reordered`. Keep reusable scratch alive through all facet consumers,
-  isolate it by chunk, and preserve recovery behavior on failure.
-- **Done when:** single-band, multi-band and single-channel cases cover every
-  requested channel; model visibilities agree within documented tolerances;
-  CPU, memory, scratch and elapsed time are measured. Preserve the migration's
-  correction of WSClean's end-exclusive channel ranges.
+- [x] **Done.** DP3 copies only each chunk's rows to a chunk MS, each band's
+  model image is drawn once per cycle and set of channels, and WSClean
+  predicts each facet over the whole band with `-channels-out`, saving the
+  reordered data for the first facet and reusing them for the others in one
+  worker-local directory. The bands start at WSClean's channel edges,
+  floor(k·n/N), in order of frequency. The model equals the per-band
+  `-channel-range` prediction bit for bit
+  (`tests/execution/integration/test_calibrate_wsclean_prediction.py`).
+- Both image-based paths size their model images with
+  `model_image_geometry`: s = 0.4 / (max(|u|,|v|) + d|w|) from the absolute
+  UVW maxima of the observations (master's `d587eec5` takes signed maxima, and
+  WSClean's documented rule leaves small Gaussians wrong), 64 pixels beyond
+  the farthest source, sizes that are multiples of 4 (DP3's `wgridderpredict`
+  gives a wrong model otherwise) and a warning above 16384 pixels, where
+  master silently coarsens the cells. The images are centred on the phase
+  centre, which both predictors assume, and the facet box covers them
+  exactly. WSClean predicts with `-no-min-grid-resolution`. Against the
+  component prediction, a point source 64 pixels from the image edge agrees
+  to 6e-5 and 6 and 12 arcsec Gaussians to 2e-3 and 3e-3
+  (`test_calibrate_prediction_beam.py`).
+- Known limitation: the UVW maxima (`Observation.get_max_uvw_wavelengths` in
+  `rapthor/lib/observation.py`) include flagged rows and stations, so a long
+  baseline that is fully flagged makes the cells smaller and the image larger
+  than the data need.
+- Still to do: measure CPU, memory, scratch and elapsed time on full-size data.
 
 #### P03. Accept observations with different station sets
 
@@ -601,7 +600,7 @@ fragment alone does not establish a regression in these cases.
   in `rapthor/execution/regions.py`. Test multiple named facets with the
   supported DP3/WSClean/LSMTool versions. Add separate formats and payload paths
   only where needed, and verify selected facets match model columns and h5parm
-  directions. Resolve alongside P01/P02.
+  directions. Resolve alongside P02.
 - [ ] **D03 — SageCal/libdirac source compatibility.** Master's
   `Docker/fetch_commit_hashes.sh` pins
   `33d21c45000bf13e5e29077ba3413405c42c503f` for its GLib-free build; the branch
@@ -616,14 +615,38 @@ fragment alone does not establish a regression in these cases.
   document migration and exercise its parsing/required options. Coordinate
   with B4's broader SKA-Low scientific coverage; that coverage alone does not
   resolve the removed configuration interface.
-- [ ] **D05 — WSClean prediction disables solve BDA (Medium review).**
-  `Parset.__check_and_adjust()` and
-  `build_calibration_dp3_steps()` disable both time/frequency BDA for WSClean
-  prediction; master does not impose that restriction. The WSClean option and
-  upgrade docs omit it, and the warning refers generically to image-based
-  prediction. Establish the supported DP3/model-column combination before
-  removing the guard, or document the limitation and resource consequences.
-  Test explicit BDA requests in each prediction mode. Coordinate with P02/P06.
+- [ ] **D05 — Use BDA in the solves with image-based prediction (Medium review).**
+  `Parset.__check_and_adjust()` and `build_calibration_dp3_steps()` disable
+  time and frequency BDA for both image-based prediction methods; master
+  averages the data before the WSClean prediction but then drops the DI
+  corrections. The warning names the option, and the parset, prediction and
+  upgrading docs describe the restriction and its cost.
+  - **Blocker:** DDECal ignores `solveN.initialsolutions` on BDA data in DP3
+    6.6 and in the older development build in the test container (6.6-136).
+    A WSClean-path solve seeded with the true phases and one iteration leaves
+    0.64 rad of phase error with BDA, as without seeds, and 1e-7 without BDA.
+    DP3 master fixes this ("Allow initial solutions in ddecal when BDA is
+    enabled", December 2026). DP3 is not pinned: the Dockerfiles default to
+    master and CI builds the DP3 head, so fresh images have the fix. The
+    component path already uses BDA by default, so with older builds its seeds
+    from earlier cycles are lost too. The WSClean path no longer seeds the
+    solves at all (see L06).
+  - **Checked with that DP3:** BDAAverager averages every data buffer,
+    including the `extradatacolumns` model columns and the `predict.*`
+    buffers, with the weights and flags of the data. BDA DDECal reuses and
+    keeps the model like DDECal, and applies the solutions to the kept model
+    for scalar, diagonal and full-Jones solves. It supports `datause`, the
+    smoothness and antenna constraints and one solution per direction. DD
+    intervals must stay off: DDECal refuses to correct a kept model with them,
+    and BDA DDECal would apply the wrong sub-solutions to it without an error.
+    On the WSClean path, `[bdaavg,solve1,solve2]` matches the solves without
+    BDA to 2e-5 rad on noiseless data. BDA DDECal rejects BDA rows longer than
+    the solution interval, which `bda_maxinterval` prevents.
+  - **To enable it:** with a DP3 that has the fix, put `bdaavg` after the
+    stand-alone applycal on the WSClean path, and after `predict`,
+    `applybeam` and `applycal` on the DP3 path, so that the corrections are
+    applied before averaging. Test that seeds are used and that the BDA
+    solutions match the solutions without BDA. Coordinate with P06.
 - [ ] **L01 — Shared-facet I/O limits (existing limitation).**
   `tests/integration/test_shared_facet_rw.py` now runs the enabled case with
   three facets and passes with serial WSClean 3.7; the earlier abort did not
@@ -631,6 +654,49 @@ fragment alone does not establish a regression in these cases.
   facet I/O for since November 2026 (MERL-315); earlier versions stop with
   "Can't use bulk inversion with BDA yet". Still to do: run the enabled case
   with `wsclean-mp`.
+- [ ] **L02 — Full-beam DP3 prediction of single-MS epochs.** With
+  `use_array_beam = False`, DP3 predicts the full beam and assumes that no beam
+  remains applied to the data, but only `concat_freq_command` undoes the input
+  beam, for epochs with more than one MS. Single-MS epochs keep their applied
+  element beam, so the model is wrong for them. Branch
+  `gec-616-full-beam-input-beam` addresses this. WSClean prediction is not
+  affected, since it divides by the recorded applied beam.
+- [ ] **L03 — Beam evaluation times differ.** WSClean evaluates the facet beam
+  at the first sample of each `wsclean_predict_beam_interval`, whereas DDECal
+  evaluates its beam in the middle of each 120-s `beam_interval`. For the
+  1-minute test MS and a source 1.5 degrees from the phase centre, DDECal's
+  beam, evaluated after the last sample, changed the model by up to 3%.
+- [x] **L04 — WSClean reads the applied beam from `DATA`.** Resolved:
+  WSClean predicts into a DP3 copy of each chunk, whose `DATA`
+  column holds the column that the solves read. DP3 writes that column's
+  applied-beam keywords to `DATA` (also `None` when it has none), which
+  `tests/execution/integration/test_calibrate_wsclean_prediction.py` checks.
+- [ ] **L05 — IDGCal ignores the spectral terms of the model.** IDGCal reads a
+  single model image (`solve.modelimage`, as `getdata(...)[0, 0]`) and uses it
+  at all frequencies, in IDG master (1.3.0-8) and at the Docker pin `afeeadae`, so
+  `_idgcal_solve_command` passes only `term-0`: the sky model at the centre of
+  the band of the data. The screens are therefore solved against a model
+  without spectral indices. Supporting the terms needs an IDGCal change.
+- [ ] **L06 — DDECal has no positions for model data columns.** DP3 gives each
+  `msin.extradatacolumns` column the phase centre before it has read it from
+  the MS (`MsReader` calls `InitializeColumns` before `ReadArrayInformation`),
+  so the column lies at RA 0°, Dec 90°; a `modeldatacolumns` column lies at the
+  phase centre. DDECal writes this position for every direction into the
+  h5parm `source` table, and seeds each direction from the h5parm direction
+  nearest to it. This holds in the container's DP3 (6.6-136, `2cf52e0f`) and in
+  master (`463112ca`, December 2026), and neither has an option that gives a
+  model column a position. Rapthor now sets the patch positions in every
+  collected DD h5parm, but cannot correct DDECal's own directions: on the
+  WSClean path, solves seeded with the true phases and one iteration left
+  three of four directions 1.5–1.9 rad from them, against less than 1e-4 rad
+  on the DP3 paths. The WSClean path therefore does not seed the DD solves. **Upstream
+  need:** a way to set the direction of each model column (for example a
+  `msin.extradatadirections` list, or positions read from a sky model for
+  `reusemodel` and `modeldatacolumns` directions), and setting the extra
+  columns' direction after the phase centre is read. With it, pass the patch
+  positions and restore the seeds, checked by a real-DP3 seed test. The DP3
+  image-based path is not affected: its `predict.*` directions take the
+  positions in the facet region file.
 
 ### Changes Already Covered or Superseded
 
@@ -646,7 +712,7 @@ This table records source-review findings, not fresh runtime validation.
 | Facet RMS, missing/invalid regions, off-image facets (`eb1b6f2f`, `908f83c9`, `da442dfc`) | Runtime behavior exists in the image execution owner (`ffa64f6d`, `f3617f41` and subsequent fixes). Only the test/fixture gaps in P14/P16 remain. |
 | Astrometry corrections (`ebe35408`) | Ported by `c0127ac6`, with subsequent error handling and survey-fallback fixes including `b5884ade`. |
 | Later-cycle normalization and empty-source handling (`fc79ef7f`, `3e4eca19`) | Implemented in strategy/normalization execution and tests; `5974f354` records the catch-up. Supplied-survey metadata still needs P04. |
-| Basic WSClean prediction and configurable narrow-band models (`d90786e8`, `e8867abd`, `c4dfcfd8`) | Present through `5c3c9471` and `d201dded`; end-exclusive channels fixed by `706556f6`. Remaining changes are P01/P02/D02. |
+| Basic WSClean prediction and configurable narrow-band models (`d90786e8`, `e8867abd`, `c4dfcfd8`) | Present through `5c3c9471` and `d201dded`; end-exclusive channels fixed by `706556f6`. P02 is done; D02 remains. |
 | Model-data and residual-visibility products (`971a2b25`, `17448437`) | Ported by `d51e08a2`, including current output records/finalizers. |
 | Parallel gridding/shared-facet selection (`38abdb92`, `01a81e11`) and per-sector input shape (`18cf2d72`) | Current `Image` builds one gridding value per sector; builders preserve that mapping. Selection behavior was ported by `5974f354`/`d201dded`; remaining integration coverage is P15/L01. |
 | Flexible strategies and image-only application (`0ebc0690`) | Present with explicit execution validation and image-only integration cases. Only the support decision D01 remains; retain documented cycle/seeding differences. |
@@ -786,7 +852,7 @@ profiling shows a useful benefit.
 | Medium | Build requested Stokes cubes independently | Bound simultaneous dense allocations and reads, preserve specification order, and attach catalog dependencies only to the required cube. Compare I/Q/U/V products. |
 | Medium | Run independent diagnostic checks concurrently | Give substantial photometry, astrometry and RMS work distinct outputs and plotting processes, followed by one JSON writer. Preserve offline, empty-catalog and survey-fallback behavior. |
 | Medium | Compare astrometry facets concurrently | Return plain offset/statistics records and retain ordered reduction, query limits, skipped-facet handling and averaging semantics. Cache catalogs where their footprint permits. |
-| Conditional | Render prediction bands concurrently | Keep a single writer per MS. Concurrent predictions require isolated outputs and a deterministic merge; measure the additional memory and scratch costs. |
+| Conditional | Predict the facets of a chunk concurrently | The bands are already drawn concurrently, one task each, and WSClean predicts each facet over all bands in one run. Keep a single writer per MS: concurrent facet predictions require isolated outputs and a deterministic merge; measure the additional memory and scratch costs. |
 | Low | Regrid mosaic sectors concurrently | Use distinct product/sector paths and bound memory and filesystem traffic. Compare multi-sector mosaic products. |
 | Low | Compress independent images or batches | Keep outputs disjoint, preserve compression semantics and measure storage throughput. |
 | Low | Plot slow-gain phase and amplitude concurrently | Establish per-task PNG ownership, use independent plotting processes and preserve safe read access. Compare plots and h5parm products. |

@@ -115,7 +115,12 @@ Calibration carried between cycles
     Earlier solutions can still seed the same solve in the same calibration
     mode. DD seeds need not have the same direction names or count: DP3 uses
     the nearest h5parm direction for each new direction. Seeding the optimizer
-    does not apply those solutions as corrections to the data.
+    does not apply those solutions as corrections to the data. DP3 builds
+    without commit 0c894f84 ignore the seeds when baseline-dependent averaging
+    is used in the calibration, which is the default (see
+    :term:`bda_timebase <bda_timebase (calibration)>`). The DD solves are not
+    seeded with :term:`use_wsclean_predict`, because DP3 does not know the
+    directions of the model that WSClean predicts.
 
     Related documentation: :ref:`calibration_strategy_details`.
 
@@ -201,12 +206,23 @@ Chunking of the data
     Related documentation: :term:`selfcal_data_minutes` and :term:`max_nodes`.
 
 WSClean prediction channels
-    With :term:`use_wsclean_predict`, prediction covers every requested channel,
-    including the last channel of each frequency chunk. The ``-channel-range``
-    end index is exclusive; the old path could omit that last channel.
+    With :term:`use_wsclean_predict`, prediction covers every channel. The old
+    path could omit the last channel of each frequency chunk.
 
     Related documentation: :term:`wsclean_predict_bw` controls prediction
     frequency grouping.
+
+Baseline-dependent averaging with image-based prediction
+    With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+    calibration solves do not use baseline-dependent averaging, and a warning
+    is logged, until it has been tested with a DP3 build that keeps the seed
+    solutions. The solves therefore take longer and use more memory than with
+    the normal prediction. With :term:`use_wsclean_predict`, the latest CWL
+    version wrote a copy of the data with baseline-dependent averaging, which
+    WSClean predicted into, but then left out the direction-independent
+    corrections without a warning.
+
+    Related documentation: :term:`bda_timebase <bda_timebase (calibration)>`.
 
 Model images of several sectors
     When several sectors are imaged, ``field-MFS-model-pb.fits`` and

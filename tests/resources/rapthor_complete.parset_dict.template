@@ -38,6 +38,7 @@
                           'use_included_skymodels': True,
                           'use_image_based_predict': True,
                           'use_wsclean_predict': False,
+                          'wsclean_predict_beam_interval': 60.0,
                           'wsclean_predict_bw': 2000000.0},
  'cluster_specific': {'batch_system': 'slurm',
                       'container_type': 'singularity',

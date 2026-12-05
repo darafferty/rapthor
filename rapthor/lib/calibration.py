@@ -1,5 +1,6 @@
 """Shared scientific metadata for supported calibration solve types."""
 
+import math
 from dataclasses import dataclass
 
 # DP3 applycal sub-steps that a DDECal solve applies to the model it predicts
@@ -51,3 +52,22 @@ CALIBRATION_SOLVE_METADATA = {
         target_timestep_key="fulljones_timestep_sec",
     ),
 }
+
+
+def wsclean_predict_beam_interval(value) -> float:
+    """Return the interval in seconds at which WSClean updates the beam of the model.
+
+    WSClean updates the beam at every time sample for an interval of 0.
+
+    Raises
+    ------
+    ValueError
+        If the interval is negative, NaN or infinite
+    """
+    interval = float(value)
+    if not math.isfinite(interval) or interval < 0:
+        raise ValueError(
+            f"The wsclean_predict_beam_interval parameter is {value}; it must be a finite "
+            "number of seconds >= 0"
+        )
+    return interval

@@ -13,11 +13,12 @@ from rapthor.execution.commands import (
 )
 
 PLOT_SOLUTIONS_MODULE = "rapthor.execution.calibrate.plotting_cli"
+# Width in pixels of the windows in which WSClean draws a sky model (its default)
+WSCLEAN_SINC_WINDOW_PIXELS = 127
 
 CALIBRATION_SOLVE_ARGUMENTS = [
     "msout=",
     "applybeam.type=applybeam",
-    "applybeam.beammode=array_factor",
     "applybeam.usemodeldata=True",
     "applybeam.invert=False",
     "applycal.type=applycal",
@@ -33,6 +34,13 @@ CALIBRATION_SOLVE_ARGUMENTS = [
     "applycal.normalization.solset=sol000",
     "applycal.normalization.usemodeldata=True",
     "applycal.normalization.invert=False",
+    # The same normalization, applied to the data instead of the model: it
+    # divides the data and multiplies the weights by its square, so that the
+    # weighted residuals are those against a scaled model. DDECal's frequency
+    # smoothing then also weights each channel by the scaled weights
+    "applycal.datanormalization.correction=amplitude000",
+    "applycal.datanormalization.solset=sol000",
+    "applycal.datanormalization.updateweights=True",
     "avg.type=averager",
     "bdaavg.type=bdaaverager",
     "predict.type=wgridderpredict",
@@ -115,7 +123,6 @@ SOLVE_SLOT_ARGUMENTS = [
     ("correcttimesmearing", "correcttimesmearing"),
     ("keepmodel", "keepmodel"),
     ("reusemodel", "reusemodel"),
-    ("modeldatacolumns", "modeldatacolumns"),
     ("normalize_h5parm", "applycal.normalization.parmdb"),
     ("applycal_steps", "applycal.steps"),
 ]
@@ -127,12 +134,13 @@ class CalibrationSolveOptions:
 
     msin: str
     data_colname: str
-    starttime: str
+    starttime: Optional[str]
     ntimes: int
     steps: str
     solve_slots: list[Mapping[str, object]]
     num_threads: int
     modeldatacolumn: Optional[str] = None
+    extradatacolumns: Optional[str] = None
     applycal_steps: Optional[str] = None
     applycal_h5parm: Optional[str] = None
     fulljones_h5parm: Optional[str] = None
@@ -184,6 +192,17 @@ class DrawModelOptions:
 
 
 @dataclass(frozen=True)
+class CopyChunkOptions:
+    """DP3 options that copy the data of one calibration chunk to a new MS."""
+
+    msin: str
+    data_colname: str
+    starttime: str
+    ntimes: int
+    msout: str
+
+
+@dataclass(frozen=True)
 class WscleanPredictOptions:
     """WSClean predict options for one copied calibration MS and facet."""
 
@@ -192,23 +211,35 @@ class WscleanPredictOptions:
     model_column: str
     facet: str
     model_root: str
-    channel_range: tuple[int, int]
+    channels_out: int
     model_storage_manager: str
     num_threads: int
+    beam_interval_s: float
     apply_time_frequency_smearing: bool = False
     temp_dir: Optional[str] = None
+    # Reordered data are saved by the predictions of all but the last facet of an
+    # MS, and reused by all but the first
+    reuse_reordered: bool = False
+    save_reordered: bool = False
 
 
 def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[str]:
     """Build the DP3 calibration solve command for one calibration chunk."""
-    command = ["DP3", *CALIBRATION_SOLVE_ARGUMENTS]
-    if options.use_array_beam:
-        command.append("solve1.beammode=array_factor")
+    beam_mode = _beam_mode(options.use_array_beam)
+    # The applybeam step applies the beam to an image-based model, so it must use the
+    # same beam as the solve's own prediction from the sky model
+    command = [
+        "DP3",
+        *CALIBRATION_SOLVE_ARGUMENTS,
+        f"applybeam.beammode={beam_mode}",
+        f"solve1.beammode={beam_mode}",
+    ]
     if "null" in parse_steps(options.steps):
         command.append("null.type=null")
     common_options = [
         ("msin", options.msin),
         ("msin.datacolumn", options.data_colname),
+        ("msin.extradatacolumns", options.extradatacolumns),
         ("msin.starttime", options.starttime),
         ("msin.ntimes", options.ntimes),
         ("steps", options.steps),
@@ -216,6 +247,12 @@ def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[st
         ("applycal.parmdb", options.applycal_h5parm),
         ("applycal.fulljones.parmdb", options.fulljones_h5parm),
         ("applycal.normalization.parmdb", options.normalize_h5parm),
+        (
+            "applycal.datanormalization.parmdb",
+            options.normalize_h5parm
+            if "datanormalization" in parse_steps(options.applycal_steps or "")
+            else None,
+        ),
         ("avg.timestep", options.average_timestep),
         ("avg.freqstep", options.average_freqstep),
         ("bdaavg.timebase", options.timebase),
@@ -268,11 +305,31 @@ def build_draw_model_command(options: DrawModelOptions) -> list[str]:
         *[str(value) for value in options.imsize],
         "-scale",
         str(options.cellsize_deg),
+        "-sinc-window-size",
+        str(WSCLEAN_SINC_WINDOW_PIXELS),
+    ]
+
+
+def build_copy_chunk_command(options: CopyChunkOptions) -> list[str]:
+    """Build the DP3 command that copies one calibration chunk to a new MS.
+
+    The data column that is read becomes the DATA column of the new MS, and DP3
+    copies its record of the beam applied to the data with it.
+    """
+    return [
+        "DP3",
+        f"msin={options.msin}",
+        f"msin.datacolumn={options.data_colname}",
+        f"msin.starttime={options.starttime}",
+        f"msin.ntimes={options.ntimes}",
+        "steps=[]",
+        f"msout={options.msout}",
+        "msout.overwrite=True",
     ]
 
 
 def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:
-    """Build the WSClean predict command for one facet and frequency slice."""
+    """Build the WSClean predict command for one facet over the whole band."""
     command = [
         "wsclean",
         "-j",
@@ -280,6 +337,17 @@ def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:
         "-predict",
         "-facet-regions",
         options.region_file,
+        # Multiply the true-sky model by the full beam at each facet, divided by the
+        # beam that the Measurement Set records as already applied to the data, so
+        # that the model matches the data whatever beam has been applied to them.
+        # WSClean reads that record from the DATA column, which holds the data
+        # that the solves use.
+        "-apply-facet-beam",
+        "-facet-beam-update",
+        str(options.beam_interval_s),
+        # Predict from the model image itself, rather than from a copy resampled to
+        # the resolution of the longest baseline, which changed the model by up to 1%
+        "-no-min-grid-resolution",
     ]
     append_flag(
         command,
@@ -295,15 +363,17 @@ def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:
             options.facet,
             "-name",
             options.model_root,
-            "-channel-range",
-            str(options.channel_range[0]),
-            str(options.channel_range[1]),
+            "-channels-out",
+            str(options.channels_out),
             "-model-storage-manager",
             options.model_storage_manager,
-            "-no-reorder",
-            options.msin,
+            "-parallel-reordering",
+            str(options.num_threads),
         ]
     )
+    append_flag(command, "-reuse-reordered", options.reuse_reordered)
+    append_flag(command, "-save-reordered", options.save_reordered)
+    command.append(options.msin)
     return command
 
 
@@ -354,7 +424,15 @@ def parse_steps(steps: object) -> list[str]:
     return [step.strip() for step in str(steps).strip("[]").split(",") if step.strip()]
 
 
+def _beam_mode(use_array_beam: bool) -> str:
+    """Return the DP3 beam mode for the model: array factor or full beam."""
+    return "array_factor" if use_array_beam else "full"
+
+
 def _first_model_image(model_images: list[str]) -> str:
+    # IDGCal reads one Stokes I image and uses it at all frequencies, so it gets
+    # only term-0, the model at the centre of the band of the data; the higher
+    # spectral terms are not used
     if not isinstance(model_images, list) or not model_images:
         raise ValueError("model_images must be a non-empty list")
     return str(model_images[0])
