@@ -55,6 +55,9 @@ class CalibrateChunkPayload(TypedDict, total=False):
     # channels. Left out when all channels are used.
     channel_step: int
     first_channel: int
+    # The chunk payloads of the channel sets of a chunk split into sets, in set
+    # order. Left out when the chunk is not split.
+    channel_sets: list["CalibrateChunkPayload"]
     channel_spacing: float
     bda_maxinterval: object
     bda_minchannels: object
