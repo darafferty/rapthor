@@ -375,8 +375,10 @@ class Observation(object):
 
         # Find solution intervals for fast-phase and gain solves.
         # The solve is split into time chunks instead of frequency chunks, since
-        # continuous frequency coverage is desirable to recover the expected
-        # smooth, TEC-like behavior (phase ~ nu^-1)
+        # coverage of the whole band is needed to recover the expected smooth,
+        # TEC-like behavior (phase ~ nu^-1). For the same reason, thinned selfcal
+        # cycles keep every Nth channel over the whole band rather than a part of
+        # it (see set_calibration_averaging_parameters)
         #
         # Note: we don't explicitly check that the resulting solution intervals fit
         # within the observation's size, as this is handled by DP3
