@@ -201,6 +201,12 @@ correct_time_frequency_smearing = False
 average_visibilities = True
 max_peak_smearing = 0.15
 
+# Split the direction-dependent solves of each time chunk into this many
+# interleaved channel sets, solved separately and then merged (default = 1, no
+# split). Only cycles that use all channels are split. Experimental: it needs a
+# DP3 with msin.chanstep and the chanstep of the filter step
+calibration_channel_sets = 1
+
 
 [imaging]
 # Imaging parameters: pixel size in arcsec (default = 1.5, suitable for HBA

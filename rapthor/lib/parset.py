@@ -240,16 +240,7 @@ class Parset:
             raise ValueError(
                 f"The selfcal_data_minutes parameter is {selfcal_data_minutes}. It must be > 0"
             )
-        selfcal_channel_step = options["selfcal_channel_step"]
-        if (
-            isinstance(selfcal_channel_step, bool)
-            or not isinstance(selfcal_channel_step, int)
-            or selfcal_channel_step < 1
-        ):
-            raise ValueError(
-                f"The selfcal_channel_step parameter is {selfcal_channel_step}. It must be "
-                "a whole number >= 1"
-            )
+        _check_whole_number_of_at_least_one(options, "selfcal_channel_step")
         final_data_fraction = options["final_data_fraction"]
         if not 0.0 < final_data_fraction <= 1.0:
             raise ValueError(
@@ -294,6 +285,7 @@ class Parset:
                     f"The option {opt!r} must be one of {', '.join(map(repr, valid_values))}"
                 )
 
+        _check_whole_number_of_at_least_one(options, "calibration_channel_sets")
         max_peak_smearing = options["max_peak_smearing"]
         if not 0.0 <= max_peak_smearing < 1.0:
             raise ValueError(
@@ -502,6 +494,13 @@ class Parset:
             if section != "global":
                 parset[section + "_specific"] = self.settings[section]
         return parset
+
+
+def _check_whole_number_of_at_least_one(options, name):
+    """Raise a ValueError unless option ``name`` is a whole number >= 1 (not a bool)."""
+    value = options[name]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"The {name} parameter is {value}. It must be a whole number >= 1")
 
 
 def prepare_run(parset_dict, use_log_file=True):
