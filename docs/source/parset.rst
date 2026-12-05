@@ -153,8 +153,10 @@ The available options are described below under their respective sections.
         own solves as fit on the nodes at once, so cycles that solve only for phases,
         such as the first cycles of the default strategy, can use more, shorter
         chunks. When a cycle's chunks differ from those of the cycle before it, the
-        data are chunked (and the outliers peeled) again. A cycle that does not
-        calibrate keeps the chunks of the cycle before it, whose solutions it applies.
+        data are chunked again: once the outliers are peeled, the new chunks are cut
+        from the peeled data, so the outliers are not peeled again. A cycle that does
+        not calibrate keeps the chunks of the cycle before it, whose solutions it
+        applies.
 
     final_data_fraction
         Fraction of the data to use in the final processing pass, i.e., after selfcal
@@ -1015,8 +1017,7 @@ for how these options are used.
         use more chunks than cycles that also solve for slow gains. All selfcal
         cycles use the same data, chosen with the longest solution interval of
         any of them, and cycles that split them into the same chunks share
-        them, so that the data are not chunked (and the outliers peeled) again
-        between them.
+        them, so that the data are not chunked again between them.
 
     local_dask_workers
         Number of Dask workers to start when Rapthor uses the ``single_machine``

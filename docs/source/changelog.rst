@@ -209,8 +209,9 @@ This release includes the following changes:
       images can be compared, but cycles that solve only for phases can split
       them into more chunks and spread them over more nodes. A cycle that does
       not calibrate keeps the chunks of the cycle before it. When a cycle needs
-      different chunks from the cycle before it, it starts again from the
-      input data and peels the outliers again if an earlier cycle peeled them.
+      different chunks from the cycle before it, they are cut from the data of
+      that cycle, so outliers that an earlier cycle peeled are not peeled
+      again, and every number of nodes calibrates the same peeled data.
     - Chunks now hold whole numbers of the longest solution interval of the
       cycle, counted in samples as DP3 counts them, so that only the end of an
       observation holds a partial longest interval with fewer samples. When a
