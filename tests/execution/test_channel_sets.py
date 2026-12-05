@@ -11,6 +11,7 @@ from rapthor.execution.calibrate.channel_sets import (
     merge_channel_set_h5parms,
     merge_chunk_channel_sets,
 )
+from rapthor.execution.calibrate.channel_sets_cli import run as run_channel_sets_cli
 from rapthor.lib.records import file_record, partial_product_path
 from tests.conftest import write_scalar_h5parm
 
@@ -552,3 +553,34 @@ def test_merge_chunk_channel_sets_writes_the_h5parm_of_each_solve(tmp_path):
     np.testing.assert_allclose(_read(records["solve2"]["path"], "amplitude000")[0], np.sqrt(2.0))
     assert not os.path.exists(partial_product_path(records["solve1"]["path"]))
 
+
+def test_channel_sets_cli_merges_the_given_h5parms(tmp_path):
+    """The h5parms that Rapthor keeps are at the frequencies of all channels already."""
+    inputs = [
+        _write_set(tmp_path, 0, phases=_station_values(0.0, 0.2, 0.0)),
+        _write_set(tmp_path, 1, phases=_station_values(0.0, 0.4, 0.0)),
+    ]
+    output = tmp_path / "merged.h5parm"
+
+    run_channel_sets_cli([str(output), *inputs])
+
+    _assert_phases_equal(_read(output)[0], _station_values(0.0, 0.3, 0.0))
+
+
+def test_channel_sets_cli_moves_copies_of_dp3_h5parms_to_the_frequencies_of_all_channels(
+    tmp_path,
+):
+    """Two sets of an 8-channel band with 4-channel solution intervals, as DP3 wrote
+    them: each at the mean frequency of its own channels."""
+    channels = 1.0e8 + 1.0e5 * np.arange(8)
+    inputs = [
+        _write_set(tmp_path, index, frequencies=channels[index::2].reshape(2, 2).mean(axis=1))
+        for index in range(2)
+    ]
+    output = tmp_path / "merged.h5parm"
+
+    run_channel_sets_cli([str(output), *inputs, "--channel-spacing", "1e5"])
+
+    np.testing.assert_allclose(_read(output)[2], channels.reshape(2, 4).mean(axis=1))
+    # The inputs are left as they were
+    np.testing.assert_allclose(_read(inputs[0])[2], channels[0::2].reshape(2, 2).mean(axis=1))

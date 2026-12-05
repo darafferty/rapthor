@@ -21,6 +21,7 @@ PURE_EXECUTION_MODULES = (
     RAPTHOR_ROOT / "execution" / "draw_model.py",
     RAPTHOR_ROOT / "execution" / "environments.py",
     RAPTHOR_ROOT / "execution" / "calibrate" / "channel_sets.py",
+    RAPTHOR_ROOT / "execution" / "calibrate" / "channel_sets_cli.py",
     RAPTHOR_ROOT / "execution" / "calibrate" / "collection.py",
     RAPTHOR_ROOT / "execution" / "calibrate" / "builders.py",
     RAPTHOR_ROOT / "execution" / "calibrate" / "commands.py",
