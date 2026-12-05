@@ -244,6 +244,20 @@ def image_normalize(field, monkeypatch, expected_image_output):
     return _initialize_operation(ImageNormalize(field, index=1), do_predict=False)
 
 
+def spy_sector_channel_steps(monkeypatch, sectors):
+    """Record the channel step that each sector's imaging parameters are set with."""
+    calls = []
+    for sector in sectors:
+        set_imaging_parameters = sector.set_imaging_parameters
+
+        def spy(*args, set_imaging_parameters=set_imaging_parameters, **kwargs):
+            calls.append(kwargs["channel_step"])
+            set_imaging_parameters(*args, **kwargs)
+
+        monkeypatch.setattr(sector, "set_imaging_parameters", spy)
+    return calls
+
+
 class TestImage:
     def test_set_parset_parameters(self, field):
         _prepare_field_for_image(field)
@@ -265,6 +279,17 @@ class TestImage:
             timepersample=first_observation.timepersample,
             numsamples=first_observation.numsamples,
         )
+
+    def test_set_input_parameters_images_the_channels_of_the_cycle(self, field, monkeypatch):
+        """Imaging uses the channel step chosen for the data of the cycle."""
+        _prepare_field_for_image(field)
+        field.channel_step = 4
+        calls = spy_sector_channel_steps(monkeypatch, field.imaging_sectors)
+        image = Image(field=field, index=1)
+        image.set_parset_parameters()
+        image.set_input_parameters()
+
+        assert calls == [4] * len(field.imaging_sectors)
 
     def test_observations_with_the_same_stations_are_concatenated(self, field):
         _prepare_field_for_image(field)
@@ -1666,6 +1691,17 @@ class TestImageInitial:
 
 
 class TestImageNormalize:
+    def test_set_input_parameters_images_all_channels(self, field, monkeypatch):
+        """The normalizations are applied in every later cycle, so they use all channels."""
+        _prepare_field_for_normalize_image(field)
+        field.channel_step = 4
+        calls = spy_sector_channel_steps(monkeypatch, [field.normalize_sector])
+        image_normalize = ImageNormalize(field=field, index=1)
+        image_normalize.set_parset_parameters()
+        image_normalize.set_input_parameters()
+
+        assert calls == [1]
+
     def test_set_parset_parameters(self, field):
         _prepare_field_for_normalize_image(field)
         image_normalize = ImageNormalize(field=field, index=1)

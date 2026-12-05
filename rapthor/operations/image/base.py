@@ -64,6 +64,7 @@ class Image(FlowOperation):
         self.disable_clean = None
         self.skip_final_major_iteration = None
         self.correct_smearing_in_imaging = None
+        self.channel_step = None  # one of every channel_step channels is imaged
         # no solutions applied before or during imaging (ImageInitial only)
         self.apply_none = False
         self.make_image_cube = self.field.make_image_cube  # make an image cube
@@ -423,6 +424,7 @@ class Image(FlowOperation):
                 recalculate_imsize=self.apply_screens,
                 imaging_parameters=self.imaging_parameters,
                 preapply_dd_solutions=self.preapply_dd_solutions,
+                channel_step=self.channel_step,
             )
 
             values["image_name"].append(sector.name)
@@ -499,6 +501,8 @@ class Image(FlowOperation):
             self.skip_final_major_iteration = self.field.skip_final_major_iteration
         if self.correct_smearing_in_imaging is None:
             self.correct_smearing_in_imaging = self.field.correct_smearing_in_imaging
+        if self.channel_step is None:
+            self.channel_step = self.field.channel_step
         sector_inputs = self._collect_sector_input_values()
 
         link_polarizations, join_polarizations, wsclean_niter = build_image_wsclean_control_inputs(
