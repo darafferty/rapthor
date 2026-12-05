@@ -290,6 +290,12 @@ class TestImage:
         image.set_input_parameters()
 
         assert calls == [4] * len(field.imaging_sectors)
+        assert image.input_parms["image_channel_step"] == [
+            sector.get_obs_parameters("image_channel_step") for sector in field.imaging_sectors
+        ]
+        assert image.input_parms["image_first_channel"] == [
+            sector.get_obs_parameters("image_first_channel") for sector in field.imaging_sectors
+        ]
 
     def test_observations_with_the_same_stations_are_concatenated(self, field):
         _prepare_field_for_image(field)

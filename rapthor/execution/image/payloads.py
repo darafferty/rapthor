@@ -17,6 +17,9 @@ class ImagePrepareTaskPayload(TypedDict):
     timestep: int
     maxinterval: Optional[float]
     minchannels: int
+    # One of every channel_step channels after averaging is kept, from first_channel
+    channel_step: int
+    first_channel: int
 
 
 class ImageCubeSpecPayload(TypedDict):
