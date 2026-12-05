@@ -39,8 +39,9 @@ def test_set_prediction_parameters_forwards_sector_name_and_patches(sector, monk
     ]
 
 
-def test_set_imaging_parameters_uses_short_baseline_solution_limits(sector, monkeypatch):
-    calls = []
+@pytest.fixture
+def imaging_sector(sector):
+    """The test sector with the strategy values that imaging needs."""
     sector.channel_width_hz = 4e6
     sector.max_nmiter = 12
     sector.field.fast_timestep_sec = 20.0
@@ -52,13 +53,25 @@ def test_set_imaging_parameters_uses_short_baseline_solution_limits(sector, monk
     calibration_parameters["medium_freqstep_hz"] = 400e3
     calibration_parameters["slow_freqstep_hz"] = 800e3
     calibration_parameters["fulljones_freqstep_hz"] = 1.6e6
+    return sector
 
+
+def fake_observation_imaging_parameters(monkeypatch, sector, numchannels, calls=None):
+    """Replace the observations' imaging setup by one that writes numchannels channels."""
     for observation in sector.observations:
-        monkeypatch.setattr(
-            observation,
-            "set_imaging_parameters",
-            lambda *args, **kwargs: calls.append((args, kwargs)),
-        )
+
+        def set_imaging_parameters(*args, observation=observation, **kwargs):
+            observation.parameters["image_numchannels"] = numchannels
+            if calls is not None:
+                calls.append((args, kwargs))
+
+        monkeypatch.setattr(observation, "set_imaging_parameters", set_imaging_parameters)
+
+
+def test_set_imaging_parameters_uses_short_baseline_solution_limits(imaging_sector, monkeypatch):
+    sector = imaging_sector
+    calls = []
+    fake_observation_imaging_parameters(monkeypatch, sector, 8, calls)
     sector.field.average_visibilities = False
 
     sector.set_imaging_parameters(preapply_dd_solutions=True)
@@ -68,6 +81,30 @@ def test_set_imaging_parameters_uses_short_baseline_solution_limits(sector, monk
         assert args[5:9] == (20.0, 60.0, 100e3, 400e3)
         assert args[9] is True
         assert kwargs == {"average_visibilities": False}
+
+
+@pytest.mark.parametrize(
+    "prepared_channels, channel_width_hz, expected_channels_out",
+    [
+        pytest.param(8, 1e3, 8, id="narrow-channels-limited-by-prepared-channels"),
+        pytest.param(8, 1e9, 4, id="wide-channels-raised-to-four"),
+        pytest.param(2, 1e9, 2, id="fewer-than-four-prepared-channels"),
+        # WSClean makes MFS images only from two or more output channels
+        pytest.param(1, 1e9, 2, id="one-prepared-channel"),
+    ],
+)
+def test_set_imaging_parameters_limits_channels_out_to_the_prepared_channels(
+    imaging_sector, monkeypatch, prepared_channels, channel_width_hz, expected_channels_out
+):
+    """WSClean cannot make more output channels than the prepared data have."""
+    sector = imaging_sector
+    sector.channel_width_hz = channel_width_hz
+    fake_observation_imaging_parameters(monkeypatch, sector, prepared_channels)
+
+    sector.set_imaging_parameters()
+
+    assert sector.wsclean_nchannels == expected_channels_out
+    assert sector.wsclean_deconvolution_channels == min(4, expected_channels_out)
 
 
 def test_get_nwavelengths_scales_with_cell_size_and_time(sector):

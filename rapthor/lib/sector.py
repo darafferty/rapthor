@@ -206,55 +206,6 @@ class Sector(object):
                 max(1, int(np.round(self.width_dec))),
             ]
 
-        # Set number of output channels to get the requested bandwidth per channel
-        target_bandwidth = self.channel_width_hz
-        max_nchannels = np.max([obs.numchannels for obs in self.observations])
-        min_nchannels = 4
-        tot_bandwidth = 0.0
-        for obs in self.observations:
-            # Find observation with largest bandwidth
-            obs_bandwidth = obs.numchannels * obs.channelwidth
-            if obs_bandwidth > tot_bandwidth:
-                tot_bandwidth = obs_bandwidth
-        self.wsclean_nchannels = max(
-            min_nchannels, min(max_nchannels, int(np.ceil(tot_bandwidth / target_bandwidth)))
-        )
-        if self.max_wsclean_nchannels is not None:
-            self.wsclean_nchannels = min(self.wsclean_nchannels, self.max_wsclean_nchannels)
-
-        # Set number of channels to use in spectral fitting. We set this to the
-        # number of channels, up to a maximum of 4 (and the fit spectral order to
-        # one less)
-        self.wsclean_deconvolution_channels = min(4, self.wsclean_nchannels)
-        self.wsclean_spectral_poly_order = max(1, self.wsclean_deconvolution_channels - 1)
-
-        # Set number of iterations. We scale the number of iterations depending on the
-        # integration time and the distance of the sector center to the phase center, to
-        # account for the reduced sensitivity of the image, assuming a Gaussian primary
-        # beam. Lastly, we also reduce them if bright sources are peeled
-        total_time_hr = 0.0
-        for obs in self.observations:
-            # Find total observation time in hours
-            total_time_hr += (obs.endtime - obs.starttime) / 3600.0
-        scaling_factor = np.sqrt(float(tot_bandwidth / 2e6) * total_time_hr / 16.0)
-        min_dist_deg, max_dist_deg = self.get_distance_to_obs_center()
-        sens_factor = np.e ** (-4.0 * np.log(2.0) * min_dist_deg**2 / self.field.fwhm_deg**2)
-        self.wsclean_niter = int(1e7)  # set to high value and just use nmiter to limit clean
-        self.wsclean_nmiter = min(
-            self.max_nmiter, max(2, int(round(8 * scaling_factor * sens_factor)))
-        )
-        if self.field.peel_bright_sources:
-            # If bright sources are peeled, reduce nmiter by 25% (since they no longer
-            # need to be cleaned)
-            self.wsclean_niter = int(1e7)  # set to high value and just use nmiter to limit clean
-            self.wsclean_nmiter = max(2, int(round(self.wsclean_nmiter * 0.75)))
-
-        # Set multiscale clean
-        self.multiscale = do_multiscale
-        if self.multiscale:
-            self.wsclean_niter = int(self.wsclean_niter / 1.5)  # fewer iterations are needed
-            self.log.debug("Will do multiscale cleaning.")
-
         # Set the observation-specific parameters
         max_peak_smearing = imaging_parameters["max_peak_smearing"]
         min_solve_timestep = min(
@@ -297,6 +248,59 @@ class Sector(object):
                 preapply_dd_solutions,
                 average_visibilities=self.field.average_visibilities,
             )
+
+        # Set number of output channels to get the requested bandwidth per channel
+        # (at least 4, for the spectral fitting below), but never more than the
+        # channels that the imaging preparation writes, as WSClean cannot make
+        # empty output channels. At least 2 are kept, as Rapthor uses the MFS
+        # images that WSClean makes only from several output channels
+        target_bandwidth = self.channel_width_hz
+        max_nchannels = max(2, *(obs.parameters["image_numchannels"] for obs in self.observations))
+        min_nchannels = 4
+        tot_bandwidth = 0.0
+        for obs in self.observations:
+            # Find observation with largest bandwidth
+            obs_bandwidth = obs.numchannels * obs.channelwidth
+            if obs_bandwidth > tot_bandwidth:
+                tot_bandwidth = obs_bandwidth
+        self.wsclean_nchannels = min(
+            max_nchannels, max(min_nchannels, int(np.ceil(tot_bandwidth / target_bandwidth)))
+        )
+        if self.max_wsclean_nchannels is not None:
+            self.wsclean_nchannels = min(self.wsclean_nchannels, self.max_wsclean_nchannels)
+
+        # Set number of channels to use in spectral fitting. We set this to the
+        # number of channels, up to a maximum of 4 (and the fit spectral order to
+        # one less)
+        self.wsclean_deconvolution_channels = min(4, self.wsclean_nchannels)
+        self.wsclean_spectral_poly_order = max(1, self.wsclean_deconvolution_channels - 1)
+
+        # Set number of iterations. We scale the number of iterations depending on the
+        # integration time and the distance of the sector center to the phase center, to
+        # account for the reduced sensitivity of the image, assuming a Gaussian primary
+        # beam. Lastly, we also reduce them if bright sources are peeled
+        total_time_hr = 0.0
+        for obs in self.observations:
+            # Find total observation time in hours
+            total_time_hr += (obs.endtime - obs.starttime) / 3600.0
+        scaling_factor = np.sqrt(float(tot_bandwidth / 2e6) * total_time_hr / 16.0)
+        min_dist_deg, max_dist_deg = self.get_distance_to_obs_center()
+        sens_factor = np.e ** (-4.0 * np.log(2.0) * min_dist_deg**2 / self.field.fwhm_deg**2)
+        self.wsclean_niter = int(1e7)  # set to high value and just use nmiter to limit clean
+        self.wsclean_nmiter = min(
+            self.max_nmiter, max(2, int(round(8 * scaling_factor * sens_factor)))
+        )
+        if self.field.peel_bright_sources:
+            # If bright sources are peeled, reduce nmiter by 25% (since they no longer
+            # need to be cleaned)
+            self.wsclean_niter = int(1e7)  # set to high value and just use nmiter to limit clean
+            self.wsclean_nmiter = max(2, int(round(self.wsclean_nmiter * 0.75)))
+
+        # Set multiscale clean
+        self.multiscale = do_multiscale
+        if self.multiscale:
+            self.wsclean_niter = int(self.wsclean_niter / 1.5)  # fewer iterations are needed
+            self.log.debug("Will do multiscale cleaning.")
 
         # Set BL-dependent averaging parameters
         do_bl_averaging = False  # does not yet work with IDG
