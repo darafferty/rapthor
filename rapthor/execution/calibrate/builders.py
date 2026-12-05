@@ -192,6 +192,9 @@ def calibrate_payload_from_inputs(
             averaging_steps = {
                 key: int(_scatter_value(input_parms[key], index, key)) for key in averaging_steps
             }
+        channel_step = int(
+            _optional_scatter_value(input_parms, "calibration_channel_step", index) or 1
+        )
         chunk_solve_slots: list[CalibrateSolveSlotPayload] = []
         for slot in solve_slots:
             # Each solve reuses the model kept, and so corrected, by the solve
@@ -214,6 +217,7 @@ def calibrate_payload_from_inputs(
                     index=index,
                     keepmodel=keepmodel,
                     reusemodel=reusemodel,
+                    channel_step=channel_step,
                     **averaging_steps,
                 )
             )
@@ -229,6 +233,18 @@ def calibrate_payload_from_inputs(
         }
         if uses_averaging:
             chunk.update(averaging_steps)
+        if channel_step > 1:
+            chunk["channel_step"] = channel_step
+            chunk["first_channel"] = int(
+                _scatter_value(
+                    input_parms["calibration_first_channel"], index, "calibration_first_channel"
+                )
+            )
+            chunk["channel_spacing"] = float(
+                _scatter_value(
+                    input_parms["calibration_channel_spacing"], index, "calibration_channel_spacing"
+                )
+            )
         if "bda_maxinterval" in input_parms:
             chunk["bda_maxinterval"] = _scatter_value(
                 input_parms["bda_maxinterval"], index, "bda_maxinterval"
@@ -577,8 +593,29 @@ def _validate_fulljones_processing_inputs(input_parms: Mapping[str, object]) -> 
         raise ValueError("Full-Jones gain processing requires " + ", ".join(missing))
 
 
+def _validate_channel_step_inputs(
+    mode: str,
+    steps: list[str],
+    input_parms: Mapping[str, object],
+) -> None:
+    channel_steps = input_parms.get("calibration_channel_step") or []
+    if all(int(step) == 1 for step in channel_steps):
+        return
+    # The DI solves read model data predicted for all channels, and screens and
+    # image-based prediction have not been tested on thinned data
+    if mode != "dd":
+        raise ValueError("Only DD calibration can use a channel step")
+    if (
+        input_parms.get("generate_screens")
+        or _uses_image_based_predict(steps)
+        or _uses_wsclean_predict(input_parms)
+    ):
+        raise ValueError("A channel step is not supported with screens or image-based prediction")
+
+
 def _supported_calibration_kind(mode: str, input_parms: Mapping[str, object]) -> str:
     steps = parse_steps(input_parms.get("dp3_steps"))
+    _validate_channel_step_inputs(mode, steps, input_parms)
     _validate_screen_inputs(mode, input_parms)
     if input_parms.get("generate_screens"):
         return "dd_screen"
@@ -666,6 +703,7 @@ def _solve_slot_from_inputs(
     reusemodel: Optional[str] = None,
     average_timestep: int = 1,
     average_freqstep: int = 1,
+    channel_step: int = 1,
 ) -> CalibrateSolveSlotPayload:
     h5parm = validate_basename(
         _scatter_value(
@@ -684,7 +722,7 @@ def _solve_slot_from_inputs(
         ),
         "mode": str(input_parms[f"solve{slot}_mode"]),
         "nchan": _averaged_solution_interval(
-            input_parms, f"solint_solve{slot}_freqstep", index, average_freqstep
+            input_parms, f"solint_solve{slot}_freqstep", index, average_freqstep, channel_step
         ),
         "solutions_per_direction": _optional_scatter_value(
             input_parms, f"solve{slot}_solutions_per_direction", index
@@ -720,21 +758,24 @@ def _averaged_solution_interval(
     name: str,
     index: int,
     average_step: int,
+    channel_step: int = 1,
 ) -> int:
     """
     Return a solution interval in averaged time slots or channels.
 
     The operation inputs count solution intervals in samples of the input data,
     but DP3 counts them in samples of the data that reach the solve, so after an
-    averaging step they are smaller by the averaging step.
+    averaging step they are smaller by the averaging step, and after thinning
+    to every Nth channel by the channel step N as well.
     """
     solution_interval = int(_scatter_value(input_parms[name], index, name))
-    if solution_interval % average_step:
+    if solution_interval % (average_step * channel_step):
+        channel_step_text = f" times the channel step {channel_step}" if channel_step > 1 else ""
         raise ValueError(
             f"{name}[{index}] = {solution_interval} is not a multiple of the "
-            f"averaging step {average_step}"
+            f"averaging step {average_step}{channel_step_text}"
         )
-    return solution_interval // average_step
+    return solution_interval // (average_step * channel_step)
 
 
 def _image_predict_payload_from_inputs(

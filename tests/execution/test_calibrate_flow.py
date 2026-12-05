@@ -430,6 +430,7 @@ class CalibrateFieldStub:
         self.di_medium2_phases_h5parm_filename = None
         self.di_slow_gains_h5parm_filename = None
         self.scan_h5parms_calls = 0
+        self.channel_step = 1
         self._obs_parameters = {
             "predict_di_output_filename": ["obs_0_predict.ms", "obs_1_predict.ms"],
             "timechunk_filename": ["dd_obs_0.ms", "dd_obs_1.ms"],
@@ -439,6 +440,9 @@ class CalibrateFieldStub:
             "bda_minchannels": [1, 1],
             "calibration_timestep": [1, 1],
             "calibration_freqstep": [1, 1],
+            "calibration_channel_step": [1, 1],
+            "calibration_first_channel": [0, 0],
+            "calibration_channel_spacing": [1e6, 1e6],
             "solint_fulljones_timestep": [5, 6],
             "solint_fulljones_freqstep": [2, 3],
             "solint_fast_timestep": [5, 6],
@@ -2048,6 +2052,101 @@ def test_calibrate_payload_from_inputs_rejects_averaging_that_splits_a_solution_
         match=r"solint_solve1_timestep\[0\] = 4 is not a multiple of the averaging step 3",
     ):
         calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+
+def test_calibrate_payload_from_inputs_counts_solution_intervals_in_thinned_channels(tmp_path):
+    """DP3 counts the solution intervals of thinned solves in the channels kept."""
+    input_parms = _dd_averaged_input_parms()
+    input_parms["dp3_steps"] = "[solve1,solve2,null]"
+    input_parms["calibration_channel_step"] = [1, 2]
+    input_parms["calibration_first_channel"] = [0, 0]
+    input_parms["calibration_channel_spacing"] = [24414.0625, 24414.0625]
+
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    unthinned, thinned = payload["chunks"]
+    assert not {"channel_step", "first_channel", "channel_spacing"} & set(unthinned)
+    assert (thinned["channel_step"], thinned["first_channel"], thinned["channel_spacing"]) == (
+        2,
+        0,
+        24414.0625,
+    )
+    assert [slot["nchan"] for slot in unthinned["solve_slots"]] == [2, 4]
+    assert [slot["nchan"] for slot in thinned["solve_slots"]] == [2, 4]
+    validate_calibrate_payload(payload)
+
+
+def test_calibrate_payload_from_inputs_rejects_thinning_that_splits_a_solution_interval(
+    tmp_path,
+):
+    input_parms = _dd_averaged_input_parms()
+    input_parms["calibration_channel_step"] = [2, 2]
+    input_parms["calibration_first_channel"] = [0, 0]
+
+    with pytest.raises(
+        ValueError,
+        match=r"solint_solve1_freqstep\[0\] = 2 is not a multiple of the averaging step 2 "
+        "times the channel step 2",
+    ):
+        calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "mode, make_input_parms",
+    [
+        pytest.param("di", _di_fulljones_input_parms, id="di"),
+        pytest.param("dd", _dd_image_predict_input_parms, id="image-based-predict"),
+        pytest.param("dd", _dd_wsclean_predict_input_parms, id="wsclean-predict"),
+        pytest.param("dd", _dd_screen_input_parms, id="screens"),
+    ],
+)
+def test_calibrate_payload_from_inputs_rejects_a_channel_step_without_dp3_dd_solves(
+    tmp_path, mode, make_input_parms
+):
+    """Only DD solves on a model that DP3 predicts itself can be thinned."""
+    input_parms = make_input_parms()
+    input_parms["calibration_channel_step"] = [2] * len(input_parms["timechunk_filename"])
+
+    with pytest.raises(ValueError, match="channel step"):
+        calibrate_payload_from_inputs(mode, input_parms, tmp_path)
+
+
+def test_validate_calibrate_payload_accepts_channels_in_decreasing_frequency(tmp_path):
+    input_parms = _dd_averaged_input_parms()
+    input_parms["dp3_steps"] = "[solve1,solve2,null]"
+    input_parms["calibration_channel_step"] = [1, 2]
+    input_parms["calibration_first_channel"] = [0, 0]
+    input_parms["calibration_channel_spacing"] = [-24414.0625, -24414.0625]
+
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    validate_calibrate_payload(payload)
+    assert payload["chunks"][1]["channel_spacing"] == -24414.0625
+
+
+@pytest.mark.parametrize(
+    "channel_step, first_channel, channel_spacing",
+    [
+        pytest.param(0, 0, 1.0, id="zero-step"),
+        pytest.param(2, 2, 1.0, id="first-channel-beyond-step"),
+        pytest.param(2, 0, 0.0, id="no-channel-spacing"),
+        pytest.param(2, 0, float("nan"), id="undefined-channel-spacing"),
+    ],
+)
+def test_validate_calibrate_payload_rejects_invalid_channel_steps(
+    tmp_path, channel_step, first_channel, channel_spacing
+):
+    input_parms = _dd_averaged_input_parms()
+    input_parms["dp3_steps"] = "[solve1,solve2,null]"
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+    payload["chunks"][0].update(
+        channel_step=channel_step, first_channel=first_channel, channel_spacing=channel_spacing
+    )
+
+    with pytest.raises(
+        ValueError, match=r"chunks\[0\]\.(channel_step|first_channel|channel_spacing)"
+    ):
+        validate_calibrate_payload(payload)
 
 
 def test_calibrate_payload_from_inputs_builds_dd_fast_medium_payload(tmp_path):
