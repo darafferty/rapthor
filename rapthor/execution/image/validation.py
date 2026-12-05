@@ -51,6 +51,13 @@ def _validate_prepare_task(
 ) -> ImagePrepareTaskPayload:
     """Validate one Measurement Set preparation task inside an image sector."""
     maxinterval = prepare_task.get("maxinterval")
+    channel_step = int(prepare_task.get("channel_step", 1))
+    first_channel = int(prepare_task.get("first_channel", 0))
+    if not 0 <= first_channel < channel_step:
+        raise ValueError(
+            f"sectors[{sector_index}].prepare_tasks[{task_index}] needs a channel_step of "
+            "at least 1 and a first_channel of at least 0 and below it"
+        )
     return {
         "msin": str(prepare_task["msin"]),
         "msout": validate_basename(
@@ -64,6 +71,8 @@ def _validate_prepare_task(
         "timestep": int(prepare_task["timestep"]),
         "maxinterval": None if maxinterval is None else float(maxinterval),
         "minchannels": int(prepare_task["minchannels"]),
+        "channel_step": channel_step,
+        "first_channel": first_channel,
     }
 
 
