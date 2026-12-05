@@ -24,6 +24,7 @@ from rapthor.execution.calibrate.collection import (
 from rapthor.execution.calibrate.solves import run_calibrate_chunk
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.image.flux_normalization import create_normalization_h5parm
+from rapthor.lib.miscellaneous import convert_mjd2mvt
 from rapthor.lib.records import directory_record
 from rapthor.operations.calibrate.plan import (
     build_calibration_dp3_steps,
@@ -93,9 +94,14 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
     ``di_h5parm`` its amplitudes are pre-applied to the data through the
     stand-alone applycal step, as the pipeline does for DI solutions. With
     ``averaging_steps`` (time slots, channels) the data are averaged before the
-    solves, which then solve every averaged sample. ``solve_options`` override
-    the options of both solves. The step chain comes from the production plan
-    builder.
+    solves, which then solve every averaged sample. With ``channel_step`` (step,
+    first channel) the solves use one of every step channels after averaging.
+    With ``bda`` (time base, frequency base) the data are averaged with BDA over
+    at most 2 time slots. ``initial_h5parms`` (fast phase, slow gain) start the
+    solves from earlier solutions. ``starttime`` and ``ntimes`` select a time chunk.
+    ``solve_options`` override the options of both solves, and ``maxiter`` limits
+    their iterations.
+    The step chain comes from the production plan builder.
     """
 
     def run(
@@ -105,14 +111,21 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
         msin=None,
         di_h5parm=None,
         averaging_steps=None,
+        channel_step=None,
+        bda=None,
+        initial_h5parms=None,
         solve_options=None,
+        starttime=None,
+        ntimes=0,
+        maxiter=100,
     ):
         workdir = tmp_path_factory.mktemp(name)
         fast = workdir / "fast_phase_0.h5parm"
         slow = workdir / "slow_gain_0.h5parm"
+        bda_timebase, bda_frequencybase = bda or (0, 0)
         dp3_steps = build_calibration_dp3_steps(
-            0,
-            0,
+            bda_timebase,
+            bda_frequencybase,
             all_channels_regular=True,
             use_image_based_predict=False,
             solve_steps=["solve1", "solve2"],
@@ -129,7 +142,7 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
             "image_based_predict": False,
             "wsclean_predict": False,
             "max_threads": 2,
-            "maxiter": 100,
+            "maxiter": maxiter,
             "llssolver": "qr",
             "propagatesolutions": False,
             "solveralgorithm": "directionsolve",
@@ -152,11 +165,13 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
             "fulljones_h5parm": None,
             "normalize_h5parm": normalize_h5parm,
             "calibration_applycal_steps": None if normalize_h5parm is None else "[normalization]",
+            "bda_timebase": bda_timebase,
+            "bda_frequencybase": bda_frequencybase,
         }
         chunk = {
             "msin": predicted_model_ms if msin is None else msin,
-            "starttime": test_ms_info["starttime"],
-            "ntimes": 0,
+            "starttime": test_ms_info["starttime"] if starttime is None else starttime,
+            "ntimes": ntimes,
             "solve_slots": [
                 _solve_slot(1, "fast_phase", "scalarphase", fast, keepmodel="True"),
                 _solve_slot(2, "slow_gains", "diagonal", slow, reusemodel="[solve1.*]"),
@@ -166,6 +181,16 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
             chunk["average_timestep"], chunk["average_freqstep"] = averaging_steps
             for slot in chunk["solve_slots"]:
                 slot["solint"] = slot["nchan"] = 1
+        if channel_step is not None:
+            chunk["channel_step"], chunk["first_channel"] = channel_step
+            frequencies = test_ms_info["frequencies"]
+            chunk["channel_spacing"] = (frequencies[1] - frequencies[0]) * (
+                averaging_steps[1] if averaging_steps else 1
+            )
+        if bda is not None:
+            chunk["bda_maxinterval"] = 2.5 * (test_ms_info["times"][1] - test_ms_info["times"][0])
+        for slot, initial_h5parm in zip(chunk["solve_slots"], initial_h5parms or ()):
+            slot["initialsolutions_h5parm"] = initial_h5parm
         for slot in chunk["solve_slots"]:
             slot.update(solve_options or {})
         records = run_calibrate_chunk(payload, chunk)
@@ -236,6 +261,132 @@ def test_solves_on_averaged_data_give_one_solution_per_averaged_sample(calibrate
         assert len(soltab.freq) == len(test_ms_info["frequencies"]) / 4
     np.testing.assert_allclose(_solution_values(fast, "phase000"), 0.0, atol=0.02)
     np.testing.assert_allclose(_solution_values(slow, "amplitude000"), 1.0, rtol=1e-4)
+
+
+def _solution_frequencies(h5parm_path):
+    with h5parm(h5parm_path) as solutions:
+        return solutions.getSolset("sol000").getSoltab("phase000").freq
+
+
+@pytest.mark.usefixtures("requires_dp3_channel_step")
+@pytest.mark.parametrize(
+    "averaging_steps, channel_step, bda",
+    [
+        # Channels 0, 2, 4 and 6 in solution intervals of 2 of them, whose solutions
+        # DP3 places half a channel below the intervals of all channels
+        pytest.param(None, (2, 0), None, id="reader"),
+        # Channels 1, 3, 5 and 7, half a channel above
+        pytest.param(None, (2, 1), None, id="reader-second-set"),
+        # Averaged channels 0-1 and 4-5 of the 4 averaged channels, one per interval
+        pytest.param((1, 2), (2, 0), None, id="filter-after-averager"),
+        # BDA is left out, as DDECal on BDA data would misplace the solutions
+        pytest.param(None, (2, 0), (1e5, 1e9), id="reader-without-bda"),
+    ],
+)
+def test_thinned_solves_use_every_nth_channel(
+    calibrate, predicted_model_ms, test_ms_info, averaging_steps, channel_step, bda
+):
+    """Thinned solves give their solutions at the centers of the solution intervals of
+    all channels, which they are moved to from the mean frequency of the channels used."""
+    with pt.table(predicted_model_ms, ack=False) as table:
+        data_before = table.getcol("DATA")
+    # Solution intervals of 4 input channels: 2 thinned channels, or 1 averaged one
+    solve_options = None if averaging_steps else {"nchan": 2}
+
+    fast, slow = calibrate(
+        f"thinned_{len(averaging_steps or ())}_{channel_step[1]}_{bda is not None}",
+        None,
+        averaging_steps=averaging_steps,
+        channel_step=channel_step,
+        bda=bda,
+        solve_options=solve_options,
+    )
+
+    frequencies = test_ms_info["frequencies"]
+    np.testing.assert_allclose(
+        _solution_frequencies(fast), [frequencies[:4].mean(), frequencies[4:].mean()]
+    )
+    np.testing.assert_allclose(_solution_values(fast, "phase000"), 0.0, atol=0.02)
+    np.testing.assert_allclose(_solution_values(slow, "amplitude000"), 1.0, rtol=1e-4)
+    with pt.table(predicted_model_ms, ack=False) as table:
+        np.testing.assert_array_equal(table.getcol("DATA"), data_before)
+
+
+@pytest.mark.usefixtures("requires_dp3_channel_step")
+def test_thinned_chunks_give_solutions_on_one_frequency_axis(calibrate, test_ms_info, tmp_path):
+    """The thinned chunks of a calibration solve the same channels, so their collected
+    solutions have the frequencies of the solution intervals of all channels."""
+    times = test_ms_info["times"]
+    fast_phases = []
+    for first_time in (0, 3):
+        fast, _ = calibrate(
+            f"thinned_chunk_{first_time}",
+            None,
+            channel_step=(2, 0),
+            # Solution intervals of 2 of the 4 channels kept, and of 1 time slot
+            solve_options={"nchan": 2, "solint": 1},
+            starttime=convert_mjd2mvt(times[first_time] - (times[1] - times[0]) / 100),
+            ntimes=3,
+        )
+        fast_phases.append(fast)
+    collected = tmp_path / "fast_phases.h5parm"
+    payload = {
+        "mode": "dd",
+        "pipeline_working_dir": tmp_path.as_posix(),
+        "collected_h5parms": {"solve1": {"filename": collected.name, "path": collected.as_posix()}},
+    }
+
+    collect_strategy_solve_h5parm(
+        payload,
+        [{"solve1": {"path": path}} for path in fast_phases],
+        {"slot": 1, "solve_type": "fast_phase"},
+        ExecutionConfig(task_runner="sync"),
+    )
+
+    frequencies = test_ms_info["frequencies"]
+    with h5parm(collected.as_posix()) as solutions:
+        soltab = solutions.getSolset("sol000").getSoltab("phase000")
+        np.testing.assert_allclose(soltab.freq, [frequencies[:4].mean(), frequencies[4:].mean()])
+        assert len(soltab.time) == len(times)
+        # No chunk lacks a frequency of another, so stations are flagged at all times
+        # and frequencies or at none
+        weights = soltab.getValues(weight=True)[0]
+        station_weights = np.moveaxis(weights, soltab.getAxesNames().index("ant"), 0)
+        station_weights = station_weights.reshape(len(station_weights), -1)
+        np.testing.assert_array_equal(station_weights.min(axis=1), station_weights.max(axis=1))
+        assert station_weights.max() > 0
+
+
+# Phase (rad) and amplitude of the seed solutions, which a seeded solve keeps: the
+# phase common to all stations is not constrained by the data, and a single
+# iteration moves the amplitude only part of the way to 1
+SEED_PHASE = 0.3
+SEED_AMPLITUDE = 1.5
+
+
+def _set_seed_solutions(h5parm_path, soltab_name, value):
+    with h5parm(h5parm_path, readonly=False) as solutions:
+        soltab = solutions.getSolset("sol000").getSoltab(soltab_name)
+        soltab.setValues(np.full(soltab.val.shape, value))
+
+
+@pytest.mark.usefixtures("requires_dp3_channel_step")
+def test_thinned_solutions_seed_a_solve_of_all_channels(calibrate):
+    """The solutions of a thinned cycle start the solves of the final cycle, which have
+    the same frequencies."""
+    thinned = calibrate("thinned_seed", None, channel_step=(2, 0), solve_options={"nchan": 2})
+    _set_seed_solutions(thinned[0], "phase000", SEED_PHASE)
+    _set_seed_solutions(thinned[1], "phase000", 0.0)
+    _set_seed_solutions(thinned[1], "amplitude000", SEED_AMPLITUDE)
+
+    fast, slow = calibrate(
+        "seeded", None, initial_h5parms=thinned, solve_options={"nchan": 4}, maxiter=1
+    )
+
+    np.testing.assert_array_equal(_solution_frequencies(thinned[0]), _solution_frequencies(fast))
+    # Unseeded solves would start from, and stay near, phases of 0 and amplitudes of 1
+    np.testing.assert_allclose(_solution_values(fast, "phase000"), SEED_PHASE, atol=0.02)
+    assert np.all(_solution_values(slow, "amplitude000") > 1.1)
 
 
 # Largest station phase (rad) that corrupts the data of the solve-chaining tests.

@@ -12,6 +12,7 @@ from astropy.coordinates import SkyCoord
 from prefect.settings import PREFECT_API_URL
 from prefect.testing.utilities import prefect_test_harness
 
+from rapthor.execution.capabilities import probe_dp3_channel_step
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.image.flux_normalization import create_normalization_h5parm
 from rapthor.execution.predict.flow import run_predict_model_data
@@ -72,6 +73,14 @@ def run_flow_for_test(
     config = execution_config or ExecutionConfig(task_runner="sync")
     with shell_loader:
         return flow_fn(payload, execution_config=config)
+
+
+@pytest.fixture(scope="session")
+def requires_dp3_channel_step(test_ms):
+    """Skip a test when the DP3 on the PATH has no msin.chanstep or filter chanstep."""
+    reason = probe_dp3_channel_step(test_ms)
+    if reason is not None:
+        pytest.skip(reason)
 
 
 @pytest.fixture(scope="session")
