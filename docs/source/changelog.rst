@@ -106,7 +106,6 @@ This release includes the following changes:
       of the run. A run whose other operations started without this step, such
       as a full-beam run started with an earlier version, stops with
       instructions to reset it, as its results come from the data as they were.
-      first cycle, so the outlier sources were left out of the model.
     - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
       pixel size of the model images is now set by the longest baseline of the
       data at its highest frequency, instead of by the :term:`cellsize_arcsec`
