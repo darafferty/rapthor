@@ -2078,6 +2078,11 @@ class Field(object):
             rmspre = sector.diagnostics[-2]["median_rms_flat_noise"]
             rmspost = sector.diagnostics[-1]["median_rms_flat_noise"]
             rmsideal = sector.diagnostics[-1]["theoretical_rms"]
+            # Compare the noise relative to the theoretical noise, which changes when
+            # the cycles image different data, such as one of every few channels
+            rmsideal_pre = sector.diagnostics[-2].get("theoretical_rms", 0.0)
+            if rmsideal > 0 and rmsideal_pre > 0:
+                rmspre *= rmsideal / rmsideal_pre
             if rmspre > 0:
                 rms_unconverged = rmspost / rmspre < convergence_ratio
                 rms_diverged = rmspost / rmspre > divergence_ratio

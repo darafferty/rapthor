@@ -1047,6 +1047,7 @@ def image_diagnostics_inputs(monkeypatch, tmp_path):
 
     class FakeObservation:
         timepersample = 2.0
+        numchannels = 8
         ra = 12.0
         dec = 34.0
 
@@ -1088,7 +1089,7 @@ def image_diagnostics_inputs(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(
         "rapthor.execution.image.diagnostic_calculation.misc.calc_theoretical_noise",
-        lambda obs_list, use_lotss_estimate=True: (0.123, 0.456),
+        lambda obs_list, use_lotss_estimate=True, channel_slices=None: (0.123, 0.456),
     )
     work_dir = tmp_path / "work"
     work_dir.mkdir()
@@ -1135,6 +1136,26 @@ def test_calculate_image_diagnostics_writes_facets_rms_when_region_is_valid(
     assert diagnostics["theoretical_rms"] == 0.123
     assert diagnostics["unflagged_data_fraction"] == 0.456
     assert diagnostics["facets_rms"] == {"facet_0": {"flat_noise": {"mean": 2.0}}}
+
+
+def test_calculate_image_diagnostics_gives_the_noise_of_the_imaged_channels(
+    mocker, monkeypatch, image_diagnostics_inputs
+):
+    """The theoretical noise of thinned data comes from the channels that were imaged."""
+    mocker.patch("rapthor.execution.image.diagnostic_calculation.check_photometry", return_value={})
+    mocker.patch("rapthor.execution.image.diagnostic_calculation.check_astrometry", return_value={})
+    calls = []
+    monkeypatch.setattr(
+        "rapthor.execution.image.diagnostic_calculation.misc.calc_theoretical_noise",
+        lambda obs_list, use_lotss_estimate=True, channel_slices=None: (
+            calls.append(channel_slices) or (0.123, 0.456)
+        ),
+    )
+
+    calculate_image_diagnostics(**image_diagnostics_inputs, obs_channel_steps=[(2, 2, 1)])
+
+    # Averaged channels 1 and 3 hold input channels 2, 3, 6 and 7
+    assert calls == [[[(2, 8, 4), (3, 8, 4)]]]
 
 
 @pytest.mark.disable_socket

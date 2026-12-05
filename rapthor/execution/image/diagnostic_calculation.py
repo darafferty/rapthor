@@ -60,6 +60,7 @@ def calculate_image_diagnostics(
     photometry_backup_survey=PHOTOMETRY_BACKUP_SURVEY,
     astrometry_comparison_skymodel=None,
     min_number=5,
+    obs_channel_steps=None,
 ):
     """
     Calculate various image diagnostics.
@@ -116,6 +117,10 @@ def calculate_image_diagnostics(
         makesourcedb format). If not given, a Pan-STARRS model is downloaded
     min_number : int, optional
         Minimum number of matched sources required for the comparisons
+    obs_channel_steps : list of tuple, optional
+        For each input MS, the (averaging step, channel step, first channel) of
+        the channels that were imaged (see misc.thinned_channel_slices), or None
+        if all channels were imaged
     """
     # Select the best MS
     if isinstance(obs_ms, str):
@@ -155,8 +160,14 @@ def calculate_image_diagnostics(
         starttime_mjd = misc.convert_mvt2mjd(starttime)  # MJD sec
         endtime_mjd = starttime_mjd + ntimes * Observation(ms).timepersample  # MJD sec
         obs_list.append(Observation(ms, starttime_mjd, endtime_mjd))
+    channel_slices = None
+    if obs_channel_steps is not None:
+        channel_slices = [
+            misc.thinned_channel_slices(obs.numchannels, *steps)
+            for obs, steps in zip(obs_list, obs_channel_steps, strict=True)
+        ]
     theoretical_rms, unflagged_fraction = misc.calc_theoretical_noise(
-        obs_list, use_lotss_estimate=True
+        obs_list, use_lotss_estimate=True, channel_slices=channel_slices
     )  # Jy/beam
     dynamic_range_global_true_sky = float(img_true_sky.max_value / rms_img_true_sky.min_value)
     dynamic_range_local_true_sky = float(
