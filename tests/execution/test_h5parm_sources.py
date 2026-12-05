@@ -269,3 +269,73 @@ def test_main_duplicates_direction_independent_solutions(monkeypatch, caplog):
     assert created["axesVals"][1] == ["[Patch_A]", "[Patch_B]"]
     assert np.allclose(created["vals"], [[1.0, 1.0], [2.0, 2.0]])
     assert np.allclose(created["weights"], [[0.5, 0.5], [0.75, 0.75]])
+
+
+def test_adjustment_of_a_real_h5parm_can_be_repeated(tmp_path):
+    # A rerun after a restart adjusts an h5parm that is already adjusted. The
+    # patches are named in an order that differs from their order in the h5parm.
+    from losoto.h5parm import h5parm
+
+    skymodel = tmp_path / "calibrators.sky"
+    skymodel.write_text(
+        "FORMAT = Name, Type, Patch, Ra, Dec, I\n"
+        " , , Patch_B, 02:00:00.0, +40.00.00.0\n"
+        "B, POINT, Patch_B, 02:00:00.0, +40.00.00.0, 1.0\n"
+        " , , Patch_A, 01:00:00.0, +30.00.00.0\n"
+        "A, POINT, Patch_A, 01:00:00.0, +30.00.00.0, 1.0\n"
+    )
+    solutions = tmp_path / "solutions.h5"
+    directions = ["[Patch_A]", "[Patch_B]"]
+    with h5parm(str(solutions), readonly=False) as parms:
+        solset = parms.makeSolset("sol000")
+        # DDECal writes this placeholder position for a model read from a column
+        solset.obj.source.append([(name, [0.0, np.pi / 2]) for name in directions])
+        solset.makeSoltab(
+            "phase",
+            "phase000",
+            axesNames=["time", "dir"],
+            axesVals=[[0.0], directions],
+            vals=np.array([[0.1, 0.2]]),
+            weights=np.ones((1, 2)),
+        )
+
+    for _ in range(2):
+        adjust_h5parm_source_coordinates(str(skymodel), str(solutions))
+        with h5parm(str(solutions)) as parms:
+            sources = parms.getSolset("sol000").getSou()
+            values, _ = parms.getSolset("sol000").getSoltab("phase000").getValues()
+        assert list(sources) == directions
+        assert np.degrees(sources["[Patch_A]"]) == pytest.approx([15.0, 30.0])
+        assert np.degrees(sources["[Patch_B]"]) == pytest.approx([30.0, 40.0])
+        assert np.allclose(values, [[0.1, 0.2]])
+
+
+def test_adjustment_of_a_real_h5parm_with_one_patch(tmp_path):
+    # DDECal also gives a single model read from a column the placeholder position
+    from losoto.h5parm import h5parm
+
+    skymodel = tmp_path / "calibrators.sky"
+    skymodel.write_text(
+        "FORMAT = Name, Type, Patch, Ra, Dec, I\n"
+        " , , Patch_A, 01:00:00.0, +30.00.00.0\n"
+        "A, POINT, Patch_A, 01:00:00.0, +30.00.00.0, 1.0\n"
+    )
+    solutions = tmp_path / "solutions.h5"
+    with h5parm(str(solutions), readonly=False) as parms:
+        solset = parms.makeSolset("sol000")
+        solset.obj.source.append([("[Patch_A]", [0.0, np.pi / 2])])
+        solset.makeSoltab(
+            "phase",
+            "phase000",
+            axesNames=["time", "dir"],
+            axesVals=[[0.0], ["[Patch_A]"]],
+            vals=np.array([[0.1]]),
+            weights=np.ones((1, 1)),
+        )
+
+    adjust_h5parm_source_coordinates(str(skymodel), str(solutions))
+
+    with h5parm(str(solutions)) as parms:
+        sources = parms.getSolset("sol000").getSou()
+    assert list(sources) == ["[Patch_A]"]
+    assert np.degrees(sources["[Patch_A]"]) == pytest.approx([15.0, 30.0])

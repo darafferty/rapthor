@@ -13,10 +13,16 @@ import shutil
 import casacore.tables as pt
 import numpy as np
 import pytest
+from astropy.coordinates import SkyCoord
 from losoto.h5parm import h5parm
 
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
+from rapthor.execution.calibrate.collection import (
+    collect_strategy_solve_h5parm,
+    process_collected_solve_product,
+)
 from rapthor.execution.calibrate.solves import run_calibrate_chunk
+from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.image.flux_normalization import create_normalization_h5parm
 from rapthor.lib.records import directory_record
 from rapthor.operations.calibrate.plan import (
@@ -255,7 +261,9 @@ def model_columns_ms(test_ms, test_ms_info, tmp_path_factory):
     The facet_1 and facet_2 columns stand in for the WSClean prediction of two
     facets, and MODEL_DATA for the DI prediction of both. DATA holds their sum
     corrupted by known station phases, so that a first phase solve recovers the
-    phases and leaves nothing for the later solves to find.
+    phases and leaves nothing for the later solves to find. The Patch_2 and
+    Patch_10 columns hold the same two facets under names whose sorted order is
+    not the order of their positions.
     """
     msin = tmp_path_factory.mktemp("model_columns") / "model_columns.ms"
     shutil.copytree(test_ms, msin)
@@ -271,6 +279,7 @@ def model_columns_ms(test_ms, test_ms_info, tmp_path_factory):
             "facet_2": _point_source_visibilities(uvw, frequencies, SECOND_SOURCE_OFFSET),
         }
         models["MODEL_DATA"] = models["facet_1"] + models["facet_2"]
+        models["Patch_2"], models["Patch_10"] = models["facet_1"], models["facet_2"]
         for column, model in models.items():
             table.addcols(
                 pt.maketabdesc(pt.makearrcoldesc(column, 0j, ndim=2, valuetype="complex"))
@@ -439,6 +448,62 @@ def test_wsclean_model_solves_start_from_the_model_with_earlier_solutions_applie
     _assert_phases_match_the_injected_phases(fast, injected_phases, test_ms_info["antennas"][0])
     for phases in medium.values():
         np.testing.assert_allclose(phases, 0.0, atol=0.01)
+
+
+def _offset_position(test_ms_info, offset):
+    """Return the RA and Dec (rad) of a source offset by ``offset`` in l and m."""
+    dec0 = test_ms_info["dec"]
+    n = np.sqrt(1.0 - 2.0 * offset**2)
+    dec = np.arcsin(offset * np.cos(dec0) + n * np.sin(dec0))
+    ra = test_ms_info["ra"] + np.arctan2(offset, n * np.cos(dec0) - offset * np.sin(dec0))
+    return ra, dec
+
+
+def test_wsclean_model_solutions_are_given_the_patch_positions(
+    model_columns_ms, test_ms_info, tmp_path
+):
+    """The collected solutions of the WSClean model columns hold the patch positions.
+
+    DDECal has no sky position for a model read from a data column, so the
+    collection sets them from the calibration sky model. The sorted patch names
+    are not in the order of their positions, so a lookup by index would swap them.
+    """
+    msin, _ = model_columns_ms
+    positions = {
+        "Patch_2": _offset_position(test_ms_info, 0.0),
+        "Patch_10": _offset_position(test_ms_info, SECOND_SOURCE_OFFSET),
+    }
+    skymodel = tmp_path / "calibration.skymodel"
+    lines = ["FORMAT = Name, Type, Patch, Ra, Dec, I"]
+    for name, (ra, dec) in positions.items():
+        coord = SkyCoord(ra, dec, unit="rad")
+        ra_text = coord.ra.to_string(unit="hourangle", sep=":", precision=6)
+        dec_text = coord.dec.to_string(unit="deg", sep=".", precision=6, alwayssign=True)
+        lines += [
+            f" , , {name}, {ra_text}, {dec_text}",
+            f"{name}_s, POINT, {name}, {ra_text}, {dec_text}, 1.0",
+        ]
+    skymodel.write_text("\n".join(lines) + "\n")
+    payload = _calibrate_payload(
+        tmp_path, msin, test_ms_info, "dd", ["fast_phase"], wsclean_predict=True
+    )
+    # The flow names the model columns, and the calibration patches, in sorted order.
+    payload["modeldatacolumn"] = "[Patch_10,Patch_2]"
+    payload["calibrator_patch_names"] = sorted(positions)
+    payload["sourcedb"] = skymodel.as_posix()
+    chunk = payload["chunks"][0]
+
+    records = run_calibrate_chunk(payload, chunk)
+    collected = collect_strategy_solve_h5parm(
+        payload, [records], chunk["solve_slots"][0], ExecutionConfig(task_runner="sync")
+    )
+    processed = process_collected_solve_product(payload, collected)
+
+    with h5parm(processed["combine_record"]["path"]) as solutions:
+        sources = solutions.getSolset("sol000").getSou()
+    assert sorted(sources) == ["[Patch_10]", "[Patch_2]"]
+    for name, position in positions.items():
+        np.testing.assert_allclose(sources[f"[{name}]"], position, atol=1e-6)
 
 
 @pytest.fixture(scope="module")
