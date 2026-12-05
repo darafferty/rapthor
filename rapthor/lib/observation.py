@@ -569,6 +569,7 @@ class Observation(object):
         min_solve_freqstep,
         min_solve_freqstep_short_baselines,
         preapply_dd_solutions,
+        average_visibilities=True,
     ):
         """
         Sets the imaging parameters
@@ -594,6 +595,9 @@ class Observation(object):
         preapply_dd_solutions : bool
             If True, use setup appropriate for case in which all DD
             solutions are preapplied before imaging is done
+        average_visibilities : bool, optional
+            If True, the data are averaged with the image_freqstep and
+            image_timestep steps before imaging
         """
         chan_width_hz = self.channelwidth
         nchan = self.numchannels
@@ -653,6 +657,10 @@ class Observation(object):
             "s" if self.parameters["image_timestep"] > 1 else "",
         )
 
+        # The number of channels that the imaging preparation writes
+        averaged_nchan = nchan // (self.parameters["image_freqstep"] if average_visibilities else 1)
+        self.parameters["image_numchannels"] = averaged_nchan
+
         # BDA limits apply to the shortest baselines, so only consider solutions
         # that are relevant on those baselines.
         target_maxinterval = max(
@@ -671,7 +679,12 @@ class Observation(object):
                 self.get_nearest_freqstep(min_solve_freqstep_short_baselines / chan_width_hz),
             ),
         )
-        self.parameters["image_bda_minchannels"] = max(1, int(nchan / target_freqstep))
+        # DP3's BDA averager refuses a minimum number of channels above the number
+        # of channels it receives, which the averaging before it can reduce below
+        # the number of solution intervals
+        self.parameters["image_bda_minchannels"] = min(
+            max(1, int(nchan / target_freqstep)), averaged_nchan
+        )
         self.log.debug(
             "If BDA is enabled, maxinterval = %.1f s and minchannels = %d will be used for imaging",
             target_maxinterval * timestep_sec,
