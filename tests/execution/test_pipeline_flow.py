@@ -3,6 +3,7 @@ import json
 import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -58,7 +59,10 @@ class RecordingField:
     observations: list[object] = field(default_factory=list)
     image_cube_stokes_list: list[str] = field(default_factory=lambda: ["I"])
     parset: dict = field(
-        default_factory=lambda: {"imaging_specific": {"skip_final_major_iteration": True}}
+        default_factory=lambda: {
+            "imaging_specific": {"skip_final_major_iteration": True},
+            "selfcal_channel_step": 1,
+        }
     )
     convergence_ratio: float = 1.05
     divergence_ratio: float = 1.25
@@ -499,6 +503,63 @@ def test_run_pipeline_preflight_checks_calibration_memory_for_each_cycle(monkeyp
     run_pipeline_preflight(field, steps, ExecutionConfig(task_runner="sync"), set())
 
     assert calls == [(1, 3, steps[0]), (2, 4, steps[1])]
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_run_pipeline_preflight_checks_that_dp3_can_thin_channels(monkeypatch, supported):
+    """A DP3 without the channel step would solve and image all channels."""
+    probed = []
+    field = RecordingField(observations=[SimpleNamespace(ms_filename="input.ms")])
+    field.parset["selfcal_channel_step"] = 2
+    monkeypatch.setattr(
+        "rapthor.execution.pipeline.flow.preflight_execution", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        "rapthor.execution.pipeline.flow.check_calibration_memory", lambda *args: None
+    )
+    monkeypatch.setattr(
+        "rapthor.execution.capabilities.probe_dp3_channel_step",
+        lambda msin, runner=None: probed.append(msin) or (None if supported else "no chanstep"),
+    )
+    steps = [{"do_calibrate": True}]
+
+    if supported:
+        run_pipeline_preflight(field, steps, ExecutionConfig(task_runner="sync"), set())
+    else:
+        with pytest.raises(PreflightError) as exc:
+            run_pipeline_preflight(field, steps, ExecutionConfig(task_runner="sync"), set())
+        assert [(issue.code, issue.option) for issue in exc.value.issues] == [
+            ("dp3_missing_channel_step", "selfcal_channel_step")
+        ]
+        assert "no chanstep" in exc.value.issues[0].message
+    assert probed == ["input.ms"]
+
+
+@pytest.mark.parametrize(
+    "selfcal_channel_step, steps",
+    [
+        pytest.param(1, [{"do_calibrate": True}], id="all-channels"),
+        # The preflight before the concatenation, which uses all channels
+        pytest.param(2, [], id="no-steps"),
+    ],
+)
+def test_run_pipeline_preflight_does_not_probe_dp3_without_thinned_steps(
+    monkeypatch, selfcal_channel_step, steps
+):
+    field = RecordingField()
+    field.parset["selfcal_channel_step"] = selfcal_channel_step
+    monkeypatch.setattr(
+        "rapthor.execution.pipeline.flow.preflight_execution", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        "rapthor.execution.pipeline.flow.check_calibration_memory", lambda *args: None
+    )
+    monkeypatch.setattr(
+        "rapthor.execution.capabilities.probe_dp3_channel_step",
+        lambda *args, **kwargs: pytest.fail("DP3 was probed"),
+    )
+
+    run_pipeline_preflight(field, steps, ExecutionConfig(task_runner="sync"), set())
 
 
 def test_run_pipeline_steps_checks_resolved_memory_before_calibration(monkeypatch):

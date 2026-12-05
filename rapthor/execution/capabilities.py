@@ -164,6 +164,23 @@ def build_dp3_channel_step_probe_command(msin: str) -> list[str]:
     ]
 
 
+def check_dp3_channel_step(
+    msin: str, option: str, runner: CommandRunner = subprocess.run
+) -> Optional[PreflightIssue]:
+    """Return an issue if the DP3 on the PATH cannot thin the channels as option requests."""
+    reason = probe_dp3_channel_step(msin, runner=runner)
+    if reason is None:
+        return None
+    return PreflightIssue(
+        code="dp3_missing_channel_step",
+        option=option,
+        message=(
+            f"{option} > 1 needs a DP3 with msin.chanstep and the chanstep of the filter "
+            f"step (see the installation notes). {reason}"
+        ),
+    )
+
+
 def probe_dp3_channel_step(msin: str, runner: CommandRunner = subprocess.run) -> Optional[str]:
     """
     Return None if DP3 can thin channels, or else why it cannot.
