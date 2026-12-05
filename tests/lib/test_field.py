@@ -857,6 +857,29 @@ def test_check_selfcal_progress(field):
     assert field.check_selfcal_progress() == (False, False, False)
 
 
+@pytest.mark.parametrize(
+    "theoretical_rms, expected_diverged",
+    [
+        pytest.param(1.0, True, id="same-data"),
+        # Half the channels give sqrt(2) more noise, which is not a divergence
+        pytest.param(np.sqrt(2), False, id="half-the-channels"),
+    ],
+)
+def test_check_selfcal_progress_compares_the_noise_relative_to_the_theoretical_noise(
+    field, theoretical_rms, expected_diverged
+):
+    previous = {
+        "median_rms_flat_noise": 1.0,
+        "theoretical_rms": 1.0,
+        "dynamic_range_global_flat_noise": 100.0,
+        "nsources": 10,
+    }
+    current = dict(previous, median_rms_flat_noise=1.3, theoretical_rms=theoretical_rms)
+    field.imaging_sectors[0].diagnostics = [previous, current]
+
+    assert field.check_selfcal_progress().diverged is expected_diverged
+
+
 def test_plot_overview_patches(field):
     plot_filename = "field_overview_1.png"
     plot_path = Path(field.parset["dir_working"]) / "plots" / plot_filename
