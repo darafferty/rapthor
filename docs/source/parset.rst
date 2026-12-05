@@ -697,6 +697,44 @@ The available options are described below under their respective sections.
         the calibrators away from the phase center. The value must be at least 0
         and less than 1.
 
+    calibration_channel_sets
+        Split the direction-dependent solves of each time chunk into this many
+        channel sets (default = 1, no split). With S sets, set s holds channels s,
+        s + S, s + 2S, ... (counted after the averaging of
+        :term:`average_visibilities <average_visibilities (calibration)>`), so
+        every set covers the whole band. Each set is solved by its own DP3 process,
+        with the same chain of solves, its solutions are moved to the centres of the
+        solution intervals of all channels, and the solutions of the sets are then
+        averaged into one solution table per solve: the phases as unit vectors after
+        referencing them to the same station, the amplitudes geometrically, both
+        weighted by the solution weights. A merged solution is flagged where it is
+        flagged in every set, where the sets share no solved station to reference
+        their phases to, and where the phases of the sets cancel out. The tasks of
+        the sets are numbered from 1 (``solve_chunk_N_set_1``) and their solution
+        tables from 0 (``fast_phase_0_set0.h5parm``), as for the time chunks.
+
+        Each process holds about 1/S of the data, so its memory use is about S
+        times lower. The sets run as separate tasks, so they also spread over
+        nodes that the time chunks leave idle, but there is no gain in time when
+        every node already has a chunk, as each node runs one solve at a time.
+
+        Only cycles that use all channels are split: a thinned selfcal cycle (see
+        :term:`selfcal_channel_step`) is not. The direction-independent solves, the
+        generation of screens and either image-based prediction method (see
+        :term:`use_image_based_predict` and :term:`use_wsclean_predict`) always use
+        all channels together. The number of sets actually used is the largest one up
+        to S that divides the solution intervals of the solves after averaging of
+        every observation, so that all observations use the same sets; a smaller
+        number is logged as a warning. Channels that are not evenly spaced are not
+        split. The data of the sets are not averaged with BDA.
+
+        This option is experimental: each set corrects its model with its own
+        earlier solves, so the merged solutions match a solve of all channels only
+        approximately, and their quality is still being measured. Like
+        :term:`selfcal_channel_step`, it needs a DP3 with ``msin.chanstep`` and the
+        ``chanstep`` of the ``filter`` step, and a run must be resumed with the
+        number of sets that it started with.
+
 .. _parset_imaging_options:
 
 ``[imaging]``
