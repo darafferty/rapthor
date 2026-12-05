@@ -43,6 +43,16 @@ def run_calibrate_chunk(
         environment=dp3_environment(),
         shell_operation_cls=shell_operation_cls,
     )
+    output_records = solve_output_records(payload, chunk)
+    offset = thinned_solution_frequency_offset(chunk)
+    if offset:
+        for record in output_records.values():
+            shift_solution_frequencies(record["path"], offset)
+    return output_records
+
+
+def solve_output_records(payload: CalibratePayload, chunk: CalibrateChunkPayload) -> dict:
+    """Return the record of the h5parm of each solve of a chunk, by solve slot."""
     output_records = {}
     for slot in chunk["solve_slots"]:
         label = (
@@ -50,10 +60,6 @@ def run_calibrate_chunk(
             f"{_solve_type_label(slot['solve_type'])} h5parm"
         )
         output_records[f"solve{slot['slot']}"] = require_file(str(slot["h5parm_path"]), label)
-    offset = thinned_solution_frequency_offset(chunk)
-    if offset:
-        for record in output_records.values():
-            shift_solution_frequencies(record["path"], offset)
     return output_records
 
 
