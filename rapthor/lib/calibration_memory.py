@@ -252,12 +252,12 @@ def _averaging_steps(
     mode: str,
     strategy_step: Optional[Mapping[str, object]],
 ) -> tuple[int, int, int]:
-    """Return the time and channel averaging steps and the channel step of the data
-    reaching the solves.
+    """Return the time and channel averaging steps of the data reaching the solves,
+    and the factor by which thinning or channel sets reduce the channels of each solve.
 
-    As in the Calibrate operation, only the DD solves average or are thinned, and not
-    with WSClean prediction or screens. A preflight check runs before the steps are
-    known, so it assumes neither.
+    As in the Calibrate operation, only the DD solves average, are thinned or are split
+    into channel sets, and not with WSClean prediction or screens. A preflight check
+    runs before the steps are known, so it assumes none of these.
     """
     if (
         strategy_step is not None
@@ -269,7 +269,8 @@ def _averaging_steps(
     return (
         observation.parameters["calibration_timestep"],
         observation.parameters["calibration_freqstep"],
-        observation.parameters["calibration_channel_step"],
+        observation.parameters["calibration_channel_step"]
+        * observation.parameters["calibration_channel_sets"],
     )
 
 
@@ -284,8 +285,8 @@ def _estimate_calibration_task(
     """Estimate one observation/solve task using resolved scientific inputs."""
     station_count = len(observation.stations)
     baselines = station_count * (station_count + 1) // 2
-    timestep, freqstep, channel_step = averaging_steps
-    channels = observation.numchannels // (freqstep * channel_step)
+    timestep, freqstep, channel_divisor = averaging_steps
+    channels = observation.numchannels // (freqstep * channel_divisor)
     sampling_interval_seconds = observation.timepersample * timestep
     memory = estimate_dp3_peak_memory(
         baselines=baselines,
