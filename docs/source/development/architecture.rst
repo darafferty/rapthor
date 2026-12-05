@@ -265,8 +265,15 @@ task that runs an external command also writes its output to
        ``dir_working/logs/tasks.jsonl`` under ``skymodels_X``.
    * - Calibrate
      - ``calibrate_dd_X``, ``calibrate_di_X``
-     - ``solve_chunk_N`` runs DP3 on one time chunk. For each solve in the
-       calibration strategy, ``collect_<solve>``, ``process_<solve>`` and
+     - ``solve_chunk_N`` runs DP3 on one time chunk. A chunk split into
+       channel sets (see :term:`calibration_channel_sets`) runs
+       ``solve_chunk_N_set_M`` for each set instead, as separate DP3 tasks, and
+       ``merge_chunk_N`` merges their solutions into those of the chunk. The
+       sets are scheduled like chunks, one per worker, so they use idle
+       workers and need about 1/S of the memory of a chunk; running several
+       sets of a chunk at once on one node needs a node-wide resource budget
+       (item B1 of ``PLAN.md``). For
+       each solve in the calibration strategy, ``collect_<solve>``, ``process_<solve>`` and
        ``plot_<solve>`` gather, smooth and plot the solutions.
        ``combine_h5parms`` and ``finalize_solutions`` make the final solution
        table. When the model is predicted from images (see

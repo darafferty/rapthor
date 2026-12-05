@@ -76,4 +76,12 @@ A few of the processing modules can also be run from the command line. For examp
 
     $ python -m rapthor.execution.calibrate.plotting_cli field-solutions.h5 phase
 
+and the following command merges the solution tables of two channel sets (see :term:`calibration_channel_sets`) that Rapthor kept (with :term:`keep_temporary_files`, or after a failure):
+
+.. code-block:: console
+
+    $ python -m rapthor.execution.calibrate.channel_sets_cli fast_phase_0.h5parm fast_phase_0_set0.h5parm fast_phase_0_set1.h5parm
+
+Solution tables as DP3 wrote them, at the mean frequency of the channels of each set, also need ``--channel-spacing`` with the spacing in Hz of the channels that were split (after any averaging).
+
 A description of the inputs can be obtained by running the module with the ``-h`` flag.
