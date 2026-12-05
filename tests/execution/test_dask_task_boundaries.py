@@ -809,6 +809,55 @@ def _minimal_calibrate_task_graph(monkeypatch, payload):
     return calibrate_task, collect_task, process_task, plot_task, combine_task, finalize_task
 
 
+def test_calibrate_flow_submits_a_task_per_channel_set_and_a_merge(monkeypatch):
+    """The sets of a split chunk are plain DP3 tasks, merged by a python task that
+    receives their records and whose records go to collection like a chunk's."""
+    config = ExecutionConfig(task_runner="sync")
+    payload = representative_calibrate_payload()
+    chunk = payload["chunks"][0]
+    chunk["channel_spacing"] = 1.0e5
+    chunk["channel_sets"] = [
+        deepcopy(chunk)
+        | {
+            "channel_step": 2,
+            "first_channel": set_index,
+            "solve_slots": [
+                chunk["solve_slots"][0]
+                | {
+                    "h5parm": f"solve1_set{set_index}.h5",
+                    "h5parm_path": f"/work/calibrate_1/solve1_set{set_index}.h5",
+                    "nchan": 1,
+                }
+            ],
+        }
+        for set_index in range(2)
+    ]
+    calibrate_task, collect_task, *_ = _minimal_calibrate_task_graph(monkeypatch, payload)
+    merge_task = _CapturedTask(lambda index: {"solve1": file_record("/work/calibrate_1/solve1.h5")})
+    monkeypatch.setattr(calibrate_module, "merge_channel_sets_task", merge_task)
+
+    calibrate_module._run_calibrate_prefect_tasks(payload, execution_config=config)
+
+    assert [
+        (submission["options"]["task_run_name"], submission["options"]["tags"])
+        for submission in calibrate_task.submissions
+    ] == [("solve_chunk_1_set_1", ["dp3"]), ("solve_chunk_1_set_2", ["dp3"])]
+    assert [submission["args"][1] for submission in calibrate_task.submissions] == chunk[
+        "channel_sets"
+    ]
+    assert [
+        (submission["options"]["task_run_name"], submission["options"]["tags"])
+        for submission in merge_task.submissions
+    ] == [("merge_chunk_1", ["python"])]
+    assert merge_task.submissions[0]["args"][1] is chunk
+    assert merge_task.submissions[0]["args"][2] == calibrate_task.futures
+    for submission in [*calibrate_task.submissions, *merge_task.submissions]:
+        _assert_worker_submission_is_serializable(submission, config)
+    assert collect_task.submissions[0]["args"][1] == [
+        {"solve1": file_record("/work/calibrate_1/solve1.h5")}
+    ]
+
+
 def test_calibrate_flow_submits_image_predict_preparation_tasks(monkeypatch):
     config = ExecutionConfig(task_runner="sync")
     payload = _calibrate_prediction_payload(representative_calibrate_payload())
