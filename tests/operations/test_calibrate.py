@@ -234,6 +234,7 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
             self.generate_screens = False
             self.channel_step = 1
             self.channels_thinned = False
+            self.calibration_channel_sets = 1
             self.calibration_strategy = {"dd": ["fast_phase", "medium_phase"], "di": ["full_jones"]}
             self._calibration_strategy_defaulted = False
             self.use_wsclean_predict = False
@@ -1248,17 +1249,30 @@ class TestCalibrate:
         assert expected_message in messages[0].message
 
     @pytest.mark.parametrize("bda_timebase, expect_warning", [(0, False), (20000, True)])
+    @pytest.mark.parametrize(
+        "obs_parameters",
+        [
+            pytest.param(
+                {
+                    "calibration_channel_step": [2, 2],
+                    "calibration_first_channel": [0, 0],
+                    "calibration_channel_spacing": [1e5, 1e5],
+                },
+                id="thinned",
+            ),
+            pytest.param({"calibration_channel_sets": [2, 2]}, id="channel-sets"),
+        ],
+    )
     def test_set_input_parameters_dd_warns_that_thinned_solves_do_not_use_bda(
-        self, calibrate_field, caplog, bda_timebase, expect_warning
+        self, calibrate_field, caplog, obs_parameters, bda_timebase, expect_warning
     ):
-        """Thinned solves leave out BDA, which may take most of the gain in speed."""
-        obs_parameters = {
-            "calibration_channel_step": [2, 2],
-            "calibration_first_channel": [0, 0],
-            "calibration_channel_spacing": [1e5, 1e5],
-        }
+        """Thinned and split solves leave out BDA, which may take most of the gain in
+        speed."""
         calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
-        calibrate_field.channel_step = 2
+        calibrate_field.channel_step = obs_parameters.get("calibration_channel_step", [1])[0]
+        calibrate_field.calibration_channel_sets = obs_parameters.get(
+            "calibration_channel_sets", [1]
+        )[0]
         calibrate_field.calibrate_bda_timebase = bda_timebase
 
         calibrate = Calibrate("dd", field=calibrate_field, index=1)
@@ -1266,6 +1280,79 @@ class TestCalibrate:
             calibrate.set_input_parameters()
 
         assert ("do not use baseline-dependent averaging" in caplog.text) is expect_warning
+
+    @pytest.mark.parametrize(
+        "requested, channel_sets, setting, expected_level, expected_message",
+        [
+            pytest.param(2, [2, 2], None, "INFO", "split into 2 channel sets", id="as-requested"),
+            pytest.param(
+                4,
+                [2, 2],
+                None,
+                "WARNING",
+                "split into 2 channel sets instead of 4",
+                id="fewer-than-requested",
+            ),
+            pytest.param(2, [1, 1], None, "WARNING", "not split into 2 channel sets", id="none"),
+            pytest.param(
+                2, [1, 1], "use_image_based_predict", "WARNING", "use all channels", id="image"
+            ),
+        ],
+    )
+    def test_set_input_parameters_dd_passes_the_channel_sets(
+        self,
+        calibrate_field,
+        caplog,
+        requested,
+        channel_sets,
+        setting,
+        expected_level,
+        expected_message,
+    ):
+        """The DD solves get the channel sets chosen by the field, which are logged once."""
+        obs_parameters = {
+            "calibration_channel_sets": channel_sets,
+            "calibration_channel_spacing": [48828.125, 48828.125],
+        }
+        calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
+        calibrate_field.calibration_channel_sets = requested
+        if setting is not None:
+            setattr(calibrate_field, setting, True)
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=1)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        assert calibrate.input_parms["calibration_channel_sets"] == channel_sets
+        assert calibrate.input_parms["calibration_channel_spacing"] == [48828.125, 48828.125]
+        messages = [
+            record
+            for record in caplog.records
+            if "direction-dependent solves" in record.message
+            and "baseline-dependent" not in record.message
+        ]
+        assert len(messages) == 1
+        assert messages[0].levelname == expected_level
+        assert expected_message in messages[0].message
+
+    def test_set_input_parameters_dd_logs_that_a_thinned_cycle_is_not_split(
+        self, calibrate_field, caplog
+    ):
+        """A thinned cycle has too little signal to be split into channel sets."""
+        obs_parameters = {
+            "calibration_channel_step": [2, 2],
+            "calibration_first_channel": [0, 0],
+            "calibration_channel_spacing": [1e5, 1e5],
+        }
+        calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
+        calibrate_field.channel_step = 2
+        calibrate_field.calibration_channel_sets = 2
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=1)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        assert caplog.text.count("are not split into channel sets") == 1
 
     def test_set_input_parameters_di_does_not_average(self, calibrate_field):
         """DI solves use predicted model data, which DP3 cannot average."""
@@ -2080,6 +2167,7 @@ class TestCalibrate:
                 "calibration_channel_step": [1, 1],
                 "calibration_first_channel": [0, 0],
                 "calibration_channel_spacing": [1e5, 1e5],
+                "calibration_channel_sets": [1, 1],
             }
             return values[name]
 
