@@ -14,7 +14,6 @@ from rapthor.execution.calibrate.collection import (
     plot_processed_solve_product,
     process_collected_solve_product,
 )
-from rapthor.execution.calibrate.commands import parse_steps
 from rapthor.execution.calibrate.payloads import (
     CalibrateChunkPayload,
     CalibratePayload,
@@ -33,6 +32,7 @@ from rapthor.execution.calibrate.prediction import (
 )
 from rapthor.execution.calibrate.solves import run_calibrate_chunk, run_calibrate_screen_chunk
 from rapthor.execution.calibrate.validation import validate_calibrate_payload
+from rapthor.execution.commands import parse_steps
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.outputs import cleanup_intermediate_outputs
 from rapthor.execution.payloads import assert_serializable_payload
