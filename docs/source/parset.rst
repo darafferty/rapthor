@@ -160,6 +160,50 @@ The available options are described below under their respective sections.
         A cycle that does not calibrate keeps the chunks of the cycle before it, whose
         solutions it applies.
 
+    selfcal_channel_step
+        Use one of every N channels for self calibration (default = 1, all channels).
+        The channels are counted after any frequency averaging (see
+        :term:`average_visibilities <average_visibilities (calibration)>` and
+        :term:`average_visibilities <average_visibilities (imaging)>`). The middle
+        channel of each group of N is used (for even N, the lower of the two middle
+        ones), so that the kept channels cover the whole band and the solution
+        intervals are centred close to those of all channels. The direction-dependent
+        calibration solves and the imaging of the selfcal cycles, and the imaging for
+        the initial sky model, use these channels, which lowers their memory use and
+        usually makes them faster, at the cost of noisier solutions and images (by
+        about the square root of N). When selfcal used fewer channels, the final cycle
+        is always run, with all channels, unless selfcal diverged or failed.
+
+        All observations use the same step, the largest one up to N that divides the
+        solution intervals of every observation after averaging (for calibration) and
+        the channels of every observation after averaging, leaving at least 4 of them
+        (for imaging); a smaller step is logged as a warning. All channels are used by
+        the direction-independent solves, which use model data predicted for all
+        channels, by the flux-scale normalization, and when the channels are not evenly
+        spaced. With screens or either image-based prediction method (see
+        :term:`use_image_based_predict` and :term:`use_wsclean_predict`), the
+        calibration uses all channels but the imaging is still thinned.
+
+        Thinned calibration solves run without baseline-dependent averaging (see
+        :term:`bda_timebase <bda_timebase (calibration)>`), as DP3 places the
+        solutions of thinned data that it averaged with BDA at the wrong
+        frequencies. With BDA enabled, thinning therefore speeds up the solves by
+        less than N, and may not speed them up at all for data that BDA reduces
+        much, and the memory use falls by less than N as well (the DP3 memory check
+        before each cycle leaves BDA out in either case). A warning is logged when
+        BDA is enabled for a thinned calibration. A DP3 that places these solutions
+        correctly would allow BDA in time on thinned data, which is left for a later
+        version. The imaging averages thinned data with BDA in time only.
+
+        This option is experimental: its effect on the quality of the solutions and
+        images is still being measured, in particular at low signal-to-noise, for
+        amplitude solves and with many directions. It needs a DP3 with
+        ``msin.chanstep`` and the ``chanstep`` of the ``filter`` step (see
+        :ref:`faq_installation`). Rapthor checks the DP3 on the machine that starts
+        the run, so the other nodes must use the same DP3. A run must be resumed with
+        the channel step that it started with, as the products of its operations hold
+        the channels of that step.
+
     final_data_fraction
         Fraction of the data to use in the final processing pass, i.e., after selfcal
         finishes (default = 1.0). When it is less than one, time ranges are used as in

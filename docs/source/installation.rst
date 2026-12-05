@@ -50,6 +50,14 @@ How can I use containers (Docker or Singularity) with Rapthor?
     If no matching version labels are present, the helper reports an error and
     exits with a nonzero status.
 
+Which DP3 do I need to thin the channels of self calibration?
+    A :term:`selfcal_channel_step` above 1 needs a DP3 that can read every Nth
+    channel (``msin.chanstep``) and keep every Nth channel after averaging (the
+    ``chanstep`` of the ``filter`` step). Older versions of DP3 ignore
+    these options with a warning and would use all channels, so Rapthor checks
+    the DP3 on the machine that starts the run and stops if it lacks them. The
+    other nodes of a cluster must use the same DP3.
+
 How can I troubleshoot a Rapthor problem?
     If you see a message in the terminal or the main log
     (``dir_working/logs/rapthor.log``) like:
