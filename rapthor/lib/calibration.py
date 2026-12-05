@@ -67,21 +67,29 @@ def wsclean_predict_beam_interval(value) -> float:
     return interval
 
 
-def calibration_channel_step(
+def calibration_channel_reduction(
     channel_step: int,
+    channel_sets: int,
     *,
     generate_screens: bool,
     use_image_based_predict: bool,
     use_wsclean_predict: bool,
-) -> int:
-    """Return the channel step requested for the direction-dependent solves of a cycle.
+) -> tuple[int, int]:
+    """Return the channel step and the number of channel sets requested for the
+    direction-dependent solves of a cycle.
 
-    The solves of a thinned cycle use every Nth channel of the averaged data. Screen
-    solves (IDGCal) do not use the DP3 steps, and neither image-based prediction path
-    has been tested on thinned data, so all channels are used with them. The
-    direction-independent solves read model data predicted beforehand for all
-    channels, which DP3 cannot thin, so they always use all channels.
+    The solves of a thinned cycle use every Nth channel of the averaged data. The
+    solves of a cycle that uses all channels can instead be split into S
+    interleaved channel sets, which are solved separately and then merged. A
+    thinned cycle is not split further, as each set would have too little signal.
+    Screen solves (IDGCal) do not use the DP3 steps, and neither image-based
+    prediction path has been tested on thinned data, so all channels are solved
+    together with them. The direction-independent solves read model data predicted
+    beforehand for all channels, which DP3 cannot thin, so they always use all
+    channels together.
     """
     if generate_screens or use_image_based_predict or use_wsclean_predict:
-        return 1
-    return channel_step
+        return 1, 1
+    if channel_step > 1:
+        return channel_step, 1
+    return 1, channel_sets
