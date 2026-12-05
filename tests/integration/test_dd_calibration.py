@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 from losoto.h5parm import h5parm
 
+from rapthor.execution.commands import normalize_command
+
 from .utils import (
     find_command_records,
     first_command_arguments,
@@ -249,3 +251,78 @@ def test_rapthor_run_dd_slow_gains(
     # 600 s strategy interval / 10 s samples
     assert int(dp3_arguments["solve1.solint"]) * timestep == 60
     assert int(dp3_arguments["solve1.nchan"]) * freqstep == SLOW_SOLINT_CHANNELS
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("requires_dp3_channel_step")
+@pytest.mark.parametrize(
+    "generated_parset_path",
+    [
+        (
+            "tests/resources/integration_template.parset",
+            "tests/resources/integration_true_sky.txt",
+            "tests/resources/integration_apparent_sky.txt",
+        )
+    ],
+    indirect=True,
+)
+def test_rapthor_run_thins_the_selfcal_channels(
+    generated_parset_path, calibrate_then_image_only_strategy_path
+):
+    """Selfcal solves the DD terms and images on every second channel, and the DI
+    full-Jones terms on all channels; the final cycle images all channels with the
+    solutions of the thinned selfcal. The imaging data are averaged with BDA, in time
+    only when they are thinned."""
+    updated_parset_path = update_parset_path(
+        generated_parset_path,
+        {
+            "allow_internet_access": "False",
+            "strategy": str(calibrate_then_image_only_strategy_path),
+            # The BDA options of the imaging
+            "bda_timebase": "20000.0",
+            "bda_frequencybase": "1000.0",
+        },
+    )
+    parset = configparser.ConfigParser()
+    parset.read(updated_parset_path)
+    parset["global"]["selfcal_channel_step"] = "2"
+    with Path(updated_parset_path).open("w") as fp:
+        parset.write(fp)
+    # Without averaging, the 8-channel solution intervals and imaging channels allow
+    # a channel step of 2, and the reader thins the data
+    _set_calibration_averaging(updated_parset_path, False)
+
+    working_dir = get_working_dir_from_parset(updated_parset_path)
+    print("---Rapthor working dir: ", working_dir)
+
+    command = ["rapthor", str(updated_parset_path)]
+    result = subprocess.run(command, capture_output=True, text=True, check=True)
+    output = f"{result.stdout}\n{result.stderr}"
+    assert result.returncode == 0, f"Rapthor failed with output:\n{output}"
+    assert "Operation image_2 completed" in output
+    assert "Rapthor has finished :)" in output
+
+    for operation, thinned in [
+        ("calibrate_1", True),
+        ("calibrate_di_1", False),
+        ("image_1", True),
+        ("image_2", False),
+    ]:
+        dp3_arguments = first_command_arguments(
+            working_dir, operation=operation, executable="DP3", contains="msin.starttime"
+        )
+        assert dp3_arguments.get("msin.chanstep") == ("2" if thinned else None), operation
+        if operation.startswith("image"):
+            assert "bdaavg" in dp3_arguments["steps"], operation
+            assert float(dp3_arguments["bdaavg.frequencybase"]) == (0.0 if thinned else 1000.0)
+    # Thinned data are not averaged with BDA before the solves
+    calibrate_arguments = first_command_arguments(
+        working_dir, operation="calibrate_1", executable="DP3"
+    )
+    assert "bdaavg" not in calibrate_arguments["steps"]
+    # The 4 channels kept give at most 4 output channels
+    wsclean_records = find_command_records(
+        working_dir, operation="image_1", executable="wsclean", contains="-channels-out"
+    )
+    tokens = normalize_command(wsclean_records[0].command)
+    assert int(tokens[tokens.index("-channels-out") + 1]) <= 4
