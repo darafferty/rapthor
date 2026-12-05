@@ -1641,6 +1641,33 @@ def test_selfcal_cycles_share_the_chunks_of_the_intervals_inherited_from_earlier
     assert field.observations is observations
 
 
+def test_rechunking_cuts_each_observation_from_its_own_peeled_data(
+    field, make_chunking_observation
+):
+    """Two observations overlap in time. A cycle with shorter solves splits each one's
+    peeled data into three chunks, cut from that observation's peeled data (and not
+    the other one's, which covers the same times)."""
+    first, _ = make_chunking_observation(12, ms_filename="first.ms")
+    second, _ = make_chunking_observation(12, ms_filename="second.ms", starttime=50)
+    field.full_observations = [first, second]
+    field.parset["cluster_specific"]["max_nodes"] = 3
+    steps = [_full_jones_step(120), _full_jones_step(40)]
+    chunk_observations(field, steps[:1], data_fraction=1.0)
+    # Stand in for the peeling of the first cycle, which points each chunk at its
+    # peeled data
+    for obs in field.observations:
+        obs.ms_filename = f"{obs.name}_field"
+
+    rechunk_observations(field, steps, 1)
+
+    assert [obs.ms_filename for obs in field.observations] == (
+        ["first.ms_field"] * 3 + ["second.ms_field"] * 3
+    )
+    assert [obs.full_ms_filename for obs in field.observations] == (
+        ["first.ms"] * 3 + ["second.ms"] * 3
+    )
+
+
 @pytest.mark.parametrize(
     "num_samples, final_data_fraction, expected",
     [
