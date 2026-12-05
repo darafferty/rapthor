@@ -912,11 +912,16 @@ def write_scalar_h5parm(
     directions=("[Patch_0]",),
     times=(0.0,),
     frequencies=(1.0e8,),
+    weights=1.0,
+    polarizations=(),
 ):
     """Write a Rapthor-style scalar solution h5parm with phase000 and optionally amplitude000.
 
-    ``phases`` and ``amplitudes`` may be scalars or arrays broadcastable to the
-    (time, freq, ant, dir) solution shape. Returns the path as a string.
+    ``phases``, ``amplitudes`` and ``weights`` may be scalars or arrays
+    broadcastable to the (time, freq, ant, dir) solution shape. With
+    ``polarizations``, such as ("XX", "YY") for a diagonal solve, the soltabs
+    get a trailing pol axis and the shape becomes (time, freq, ant, dir, pol).
+    Returns the path as a string.
     """
     antennas = list(antennas)
     directions = list(directions)
@@ -926,6 +931,8 @@ def write_scalar_h5parm(
         "ant": antennas,
         "dir": directions,
     }
+    if polarizations:
+        axes["pol"] = list(polarizations)
     shape = tuple(len(values) for values in axes.values())
     with h5parm(str(path), readonly=False) as solutions:
         solset = solutions.makeSolset("sol000")
@@ -941,6 +948,6 @@ def write_scalar_h5parm(
                 axesNames=list(axes),
                 axesVals=list(axes.values()),
                 vals=np.broadcast_to(np.asarray(values, dtype=float), shape).copy(),
-                weights=np.ones(shape),
+                weights=np.broadcast_to(np.asarray(weights, dtype=float), shape).copy(),
             )
     return str(path)
