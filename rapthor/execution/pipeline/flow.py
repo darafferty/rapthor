@@ -2,6 +2,7 @@
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Optional
 
 from prefect import flow
@@ -17,12 +18,14 @@ from rapthor.execution.pipeline.plan import (
     SUPPORTED_PIPELINE_FEATURES,
     calibration_mode_flags,
     collect_pipeline_features,
+    needs_concatenate_operation,
 )
 from rapthor.execution.pipeline.skymodels import update_field
 from rapthor.execution.prefect_logging import publish_python_logs_to_prefect
 from rapthor.execution.task_runner import run_flow_with_task_runner
 from rapthor.execution.working_dir_lock import working_directory_lock
 from rapthor.lib.calibration_memory import check_calibration_memory
+from rapthor.reset import find_operations
 
 log = logging.getLogger("rapthor")
 
@@ -136,13 +139,17 @@ def _run_locked_pipeline(
         log.info("Prefect run tags: %s", ", ".join(config.run_tags))
 
     field = hooks.build_field(parset)
-    needs_concatenation = any(len(obs) > 1 for obs in field.epoch_observations)
+    needs_concatenation = needs_concatenate_operation(field)
     if needs_concatenation:
+        _check_concatenation_runs_first(parset["dir_working"])
         hooks.preflight_execution(field, [], config, {"concatenate"})
-        log.info(
-            "MS files with different frequencies found for one or more epochs. "
-            "Concatenation over frequency will be done."
-        )
+        if any(len(obs) > 1 for obs in field.epoch_observations):
+            log.info(
+                "MS files with different frequencies found for one or more epochs. "
+                "Concatenation over frequency will be done."
+            )
+        if not field.use_array_beam:
+            log.info("The full beam is used: the beam applied to the input data will be undone.")
         _run_required_operation(factories.concatenate, "concatenate", field, 1)
 
     strategy_steps = hooks.set_strategy(field)
@@ -479,6 +486,31 @@ def _sync_execution_config_to_parset(parset: dict, execution_config: ExecutionCo
             "keep_temporary_files": execution_config.keep_temporary_files,
         }
     )
+
+
+def _check_concatenation_runs_first(working_dir: str) -> None:
+    """
+    Refuse to resume a run in which other operations started before Concatenate.
+
+    Their results come from the input data as they were, which the Concatenate
+    operation changes. This happens for a full-beam run started by an earlier version
+    of Rapthor, which undid the beam only in concatenated data, or started with the
+    array beam.
+    """
+    pipelines_dir = Path(working_dir) / "pipelines"
+    if (pipelines_dir / "concatenate_1" / ".done").is_file():
+        return
+    started = [name for name in find_operations(pipelines_dir) if name != "concatenate_1"]
+    if started:
+        raise ValueError(
+            f"Operations have already run in {working_dir} without the Concatenate "
+            f"operation, which must run first: {', '.join(started)}. It runs when the "
+            "frequency bands of an epoch are joined and, since this version, also when "
+            "the full beam is used (use_array_beam = False), to undo the beam applied to "
+            "the input data. To redo the run with it, reset its first operation "
+            f"({started[0]}) with 'rapthor -r', or start a new run in a new working "
+            "directory."
+        )
 
 
 def _run_required_operation(factory: Optional[Callable], name: str, *args) -> object:

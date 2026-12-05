@@ -98,6 +98,14 @@ This release includes the following changes:
       whole number of 4-sample fast-phase intervals. Earlier versions split the
       data into chunks with equal numbers of samples, so the last solution
       interval of most chunks was partial.
+    - With the full beam (:term:`use_array_beam` = ``False``), the beam applied
+      to the input data is now undone whether or not the data are
+      concatenated, so that calibration and prediction do not model the beam
+      on data that are already corrected for it. Earlier versions undid it
+      only in concatenated data. This writes a copy of the data at the start
+      of the run. A run whose other operations started without this step, such
+      as a full-beam run started with an earlier version, stops with
+      instructions to reset it, as its results come from the data as they were.
 
 
 Version 3.0 (unreleased)

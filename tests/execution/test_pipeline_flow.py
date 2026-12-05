@@ -19,6 +19,7 @@ from rapthor.execution.pipeline.flow import (
 from rapthor.execution.pipeline.plan import (
     SUPPORTED_PIPELINE_FEATURES,
     collect_pipeline_features,
+    needs_concatenate_operation,
 )
 from rapthor.execution.working_dir_lock import WorkingDirectoryInUse, working_directory_lock
 from tests.conftest import _get_test_run_root
@@ -42,6 +43,7 @@ class RecordingField:
     cycle_number: int = 1
     dde_mode: str = "single"
     epoch_observations: list[list[object]] = field(default_factory=lambda: [[object()]])
+    use_array_beam: bool = True
     do_check: bool = False
     do_normalize: bool = False
     make_quv_images: bool = False
@@ -761,6 +763,89 @@ def test_run_pipeline_preflight_rejects_runtime_before_operations():
         for event in lifecycle.field.events
         if event["operation"] in {"image", "mosaic"}
     ] == []
+
+
+@pytest.mark.parametrize(
+    ("epoch_observations", "use_array_beam", "expected"),
+    [
+        ([["obs-a"]], True, False),
+        ([["obs-a", "obs-b"]], True, True),
+        ([["obs-a"]], False, True),
+    ],
+    ids=["single-ms-array-beam", "bands-to-concatenate", "full-beam"],
+)
+def test_run_pipeline_runs_concatenate_to_concatenate_or_undo_the_beam(
+    epoch_observations, use_array_beam, expected
+):
+    """With the full beam, the Concatenate operation also runs when no epoch is
+    concatenated: it undoes the beam applied to the input data, so that calibration and
+    prediction treat the data alike whether or not they are concatenated."""
+    lifecycle = RecordingPipelineLifecycle(
+        parset=_pipeline_parset(),
+        strategy_steps=[_image_step()],
+        epoch_observations=epoch_observations,
+        field_updates={"use_array_beam": use_array_beam},
+    )
+
+    field = run_pipeline(
+        "input.parset",
+        operation_factories=RECORDING_FACTORIES,
+        lifecycle_hooks=lifecycle.hooks(),
+        execution_config=ExecutionConfig(task_runner="sync"),
+    )
+
+    concatenated = [event for event in field.events if event["operation"] == "concatenate"]
+    assert len(concatenated) == (1 if expected else 0)
+    assert ("concatenate" in lifecycle.preflight_features) is expected
+    assert needs_concatenate_operation(field) is expected
+
+
+def _finished_operations(parset, *names):
+    pipelines_dir = Path(parset["dir_working"]) / "pipelines"
+    for name in names:
+        (pipelines_dir / name).mkdir(parents=True)
+        (pipelines_dir / name / ".done").touch()
+
+
+def test_run_pipeline_refuses_to_undo_the_beam_after_other_operations_ran():
+    """A run started without the Concatenate operation, by an earlier version or with
+    the array beam, has results made from the data that the operation would change."""
+    parset = _pipeline_parset()
+    _finished_operations(parset, "calibrate_1", "predict_1", "image_1")
+    lifecycle = RecordingPipelineLifecycle(
+        parset=parset,
+        strategy_steps=[_image_step()],
+        field_updates={"use_array_beam": False},
+    )
+
+    with pytest.raises(ValueError, match=r"calibrate_1, predict_1, image_1.*rapthor -r"):
+        run_pipeline(
+            "input.parset",
+            operation_factories=RECORDING_FACTORIES,
+            lifecycle_hooks=lifecycle.hooks(),
+            execution_config=ExecutionConfig(task_runner="sync"),
+        )
+
+    assert not any(event["operation"] == "concatenate" for event in lifecycle.field.events)
+
+
+def test_run_pipeline_resumes_after_the_concatenate_operation():
+    parset = _pipeline_parset()
+    _finished_operations(parset, "concatenate_1", "calibrate_1")
+    lifecycle = RecordingPipelineLifecycle(
+        parset=parset,
+        strategy_steps=[_image_step()],
+        field_updates={"use_array_beam": False},
+    )
+
+    field = run_pipeline(
+        "input.parset",
+        operation_factories=RECORDING_FACTORIES,
+        lifecycle_hooks=lifecycle.hooks(),
+        execution_config=ExecutionConfig(task_runner="sync"),
+    )
+
+    assert any(event["operation"] == "concatenate" for event in field.events)
 
 
 def test_run_pipeline_preflight_supports_shared_facet_rw():
