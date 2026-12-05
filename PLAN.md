@@ -644,7 +644,8 @@ fragment alone does not establish a regression in these cases.
     enabled", December 2026). DP3 is not pinned: the Dockerfiles default to
     master and CI builds the DP3 head, so fresh images have the fix. The
     component path already uses BDA by default, so with older builds its seeds
-    from earlier cycles are lost too.
+    from earlier cycles are lost too. The WSClean path no longer seeds the
+    solves at all (see L06).
   - **Checked with that DP3:** BDAAverager averages every data buffer,
     including the `extradatacolumns` model columns and the `predict.*`
     buffers, with the weights and flags of the data. BDA DDECal reuses and
@@ -693,6 +694,26 @@ fragment alone does not establish a regression in these cases.
   `_idgcal_solve_command` passes only `term-0`: the sky model drawn at its
   reference frequency. The screens are therefore solved against a model
   without spectral indices. Supporting the terms needs an IDGCal change.
+- [ ] **L06 — DDECal has no positions for model data columns.** DP3 gives each
+  `msin.extradatacolumns` column the phase centre before it has read it from
+  the MS (`MsReader` calls `InitializeColumns` before `ReadArrayInformation`),
+  so the column lies at RA 0°, Dec 90°; a `modeldatacolumns` column lies at the
+  phase centre. DDECal writes this position for every direction into the
+  h5parm `source` table, and seeds each direction from the h5parm direction
+  nearest to it. This holds in the container's DP3 (6.6-136, `2cf52e0f`) and in
+  master (`463112ca`, December 2026), and neither has an option that gives a
+  model column a position. Rapthor now sets the patch positions in every
+  collected DD h5parm, but cannot correct DDECal's own directions: on the
+  WSClean path, solves seeded with the true phases and one iteration left
+  three of four directions 1.5–1.9 rad from them, against less than 1e-4 rad
+  on the DP3 paths. The WSClean path therefore does not seed the DD solves. **Upstream
+  need:** a way to set the direction of each model column (for example a
+  `msin.extradatadirections` list, or positions read from a sky model for
+  `reusemodel` and `modeldatacolumns` directions), and setting the extra
+  columns' direction after the phase centre is read. With it, pass the patch
+  positions and restore the seeds, checked by a real-DP3 seed test. The DP3
+  image-based path is not affected: its `predict.*` directions take the
+  positions in the facet region file.
 
 ### Changes Already Covered or Superseded
 

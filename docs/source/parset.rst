@@ -275,6 +275,13 @@ The available options are described below under their respective sections.
         <bda_timebase (calibration)>`) averages the predicted model with the data,
         after the beam and the corrections are applied.
 
+        The solves do not start from the solutions of the previous cycle, as they
+        do with the other prediction methods. DP3 starts each direction from the
+        earlier solution nearest to it on the sky, but it does not know the
+        positions of the model columns that WSClean predicts, so it would start
+        every direction from the same earlier solution. The solves may therefore
+        need more iterations to converge.
+
         WSClean predicts into an uncompressed copy of the data of each calibration
         time chunk, which is kept in :term:`dir_working` and removed when the
         calibration has finished. Each copy also holds one model column per
