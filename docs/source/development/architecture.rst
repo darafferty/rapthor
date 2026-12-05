@@ -275,7 +275,9 @@ task that runs an external command also writes its output to
        facet regions and, if the solves scale the model by the normalization
        (only with ``use_image_based_predict``),
        ``adjust_normalization_h5parm`` sets one direction per calibration
-       patch in the normalization h5parm that they use. With
+       patch in the normalization h5parm that they use.
+       ``write_draw_skymodel`` writes the copy of the sky model that the model
+       images of both paths are drawn from. With
        ``use_image_based_predict``, ``draw_model`` draws the model images
        that DP3 predicts from. With ``use_wsclean_predict``,
        ``read_predict_facets`` reads the facet names,

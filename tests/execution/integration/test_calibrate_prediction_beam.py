@@ -10,7 +10,8 @@ prediction task on copies of the small test Measurement Set, for a sky model wit
 a source at the phase centre and one 1.5 degrees away, where the beam differs from
 the beam at the phase centre. Each model is written by the production solve
 command, so the checks also show that the solve does not apply the beam again to
-a model predicted from images.
+a model predicted from images. Further tests check the spectra of the sources in the
+models.
 """
 
 import math
@@ -32,12 +33,14 @@ from rapthor.execution.calibrate.prediction import (
     model_image_region_widths,
     plan_wsclean_predict_models,
     prepare_wsclean_predict_chunk,
+    write_draw_model_skymodel,
     wsclean_predict_facet_info,
 )
 from rapthor.execution.calibrate.solves import build_calibrate_chunk_command
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.environments import dp3_environment
 from rapthor.execution.shell import run_external_command
+from rapthor.lib.miscellaneous import get_max_spectral_terms
 from rapthor.lib.observation import Observation
 from tests.execution.conftest import requires_dp3
 
@@ -64,6 +67,10 @@ IMAGE_SIZE = 2048
 TOLERANCE = 3e-4
 # For Gaussian sources (see the test of the sampled model image)
 GAUSSIAN_TOLERANCE = 5e-3
+# The WSClean path predicts each band with the flux at its centre, which for a
+# spectral index of -0.8 differs from the spectrum by 0.8 * 0.1 MHz / 134 MHz = 6e-4
+# at the edges of the 0.2-MHz band of the test MS (5e-4 measured)
+WSCLEAN_BAND_TOLERANCE = 1e-3
 
 
 def _solve_slot(workdir, **overrides):
@@ -90,10 +97,11 @@ def _solve_slot(workdir, **overrides):
     return slot
 
 
-def _write_sky_model(test_ms_info, path, offset_fwhm_arcsec=None):
+def _write_sky_model(test_ms_info, path, offset_fwhm_arcsec=None, spectral_indices=None):
     """Write the two-source sky model, using the model image centre as positions.
 
-    The offset source is a circular Gaussian if ``offset_fwhm_arcsec`` is given.
+    The offset source is a circular Gaussian if ``offset_fwhm_arcsec`` is given. The
+    sources have flat spectra, or the logarithmic ``spectral_indices`` of each source.
     """
     ra, dec = lsmtool.utils.format_coordinates(
         math.degrees(test_ms_info["ra"]), math.degrees(test_ms_info["dec"])
@@ -101,16 +109,24 @@ def _write_sky_model(test_ms_info, path, offset_fwhm_arcsec=None):
     dec_deg = math.degrees(test_ms_info["dec"])
     _, offset_dec = lsmtool.utils.format_coordinates(0.0, dec_deg + SOURCE_OFFSET_DEG)
     frequency = float(np.mean(test_ms_info["frequencies"]))
+    spectra = (
+        ["[], false"] * len(PATCH_NAMES)
+        if spectral_indices is None
+        else [f"{indices}, true" for indices in spectral_indices]
+    )
     lines = [
         "FORMAT = Name, Type, Patch, Ra, Dec, I, SpectralIndex='[]', LogarithmicSI, "
         f"ReferenceFrequency='{frequency}', MajorAxis, MinorAxis, Orientation",
         "",
     ]
-    for patch, source_dec in zip(PATCH_NAMES, [dec, offset_dec]):
-        shape = "POINT, {patch}, {ra}, {source_dec}, 1.0, [], false, , , , "
+    for patch, source_dec, spectrum in zip(PATCH_NAMES, [dec, offset_dec], spectra):
+        shape = f"POINT, {{patch}}, {{ra}}, {{source_dec}}, 1.0, {spectrum}, , , , "
         if patch == "offset" and offset_fwhm_arcsec is not None:
             fwhm = offset_fwhm_arcsec
-            shape = f"GAUSSIAN, {{patch}}, {{ra}}, {{source_dec}}, 1.0, [], false, , {fwhm}, {fwhm}, 0.0"
+            shape = (
+                f"GAUSSIAN, {{patch}}, {{ra}}, {{source_dec}}, 1.0, {spectrum}, , "
+                f"{fwhm}, {fwhm}, 0.0"
+            )
         lines.append(f" , , {patch}, {ra}, {source_dec}")
         lines.append(f"{patch}_src, " + shape.format(patch=patch, ra=ra, source_dec=source_dec))
     path.write_text("\n".join(lines) + "\n")
@@ -146,6 +162,7 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
         )
         workdir.mkdir()
         msin = _copy_test_ms(test_ms, workdir, applied_beam)
+        num_spectral_terms = get_max_spectral_terms(sky_model["skymodel"])
         payload = {
             "mode": "dd",
             "calibration_kind": "dd_fast_phase",
@@ -184,8 +201,11 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
                 "max_predict_bandwidth_hz": 2e6,
                 # Update the beam at every time sample, as the reference does
                 "predict_beam_interval_s": 0.0,
-                "num_spectral_terms": 1,
-                "model_images": [(workdir / "calibration_model-term-0.fits").as_posix()],
+                "num_spectral_terms": num_spectral_terms,
+                "model_images": [
+                    (workdir / f"calibration_model-term-{term}.fits").as_posix()
+                    for term in range(num_spectral_terms)
+                ],
                 "ra_mid": math.degrees(test_ms_info["ra"]),
                 "dec_mid": math.degrees(test_ms_info["dec"]),
                 "facet_region_width_ra": region_widths[0],
@@ -202,6 +222,8 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
         }
         config = ExecutionConfig(task_runner="sync")
         region_record = make_predict_region_file(payload)
+        if path != "component":
+            write_draw_model_skymodel(payload)
 
         if path == "wsclean":
             facet_info = wsclean_predict_facet_info(region_record)
@@ -389,3 +411,27 @@ def test_prediction_places_the_model_image_at_the_phase_centre(predict_model, te
     )
 
     assert _relative_difference(shifted, component) > 1.0
+
+
+@pytest.mark.parametrize(
+    "path, tolerance",
+    [
+        pytest.param("dp3_image", TOLERANCE, id="dp3_image"),
+        pytest.param("wsclean", WSCLEAN_BAND_TOLERANCE, id="wsclean"),
+    ],
+)
+def test_prediction_of_sources_with_different_numbers_of_spectral_terms(
+    predict_model, test_ms_info, tmp_path, path, tolerance
+):
+    """The DP3 path draws as many spectral terms as the source with the most has. WSClean
+    read the terms that the other source lacks past the end of its list, which made the
+    model wrong by a factor of 1e24, so the sources are drawn with lists padded with
+    zeros. The WSClean path draws only the first term."""
+    sky_model = _write_sky_model(
+        test_ms_info, tmp_path / "spectra.skymodel", spectral_indices=["[-0.8]", "[-0.8, -0.3]"]
+    )
+    component = predict_model("component", sky_model=sky_model)
+
+    image_based = predict_model(path, sky_model=sky_model)
+
+    assert _relative_difference(image_based, component) < tolerance
