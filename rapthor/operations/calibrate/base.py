@@ -54,8 +54,9 @@ class Calibrate(FlowOperation):
 
         # Add DD-specific parameters only when needed
         if self.mode == "dd":
-            # Set whether image-based prediction is used. Note that generation
-            # of screens (IDGCal) requires image-based prediction.
+            # Set which image-based prediction path is used. Screen generation
+            # (IDGCal) needs the model images that the DP3 path draws, so it
+            # selects the DP3 path instead of the WSClean path.
             self.use_image_based_predict = (
                 self.field.generate_screens or self.field.use_image_based_predict
             )
@@ -106,8 +107,9 @@ class Calibrate(FlowOperation):
             model_image_frequency_bandwidth = model_image_ra_dec = model_image_imsize = None
             model_image_cellsize = None
             facet_region_widths = [None, None]
-            # Only image-based prediction, which screen generation also uses, draws model
-            # images, and their geometry reads all baseline coordinates of the data
+            # Only the two image-based prediction paths, one of which screen generation
+            # also uses, draw model images, and their geometry reads all baseline
+            # coordinates of the data
             if self.use_image_based_predict or self.use_wsclean_predict:
                 (
                     model_image_frequency_bandwidth,
