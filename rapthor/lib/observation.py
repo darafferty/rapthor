@@ -626,26 +626,32 @@ class Observation(object):
             )
         )
 
-    def set_calibration_channel_step(self, channel_step):
+    def set_calibration_channel_step(self, channel_step, channel_sets=1):
         """
         Sets the channel step of the solves, which use one of every channel_step
-        averaged channels
+        averaged channels, or the number of channel sets they are split into
 
         The middle channel of each group of channel_step channels (the lower of the
         middle two for an even step) is used, which keeps the centers of the solution
         intervals closest to those of all channels. The spacing of the averaged
         channels is set as well, by which the solution frequencies of a thinned solve
-        are moved to the centers of the solution intervals of all channels. Note:
-        set_calibration_averaging_parameters() must be called first
+        (or of a channel set) are moved to the centers of the solution intervals of
+        all channels. Note: set_calibration_averaging_parameters() must be called
+        first
 
         Parameters
         ----------
         channel_step : int
             The channel step (see get_calibration_channel_step_multiple)
+        channel_sets : int, optional
+            The number of channel sets, which must divide the same number of channels
+            as the channel step. Only one of channel_step and channel_sets may be
+            above 1
         """
         self.parameters["calibration_channel_step"] = channel_step
         self.parameters["calibration_first_channel"] = (channel_step - 1) // 2
-        # Channels are thinned only when they are evenly spaced
+        self.parameters["calibration_channel_sets"] = channel_sets
+        # Channels are thinned or split only when they are evenly spaced
         spacing = (
             self.channelfreqs[1] - self.channelfreqs[0]
             if self.numchannels > 1

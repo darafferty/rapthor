@@ -680,6 +680,16 @@ class TestObservation:
         assert observation.parameters["calibration_freqstep"] == 1
         assert observation.get_calibration_channel_step_multiple(["fast"]) == 8
 
+    def test_set_calibration_channel_step_sets_the_channel_sets(self, observation):
+        """Channel sets use all channels, so the solves are not thinned."""
+        observation.parameters["calibration_freqstep"] = 1
+
+        observation.set_calibration_channel_step(1, 4)
+
+        assert observation.parameters["calibration_channel_sets"] == 4
+        assert observation.parameters["calibration_channel_step"] == 1
+        assert observation.parameters["calibration_first_channel"] == 0
+
     @pytest.mark.parametrize(
         "channel_step, expected_first_channel", [(1, 0), (2, 0), (3, 1), (4, 1)]
     )

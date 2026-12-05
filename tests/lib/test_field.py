@@ -401,6 +401,43 @@ def test_set_obs_parameters_thins_the_dd_solves_of_all_observations_alike(
 
 
 @pytest.mark.parametrize(
+    "channel_step, setting, multiples, expected_channel_sets",
+    [
+        pytest.param(1, None, [8, 8], 4, id="split"),
+        # The observations use the same sets, so that their solutions match
+        pytest.param(1, None, [8, 6], 2, id="common-sets-of-two-observations"),
+        # A thinned cycle is not split further
+        pytest.param(2, None, [8, 8], 1, id="thinned"),
+        pytest.param(1, "generate_screens", [8, 8], 1, id="screens"),
+        pytest.param(1, "use_image_based_predict", [8, 8], 1, id="image-based-predict"),
+        pytest.param(1, "use_wsclean_predict", [8, 8], 1, id="wsclean-predict"),
+    ],
+)
+def test_set_obs_parameters_splits_the_dd_solves_of_all_observations_alike(
+    field, monkeypatch, channel_step, setting, multiples, expected_channel_sets
+):
+    """Only the DD solves of cycles that use all channels are split into channel sets,
+    only when DP3 solves on its own model, and all observations use the same sets."""
+    field.calibration_strategy = {"dd": ["slow_gains", "medium_phase"], "di": ["fast_phase"]}
+    field.channel_step = channel_step
+    field.calibration_channel_sets = 4
+    field.observations = [field.observations[0], field.observations[0].copy()]
+    if setting is not None:
+        setattr(field, setting, True)
+    remaining_multiples = iter(multiples)
+    monkeypatch.setattr(
+        Observation,
+        "get_calibration_channel_step_multiple",
+        lambda obs, intervals: next(remaining_multiples),
+    )
+
+    field.set_obs_parameters()
+
+    assert field.get_obs_parameters("calibration_channel_sets") == [expected_channel_sets] * 2
+    assert field.get_obs_parameters("calibration_channel_step") == [channel_step] * 2
+
+
+@pytest.mark.parametrize(
     "fulljones_cycle_number, expected_solution_intervals, expected_spacings",
     [
         # A supplied file has no cycle number, so its own grid limits the averaging
