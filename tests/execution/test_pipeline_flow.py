@@ -62,6 +62,7 @@ class RecordingField:
     parset: dict = field(
         default_factory=lambda: {
             "imaging_specific": {"skip_final_major_iteration": True},
+            "calibration_specific": {"calibration_channel_sets": 1},
             "selfcal_channel_step": 1,
         }
     )
@@ -332,6 +333,7 @@ def _pipeline_parset(**updates):
         "input_skymodel": None,
         "selfcal_channel_step": 1,
         "imaging_specific": {"skip_final_major_iteration": True},
+        "calibration_specific": {"calibration_channel_sets": 1},
     }
     parset.update(updates)
     return parset
@@ -510,11 +512,22 @@ def test_run_pipeline_preflight_checks_calibration_memory_for_each_cycle(monkeyp
 
 
 @pytest.mark.parametrize("supported", [True, False])
-def test_run_pipeline_preflight_checks_that_dp3_can_thin_channels(monkeypatch, supported):
+@pytest.mark.parametrize(
+    "selfcal_channel_step, channel_sets, expected_option",
+    [
+        pytest.param(2, 1, "selfcal_channel_step", id="thinning"),
+        pytest.param(1, 2, "calibration_channel_sets", id="channel-sets"),
+        pytest.param(2, 2, "selfcal_channel_step and calibration_channel_sets", id="both"),
+    ],
+)
+def test_run_pipeline_preflight_checks_that_dp3_can_thin_channels(
+    monkeypatch, supported, selfcal_channel_step, channel_sets, expected_option
+):
     """A DP3 without the channel step would solve and image all channels."""
     probed = []
     field = RecordingField(observations=[SimpleNamespace(ms_filename="input.ms")])
-    field.parset["selfcal_channel_step"] = 2
+    field.parset["selfcal_channel_step"] = selfcal_channel_step
+    field.parset["calibration_specific"]["calibration_channel_sets"] = channel_sets
     monkeypatch.setattr(
         "rapthor.execution.pipeline.flow.preflight_execution", lambda *args, **kwargs: None
     )
@@ -533,25 +546,27 @@ def test_run_pipeline_preflight_checks_that_dp3_can_thin_channels(monkeypatch, s
         with pytest.raises(PreflightError) as exc:
             run_pipeline_preflight(field, steps, ExecutionConfig(task_runner="sync"), set())
         assert [(issue.code, issue.option) for issue in exc.value.issues] == [
-            ("dp3_missing_channel_step", "selfcal_channel_step")
+            ("dp3_missing_channel_step", expected_option)
         ]
         assert "no chanstep" in exc.value.issues[0].message
     assert probed == ["input.ms"]
 
 
 @pytest.mark.parametrize(
-    "selfcal_channel_step, steps",
+    "selfcal_channel_step, channel_sets, steps",
     [
-        pytest.param(1, [{"do_calibrate": True}], id="all-channels"),
+        pytest.param(1, 1, [{"do_calibrate": True}], id="all-channels"),
         # The preflight before the concatenation, which uses all channels
-        pytest.param(2, [], id="no-steps"),
+        pytest.param(2, 1, [], id="no-steps"),
+        pytest.param(1, 2, [], id="no-steps-with-channel-sets"),
     ],
 )
 def test_run_pipeline_preflight_does_not_probe_dp3_without_thinned_steps(
-    monkeypatch, selfcal_channel_step, steps
+    monkeypatch, selfcal_channel_step, channel_sets, steps
 ):
     field = RecordingField()
     field.parset["selfcal_channel_step"] = selfcal_channel_step
+    field.parset["calibration_specific"]["calibration_channel_sets"] = channel_sets
     monkeypatch.setattr(
         "rapthor.execution.pipeline.flow.preflight_execution", lambda *args, **kwargs: None
     )
@@ -1074,19 +1089,45 @@ def test_run_pipeline_thins_the_channels_of_selfcal_but_not_of_the_final_cycle()
     assert field.channel_step == 1
 
 
+def _channel_options_parset(selfcal_channel_step=1, channel_sets=1):
+    return _pipeline_parset(
+        selfcal_channel_step=selfcal_channel_step,
+        calibration_specific={"calibration_channel_sets": channel_sets},
+    )
+
+
 @pytest.mark.parametrize(
-    "record, channel_step",
+    "record, options, expected_message",
     [
-        pytest.param(None, 2, id="no-record"),
-        pytest.param({}, 2, id="option-not-recorded"),
-        pytest.param({"selfcal_channel_step": 2}, 1, id="thinned-before"),
-        pytest.param({"selfcal_channel_step": 2}, 4, id="other-step"),
+        pytest.param(None, (2, 1), r"selfcal_channel_step = 1 \(now 2\)", id="no-record"),
+        pytest.param({}, (2, 1), r"selfcal_channel_step = 1 \(now 2\)", id="not-recorded"),
+        pytest.param(
+            {"selfcal_channel_step": 2},
+            (1, 1),
+            r"selfcal_channel_step = 2 \(now 1\)",
+            id="thinned-before",
+        ),
+        pytest.param(
+            {"selfcal_channel_step": 2},
+            (4, 1),
+            r"selfcal_channel_step = 2 \(now 4\)",
+            id="other-step",
+        ),
+        # A record without the channel sets was written before they existed
+        pytest.param(
+            {"selfcal_channel_step": 1},
+            (1, 2),
+            r"calibration_channel_sets = 1 \(now 2\)",
+            id="channel-sets",
+        ),
     ],
 )
-def test_run_pipeline_refuses_to_resume_with_another_selfcal_channel_step(record, channel_step):
-    """Products of a run with another channel step hold other channels. Runs without a
-    record of the option used all channels."""
-    parset = _pipeline_parset(selfcal_channel_step=channel_step)
+def test_run_pipeline_refuses_to_resume_with_other_channel_options(
+    record, options, expected_message
+):
+    """Products of a run with another channel step hold other channels, and solutions
+    merged from other channel sets differ. Runs without a record of an option used 1."""
+    parset = _channel_options_parset(*options)
     _finished_operations(parset, "calibrate_1")
     if record is not None:
         (Path(parset["dir_working"]) / "pipelines" / "channel_options.json").write_text(
@@ -1094,7 +1135,7 @@ def test_run_pipeline_refuses_to_resume_with_another_selfcal_channel_step(record
         )
     lifecycle = RecordingPipelineLifecycle(parset=parset, strategy_steps=[_image_step()])
 
-    with pytest.raises(ValueError, match=r"selfcal_channel_step = .*calibrate_1.*rapthor -r"):
+    with pytest.raises(ValueError, match=rf"{expected_message}.*calibrate_1.*rapthor -r"):
         run_pipeline(
             "input.parset",
             operation_factories=RECORDING_FACTORIES,
@@ -1103,22 +1144,25 @@ def test_run_pipeline_refuses_to_resume_with_another_selfcal_channel_step(record
 
 
 @pytest.mark.parametrize("started", [(), ("concatenate_1",)])
-def test_run_pipeline_records_the_selfcal_channel_step_of_a_new_run(started):
-    parset = _pipeline_parset(selfcal_channel_step=2)
+def test_run_pipeline_records_the_channel_options_of_a_new_run(started):
+    parset = _channel_options_parset(selfcal_channel_step=2, channel_sets=4)
     _finished_operations(parset, *started)
     lifecycle = RecordingPipelineLifecycle(parset=parset, strategy_steps=[_image_step()])
 
     run_pipeline(
         "input.parset", operation_factories=RECORDING_FACTORIES, lifecycle_hooks=lifecycle.hooks()
     )
-    # A resumed run with the same step is accepted
+    # A resumed run with the same options is accepted
     _finished_operations(parset, "image_1")
     run_pipeline(
         "input.parset", operation_factories=RECORDING_FACTORIES, lifecycle_hooks=lifecycle.hooks()
     )
 
     record = Path(parset["dir_working"]) / "pipelines" / "channel_options.json"
-    assert json.loads(record.read_text()) == {"selfcal_channel_step": 2}
+    assert json.loads(record.read_text()) == {
+        "selfcal_channel_step": 2,
+        "calibration_channel_sets": 4,
+    }
 
 
 def test_run_pipeline_repeats_final_cycle_on_the_data_of_the_cycle_before():
