@@ -32,17 +32,21 @@ def do_final_pass(field, selfcal_steps, final_step):
     Check the processing state to determine whether a final pass is needed.
 
     A final pass is needed when selfcal was not done, when the final strategy step
-    differs from the last selfcal step, or when the final cycle would use other data,
-    switch to screens (in hybrid mode) or make products that only a final pass makes
-    (QUV images, image cubes or residual visibilities).
+    differs from the last selfcal step, or when the final cycle would use other data
+    (other time ranges, or all channels after a thinned selfcal), switch to screens
+    (in hybrid mode) or make products that only a final pass makes (QUV images, image
+    cubes or residual visibilities).
     """
     if not selfcal_steps:
         return True
 
     if field.do_check and (field.selfcal_state.diverged or field.selfcal_state.failed):
         log.warning(
-            "Selfcal diverged or failed, so skipping final cycle (with a data fraction of %.2f)",
+            "Selfcal diverged or failed, so skipping final cycle (with a data fraction of %.2f)%s",
             field.parset["final_data_fraction"],
+            ". The last images are those of selfcal, which used only some of the channels"
+            if field.channels_thinned
+            else "",
         )
         return False
 
@@ -60,7 +64,7 @@ def do_final_pass(field, selfcal_steps, final_step):
         final_plan = _chunk_plan(
             field, [final_step], field.parset["final_data_fraction"], shared=False
         )
-        return not _is_chunked_as_planned(field.observations, final_plan)
+        return not _is_chunked_as_planned(field.observations, final_plan) or field.channels_thinned
 
     return True
 
