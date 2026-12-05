@@ -255,3 +255,62 @@ def test_prepare_restart_remakes_a_stopped_ms_and_then_reuses_it(
     assert file_tree_state(record["path"]) == product_state
     assert not (workdir / ".prep.ms.partial").exists()
     assert file_tree_state(test_ms) == input_state
+
+
+@pytest.mark.usefixtures("requires_dp3_channel_step")
+@pytest.mark.parametrize(
+    "prepare_data_steps, freqstep, frequencybase, expected_channel_groups",
+    [
+        # Channels 0, 2, 4 and 6
+        pytest.param("[shift]", 1, None, [[0], [2], [4], [6]], id="reader"),
+        # Averaged channels 0-1 and 4-5 of the 4 averaged channels
+        pytest.param("[shift,avg]", 2, None, [[0, 1], [4, 5]], id="filter-after-averager"),
+        # BDA averages the thinned channels in time only
+        pytest.param("[shift,bdaavg]", 1, 1e9, [[0], [2], [4], [6]], id="bda"),
+    ],
+)
+def test_prepare_thinned_data_keeps_every_second_channel(
+    test_ms,
+    test_ms_info,
+    phasecenter,
+    tmp_path,
+    prepare_data_steps,
+    freqstep,
+    frequencybase,
+    expected_channel_groups,
+):
+    """Every spectral window of the prepared MS holds the channels kept after averaging."""
+    sector = {
+        "data_colname": "DATA",
+        "phasecenter": phasecenter,
+        "max_threads": 2,
+        "prepare_data_steps": prepare_data_steps,
+        "timebase": 1e9,
+        "frequencybase": frequencybase,
+    }
+    task = {
+        "msin": test_ms,
+        "msout": "prep.ms",
+        "msout_path": (tmp_path / "prep.ms").as_posix(),
+        "starttime": test_ms_info["starttime"],
+        "ntimes": 0,
+        "freqstep": freqstep,
+        "timestep": 1,
+        "maxinterval": 2.5 * (test_ms_info["times"][1] - test_ms_info["times"][0]),
+        "minchannels": 1,
+        "channel_step": 2,
+        "first_channel": 0,
+    }
+    input_state = file_tree_state(test_ms)
+
+    record = prepare_visibility_ms(
+        sector, task, tmp_path.as_posix(), ExecutionConfig(task_runner="sync")
+    )
+
+    frequencies = test_ms_info["frequencies"]
+    with pt.table(f"{record['path']}::SPECTRAL_WINDOW", ack=False) as spectral_windows:
+        for chan_freq in spectral_windows.getcol("CHAN_FREQ"):
+            np.testing.assert_allclose(
+                chan_freq, [frequencies[group].mean() for group in expected_channel_groups]
+            )
+    assert file_tree_state(test_ms) == input_state
