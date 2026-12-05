@@ -128,6 +128,15 @@ See [operation semantics](../docs/source/operations.rst),
   solution frequencies are moved to the centres of the solution intervals of all
   channels (half a processed channel for an even step), so thinned and full
   solutions share one frequency axis for seeding, collection and application.
+- Channel sets (`calibration_channel_sets`) split the DD solves of a cycle that
+  uses all channels into S interleaved sets (set s: channels s, s + S, ...),
+  solved by separate DP3 processes, each moved to the full-channel interval
+  centres like a thinned solve, and merged solve by solve (phases as
+  station-referenced unit vectors, amplitudes geometrically, weighted). Each set
+  corrects its model with its own earlier solves, so the merge is exact only to
+  first order. One number of sets for all observations; never for thinned
+  cycles, DI/full-Jones solves, screens or image-based prediction, and without
+  BDA.
 - Model completeness, source filtering, beam conventions and normalization can
   change fluxes or astrometry even when RMS improves.
 - For changes to products feeding later cycles, check relevant flux ratios,

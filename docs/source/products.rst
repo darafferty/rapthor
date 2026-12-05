@@ -27,6 +27,8 @@ Rapthor produces the following output inside the working directory:
 
     A calibration operation writes the plots of each solve to its own subdirectory, for example ``pipelines/calibrate_1/plots/solve1_phase/``. Only the plots listed in the operation's outputs are copied to ``plots/``; a resumed run replaces the plots of an interrupted attempt.
 
+    When the solves are split into channel sets (see :term:`calibration_channel_sets`), each set writes its own solution table for each solve and time chunk, for example ``fast_phase_0_set1.h5parm`` for the second set of ``fast_phase_0.h5parm`` (the sets are counted from 0 in file names and from 1 in task names, such as ``solve_chunk_1_set_2``). They are merged into the table of the chunk and removed once the operation has finished; they are kept when it fails (or with :term:`keep_temporary_files`), and a resumed run solves every set again.
+
 ``plots/``
     Directory containing the plots of the calibration solutions and images. See :ref:`calibrate` and :ref:`image` for a detailed description of the plots. Overview plots of the field, showing the coverage of the calibration model and the images for each cycle, are also placed here (``field_overview_X.png``, where ``X`` is the cycle number).
 
