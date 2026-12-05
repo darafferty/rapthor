@@ -10,15 +10,18 @@ import numpy as np
 import pytest
 from losoto.h5parm import h5parm
 
+import rapthor.execution.calibrate.channel_sets as calibrate_channel_sets
 import rapthor.execution.calibrate.collection as calibrate_collection
 import rapthor.execution.calibrate.flow as calibrate_module
 import rapthor.execution.calibrate.prediction as calibrate_prediction
+import rapthor.execution.calibrate.solves as calibrate_solves
 from rapthor.execution.artifacts import (
     ArtifactWriters,
     publish_plot_artifacts,
     publish_plot_file_records,
 )
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
+from rapthor.execution.calibrate.channel_sets import merge_channel_set_h5parms
 from rapthor.execution.calibrate.commands import (
     PLOT_SOLUTIONS_MODULE,
     CalibrationSolveOptions,
@@ -47,7 +50,12 @@ from rapthor.execution.calibrate.validation import validate_calibrate_payload
 from rapthor.execution.commands import normalize_command
 from rapthor.execution.config import ExecutionConfig
 from rapthor.lib.field import Field as RapthorField
-from rapthor.lib.records import directory_record, file_record, validate_output_record
+from rapthor.lib.records import (
+    directory_record,
+    file_record,
+    partial_product_path,
+    validate_output_record,
+)
 from rapthor.operations.calibrate.base import Calibrate
 from tests.conftest import write_scalar_h5parm
 from tests.execution.conftest import run_flow_for_test
@@ -2191,6 +2199,32 @@ def test_shift_solution_frequencies_moves_the_frequencies_of_every_soltab(tmp_pa
         np.testing.assert_allclose(solutions.getSolset("sol000").getSoltab("phase000").val, 0.5)
 
 
+def test_channel_sets_moved_and_merged_lie_at_the_frequencies_of_all_channels(tmp_path):
+    """Two sets of an 8-channel band with 4-channel solution intervals: DP3 gives each
+    set the mean frequency of its channels, the solve moves them to the centres of the
+    intervals of all channels, and the merge keeps those, as a solve of all channels
+    would give them."""
+    channels = 100e6 + 1e5 * np.arange(8)
+    full_centres = channels.reshape(2, 4).mean(axis=1)
+    paths = []
+    for set_index in range(2):
+        path = write_scalar_h5parm(
+            tmp_path / f"solve_set{set_index}.h5parm",
+            ["CS001", "CS002"],
+            frequencies=channels[set_index::2].reshape(2, 2).mean(axis=1),
+        )
+        set_chunk = {"channel_step": 2, "first_channel": set_index, "channel_spacing": 1e5}
+        shift_solution_frequencies(path, thinned_solution_frequency_offset(set_chunk))
+        paths.append(path)
+
+    merge_channel_set_h5parms(paths, str(tmp_path / "merged.h5parm"), channel_sets=2)
+
+    with h5parm(str(tmp_path / "merged.h5parm")) as merged:
+        np.testing.assert_allclose(
+            merged.getSolset("sol000").getSoltab("phase000").freq, full_centres
+        )
+
+
 def test_calibrate_payload_from_inputs_rejects_thinning_that_splits_a_solution_interval(
     tmp_path,
 ):
@@ -3982,6 +4016,159 @@ def test_run_calibrate_flow_reruns_wsclean_prediction_over_retained_intermediate
     assert all("msout.overwrite=True" in command for command in copy_commands)
     assert not any(path.exists() for path in retained)
     assert all((tmp_path / f"input_chunk_{index}.ms").is_dir() for index in range(2))
+
+
+@pytest.fixture
+def fake_channel_set_merge(monkeypatch):
+    """Record the channel-set merges, which write a placeholder h5parm, and the shifts of
+    the solution frequencies of the sets, which the placeholder h5parms cannot take."""
+    merges = []
+    monkeypatch.setattr(
+        calibrate_solves,
+        "shift_solution_frequencies",
+        lambda path, offset: merges.append(("shift", os.path.basename(path), offset)),
+    )
+
+    def merge(inputs, output, *, channel_sets):
+        merges.append((list(inputs), output, channel_sets))
+        Path(output).write_text("merged")
+
+    monkeypatch.setattr(calibrate_channel_sets, "merge_channel_set_h5parms", merge)
+    return merges
+
+
+def _channel_set_paths(tmp_path, chunk_index=1, set_count=2):
+    return [
+        tmp_path / f"{solve}_{chunk_index}_set{set_index}.h5parm"
+        for set_index in range(set_count)
+        for solve in ("fast_phase", "medium1_phase")
+    ]
+
+
+@pytest.mark.parametrize("keep_temporary_files", [False, True])
+def test_run_calibrate_flow_solves_and_merges_channel_sets(
+    prefect_server,
+    tmp_path,
+    fake_calibrate_shell_operation_cls,
+    fake_channel_set_merge,
+    keep_temporary_files,
+):
+    """The second chunk is solved as two channel sets, whose h5parms are merged into
+    those of the chunk before collection; the set h5parms are intermediates."""
+    input_parms = _use_local_timechunk_dirs(_dd_channel_set_input_parms(), tmp_path)
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    outputs = run_flow_for_test(
+        calibrate_flow,
+        payload,
+        execution_config=ExecutionConfig(
+            task_runner="sync", keep_temporary_files=keep_temporary_files
+        ),
+        shell_operation_cls=fake_calibrate_shell_operation_cls,
+    )
+
+    assert outputs["combined_solutions"] == file_record(
+        tmp_path / "combined_fast_medium1_phases.h5parm"
+    )
+    commands = _command_tokens(fake_calibrate_shell_operation_cls)
+    solve_commands = [command for command in commands if command[0] == "DP3"]
+    assert [
+        [token for token in command if token.startswith(("msin.chanstep", "msin.startchan"))]
+        for command in solve_commands
+    ] == [[], ["msin.startchan=0", "msin.chanstep=2"], ["msin.startchan=1", "msin.chanstep=2"]]
+    # Each set moves its solutions to the centres of the intervals of all channels:
+    # set 0 (channels 0 and 2 of 0-3) up and set 1 down by half a 200 kHz channel,
+    # so that the merge then finds the sets at the same frequencies
+    assert fake_channel_set_merge == [
+        *[
+            ("shift", f"{solve}_1_set{set_index}.h5parm", offset)
+            for set_index, offset in enumerate([1.0e5, -1.0e5])
+            for solve in ("fast_phase", "medium1_phase")
+        ],
+        *[
+            (
+                [str(tmp_path / f"{solve}_1_set{set_index}.h5parm") for set_index in range(2)],
+                partial_product_path(str(tmp_path / f"{solve}_1.h5parm")),
+                2,
+            )
+            for solve in ("fast_phase", "medium1_phase")
+        ],
+    ]
+    collect_commands = [command for command in commands if command[0] == "H5parm_collector.py"]
+    assert [command[2] for command in collect_commands] == [
+        f"{tmp_path / f'{solve}_0.h5parm'},{tmp_path / f'{solve}_1.h5parm'}"
+        for solve in ("fast_phase", "medium1_phase")
+    ]
+    for path in _channel_set_paths(tmp_path):
+        assert path.exists() is keep_temporary_files
+    assert (tmp_path / "fast_phase_1.h5parm").exists() is keep_temporary_files
+
+
+def test_run_calibrate_flow_reruns_a_failed_channel_set(
+    prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_channel_set_merge
+):
+    """A failed set fails the flow before the merge and keeps the h5parms of the other
+    sets; the rerun solves every set again, merges them and then removes them."""
+
+    class FailingSetShellOperation(fake_calibrate_shell_operation_cls):
+        def run(self):
+            if "solve1.h5parm=fast_phase_1_set1.h5parm" in self.kwargs["commands"][-1]:
+                raise RuntimeError("DP3 failed on set 2")
+            return super().run()
+
+    input_parms = _use_local_timechunk_dirs(_dd_channel_set_input_parms(), tmp_path)
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    with pytest.raises(Exception, match="DP3 failed on set 2"):
+        run_flow_for_test(
+            calibrate_flow,
+            payload,
+            execution_config=ExecutionConfig(task_runner="sync"),
+            shell_operation_cls=FailingSetShellOperation,
+        )
+
+    assert not [merge for merge in fake_channel_set_merge if merge[0] != "shift"]
+    assert all(path.is_file() for path in _channel_set_paths(tmp_path, set_count=1))
+    assert not (tmp_path / "fast_phase_1.h5parm").exists()
+
+    run_flow_for_test(
+        calibrate_flow,
+        payload,
+        execution_config=ExecutionConfig(task_runner="sync"),
+        shell_operation_cls=fake_calibrate_shell_operation_cls,
+    )
+
+    assert [merge[0] for merge in fake_channel_set_merge if merge[0] != "shift"] == [
+        [str(tmp_path / f"{solve}_1_set{set_index}.h5parm") for set_index in range(2)]
+        for solve in ("fast_phase", "medium1_phase")
+    ]
+    assert not any(path.exists() for path in _channel_set_paths(tmp_path))
+
+
+def test_run_calibrate_flow_keeps_the_channel_sets_when_their_merge_fails(
+    prefect_server, tmp_path, monkeypatch, fake_calibrate_shell_operation_cls
+):
+    """A failed merge fails the flow with its own error, leaves no merged h5parm and
+    keeps the h5parms of all sets."""
+    monkeypatch.setattr(calibrate_solves, "shift_solution_frequencies", lambda *args: None)
+
+    def fail(inputs, output, *, channel_sets):
+        raise ValueError("The sets cannot be merged")
+
+    monkeypatch.setattr(calibrate_channel_sets, "merge_channel_set_h5parms", fail)
+    input_parms = _use_local_timechunk_dirs(_dd_channel_set_input_parms(), tmp_path)
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    with pytest.raises(ValueError, match="The sets cannot be merged"):
+        run_flow_for_test(
+            calibrate_flow,
+            payload,
+            execution_config=ExecutionConfig(task_runner="sync"),
+            shell_operation_cls=fake_calibrate_shell_operation_cls,
+        )
+
+    assert all(path.is_file() for path in _channel_set_paths(tmp_path))
+    assert not (tmp_path / "fast_phase_1.h5parm").exists()
 
 
 def test_run_calibrate_flow_fails_when_image_predict_model_is_missing(

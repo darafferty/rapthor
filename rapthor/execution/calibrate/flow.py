@@ -4,6 +4,7 @@ from typing import Mapping, Optional
 
 from prefect import flow, task
 
+from rapthor.execution.calibrate.channel_sets import merge_chunk_channel_sets
 from rapthor.execution.calibrate.collection import (
     active_solution_product_index,
     collect_screen_solutions,
@@ -96,13 +97,15 @@ def _run_calibrate_prefect_tasks(
             _cleanup_calibrate_intermediates(original_payload, payload, result)
         return result
 
-    solve_records = [
-        calibrate_chunk_task.with_options(
-            **task_run_options("solve_chunk", index + 1, tags=["dp3"])
-        ).submit(payload, chunk, execution_config=config)
+    chunk_solves = [
+        _submit_chunk_solve(payload, chunk, index, config)
         for index, chunk in enumerate(payload["chunks"])
     ]
-    solve_records = [record.result() for record in solve_records]
+    for _, set_futures in chunk_solves:
+        # A failed set leaves the merge pending, which hides the error of the set
+        for set_future in set_futures:
+            set_future.result()
+    solve_records = [records.result() for records, _ in chunk_solves]
     collected_products = [
         collect_h5parms_task.with_options(
             **task_run_options(_solve_task_run_name("collect", solve_slot), tags=["python"])
@@ -145,6 +148,32 @@ def _run_calibrate_prefect_tasks(
     return result
 
 
+def _submit_chunk_solve(
+    payload: CalibratePayload, chunk: CalibrateChunkPayload, index: int, config: ExecutionConfig
+):
+    """Submit the solve of one chunk, or the solves of its channel sets and their merge.
+
+    Each set is a task of its own, so that the sets spread over idle workers as
+    the chunks do. The merge returns the records of an unsplit chunk. Returns the
+    future of the records of the chunk and the futures of its sets.
+    """
+    if "channel_sets" not in chunk:
+        records = calibrate_chunk_task.with_options(
+            **task_run_options("solve_chunk", index + 1, tags=["dp3"])
+        ).submit(payload, chunk, execution_config=config)
+        return records, []
+    set_records = [
+        calibrate_chunk_task.with_options(
+            **task_run_options("solve_chunk", index + 1, "set", set_index + 1, tags=["dp3"])
+        ).submit(payload, set_chunk, execution_config=config)
+        for set_index, set_chunk in enumerate(chunk["channel_sets"])
+    ]
+    records = merge_channel_sets_task.with_options(
+        **task_run_options("merge_chunk", index + 1, tags=["python"])
+    ).submit(payload, chunk, set_records)
+    return records, set_records
+
+
 def _cleanup_calibrate_intermediates(original_payload, payload, result) -> None:
     """Discard step-only solve and prediction products after the entire flow succeeds."""
     paths = []
@@ -152,10 +181,11 @@ def _cleanup_calibrate_intermediates(original_payload, payload, result) -> None:
     for chunk in payload["chunks"]:
         if chunk.get("output_h5parm_path"):
             paths.append(chunk["output_h5parm_path"])
-        for slot in chunk.get("solve_slots", []):
-            paths.append(slot["h5parm_path"])
-            if slot.get("initialsolutions_h5parm"):
-                inputs.append(slot["initialsolutions_h5parm"])
+        for solved_chunk in [chunk, *chunk.get("channel_sets", [])]:
+            for slot in solved_chunk.get("solve_slots", []):
+                paths.append(slot["h5parm_path"])
+                if slot.get("initialsolutions_h5parm"):
+                    inputs.append(slot["initialsolutions_h5parm"])
     for key in ("sourcedb", "normalize_h5parm", "applycal_h5parm", "fulljones_h5parm"):
         if original_payload.get(key):
             inputs.append(original_payload[key])
@@ -308,6 +338,24 @@ def calibrate_chunk_task(
             execution_config=execution_config,
             shell_operation_cls=shell_operation_cls,
         )
+
+
+@task(name="merge_channel_sets")
+def merge_channel_sets_task(
+    payload: CalibratePayload,
+    chunk: CalibrateChunkPayload,
+    set_records: list[dict],
+) -> dict:
+    """Prefect task wrapper for merging the solutions of the channel sets of one chunk."""
+    assert_serializable_payload(set_records)
+    # The solve of each set has moved its solutions to the centres of the solution
+    # intervals of all channels, so the sets have the same frequencies
+    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
+        result = merge_chunk_channel_sets(
+            payload, chunk, set_records, channel_sets=len(chunk["channel_sets"])
+        )
+    assert_serializable_payload(result)
+    return result
 
 
 @task(name="screen_chunk")

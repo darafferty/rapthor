@@ -85,13 +85,16 @@ def test_preflight_uses_max_directions_and_largest_solve():
     assert estimate.memory.time_steps == 5
 
 
-def _resolved_parameters(solint_fast_timestep, timestep=1, freqstep=1, channel_step=1):
+def _resolved_parameters(
+    solint_fast_timestep, timestep=1, freqstep=1, channel_step=1, channel_sets=1
+):
     """Return resolved observation parameters for one fast-phase solve."""
     return {
         "solint_fast_timestep": solint_fast_timestep,
         "calibration_timestep": timestep,
         "calibration_freqstep": freqstep,
         "calibration_channel_step": channel_step,
+        "calibration_channel_sets": channel_sets,
     }
 
 
@@ -264,9 +267,16 @@ def test_resolved_dd_check_uses_averaged_data():
     assert estimate.peak_memory_gb == pytest.approx(3 * 2 * 3 * (4 + 1) * 80 / 1e9)
 
 
-def test_resolved_dd_check_uses_thinned_data():
-    """DD solves use one of every 2 of the 4 channels left after averaging 8 by 2."""
-    observation = _observation(channels=8, parameters=_resolved_parameters(6, 1, 2, 2))
+@pytest.mark.parametrize(
+    "channel_step, channel_sets",
+    [pytest.param(2, 1, id="thinned"), pytest.param(1, 2, id="channel-sets")],
+)
+def test_resolved_dd_check_uses_thinned_data(channel_step, channel_sets):
+    """A DD solve process uses one of every 2 of the 4 channels left after averaging 8
+    by 2, either as a thinned solve or as one of 2 channel sets."""
+    observation = _observation(
+        channels=8, parameters=_resolved_parameters(6, 1, 2, channel_step, channel_sets)
+    )
     field = _field(observations=[observation], calibration_strategy={"dd": ["fast_phase"]})
 
     estimate = check_calibration_memory(field, 2, 4)
@@ -287,7 +297,7 @@ def test_resolved_dd_check_uses_thinned_data():
 def test_check_uses_unaveraged_data_when_calibration_does(
     calibration_strategy, field_settings, strategy_step
 ):
-    observation = _observation(channels=8, parameters=_resolved_parameters(6, 2, 2, 2))
+    observation = _observation(channels=8, parameters=_resolved_parameters(6, 2, 2, 2, 2))
     field = _field(observations=[observation], calibration_strategy=calibration_strategy)
     for name, value in field_settings.items():
         setattr(field, name, value)
