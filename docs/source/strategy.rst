@@ -193,7 +193,7 @@ The following processing parameters can be set for each cycle:
         Float that sets the minimum ratio of the current image noise to the previous image noise above which selfcal is considered to have converged (must be in the range 0.5 -- 2). A check is also done for the image dynamic range and number of sources, where the ratio of the current to previous value must be below 1 / ``convergence_ratio``. Selfcal is considered to have converged only if all of these conditions are met.
 
     divergence_ratio
-        Float that sets the minimum ratio of the current image noise to the previous image noise above which selfcal is considered to have diverged (must be > 1).
+        Float that sets the minimum ratio of the current image noise to the previous image noise above which selfcal is considered to have diverged (must be > 1). The noise of each image is taken relative to its theoretical noise, so that images of different amounts of data, such as images of fewer channels (see :term:`selfcal_channel_step`), are compared fairly.
 
     failure_ratio
         Float that sets the minimum ratio of the current image noise to the theoretical image noise above which selfcal is considered to have failed (must be > 1).

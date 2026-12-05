@@ -37,6 +37,14 @@ This release includes the following changes:
       baseline-dependent averaging is limited to them as well. Earlier versions
       asked for at least 4 output channels and for one channel per solution
       interval, which WSClean and DP3 refuse when there are fewer channels.
+    - Self calibration can now use only one of every N channels, set by the
+      experimental option :term:`selfcal_channel_step` (default 1, all
+      channels), which lowers the memory use of its direction-dependent
+      calibration and its imaging and usually makes them faster. The thinned
+      solves run without baseline-dependent averaging, so with it enabled the
+      gain in speed is smaller than the channel step. The final cycle uses all
+      channels. It needs a DP3 with ``msin.chanstep`` and the ``chanstep`` of
+      the ``filter`` step, which Rapthor checks before it starts.
     - The baseline-dependent averaging before the calibration solves (see
       :term:`bda_timebase <bda_timebase (calibration)>`) now also keeps
       every medium-phase solution interval apart. Earlier versions took its

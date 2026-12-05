@@ -117,6 +117,17 @@ See [operation semantics](../docs/source/operations.rst),
 - Averaging changes measured samples and smearing; chunking partitions execution.
   Preserve sample membership and the intended solve intervals when changing
   chunk boundaries, and keep calibration/imaging averaging settings compatible.
+- Thinning (`selfcal_channel_step`) keeps every Nth channel over the whole band
+  after averaging; it never averages, so it must follow frequency averaging and
+  must not be combined with frequency BDA (thinned solves run without BDA, as
+  DP3's BDA solve misplaces their frequencies). It reduces sensitivity, not
+  smearing. All observations of a field use the same channels. Only thinned
+  selfcal DD solves and imaging use it: DI solves (model columns predicted for
+  all channels), normalization and the final cycle use all channels, and the
+  solves of screens and image-based prediction do too. A thinned solve's
+  solution frequencies are moved to the centres of the solution intervals of all
+  channels (half a processed channel for an even step), so thinned and full
+  solutions share one frequency axis for seeding, collection and application.
 - Model completeness, source filtering, beam conventions and normalization can
   change fluxes or astrometry even when RMS improves.
 - For changes to products feeding later cycles, check relevant flux ratios,
