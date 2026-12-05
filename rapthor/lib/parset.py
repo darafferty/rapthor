@@ -240,6 +240,16 @@ class Parset:
             raise ValueError(
                 f"The selfcal_data_minutes parameter is {selfcal_data_minutes}. It must be > 0"
             )
+        selfcal_channel_step = options["selfcal_channel_step"]
+        if (
+            isinstance(selfcal_channel_step, bool)
+            or not isinstance(selfcal_channel_step, int)
+            or selfcal_channel_step < 1
+        ):
+            raise ValueError(
+                f"The selfcal_channel_step parameter is {selfcal_channel_step}. It must be "
+                "a whole number >= 1"
+            )
         final_data_fraction = options["final_data_fraction"]
         if not 0.0 < final_data_fraction <= 1.0:
             raise ValueError(
