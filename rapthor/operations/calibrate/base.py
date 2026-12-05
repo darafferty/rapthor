@@ -16,7 +16,7 @@ from rapthor.execution.calibrate.prediction import (
     model_image_spectral_terms,
 )
 from rapthor.lib import miscellaneous as misc
-from rapthor.lib.calibration import calibration_channel_step
+from rapthor.lib.calibration import calibration_channel_reduction
 from rapthor.lib.records import DirectoryRecord, FileRecord
 from rapthor.operations.calibrate.plan import (
     build_calibration_core_stations,
@@ -714,12 +714,13 @@ class Calibrate(FlowOperation):
         if field.channel_step == 1:
             return
         if (
-            calibration_channel_step(
+            calibration_channel_reduction(
                 field.channel_step,
+                1,
                 generate_screens=field.generate_screens,
                 use_image_based_predict=self.use_image_based_predict,
                 use_wsclean_predict=self.use_wsclean_predict,
-            )
+            )[0]
             == 1
         ):
             self.log.warning(
