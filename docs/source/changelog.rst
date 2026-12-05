@@ -113,6 +113,15 @@ This release includes the following changes:
       copy instead. An :term:`input_normalization_h5parm` that earlier
       development versions rewrote in this way should be replaced by the
       original file.
+    - With :term:`use_wsclean_predict`, the calibration solutions now record the
+      sky position of each calibration patch. DP3 has no position for a model
+      that WSClean predicts, so earlier versions recorded the same position for
+      every patch. The slow-gain normalization therefore did not scale its limit
+      with the distance of each patch from the phase centre (see
+      :term:`scale_normalization_delta`), and, in cycles with only one
+      phase solve, imaging applied the solutions of one patch to every facet.
+      With a single patch, its solutions recorded a placeholder position (RA 0,
+      Dec 90).
 
 
 Version 3.0 (unreleased)

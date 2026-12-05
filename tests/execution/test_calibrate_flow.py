@@ -3678,9 +3678,11 @@ def test_run_calibrate_flow_supports_dd_image_predict_preapply(
     assert "solve2.reusemodel=[predict.*]" in commands[1]
 
 
-def test_run_calibrate_flow_skips_dd_source_adjustment_for_single_direction(
+def test_run_calibrate_flow_adjusts_dd_sources_for_single_direction(
     prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_direct_calibrate_helpers
 ):
+    """DDECal gives a model read from a data column, as on the WSClean path, a placeholder
+    position also when there is one patch."""
     input_parms = _dd_fast_medium_input_parms()
     input_parms["calibrator_patch_names"] = ["patch1"]
     input_parms["calibrator_fluxes"] = [10.0]
@@ -3697,7 +3699,52 @@ def test_run_calibrate_flow_skips_dd_source_adjustment_for_single_direction(
     assert outputs["combined_solutions"] == file_record(
         tmp_path / "combined_fast_medium1_phases.h5parm"
     )
-    assert fake_direct_calibrate_helpers["adjust_h5parm_sources"] == []
+    assert sorted(
+        call["h5parm_file"] for call in fake_direct_calibrate_helpers["adjust_h5parm_sources"]
+    ) == [str(tmp_path / "fast_phases.h5parm"), str(tmp_path / "medium1_phases.h5parm")]
+
+
+def test_run_calibrate_flow_sets_patch_positions_before_processing_dd_solutions(
+    prefect_server,
+    tmp_path,
+    monkeypatch,
+    fake_calibrate_shell_operation_cls,
+    fake_direct_calibrate_helpers,
+):
+    # The fake adjustment writes "adjusted" into the h5parm, so the gain
+    # processing records what it was given
+    processed_contents = []
+
+    def record_process_gain_solutions(h5parmfile, **kwargs):
+        processed_contents.append(Path(h5parmfile).read_text())
+
+    monkeypatch.setattr(
+        calibrate_collection, "process_gain_solutions", record_process_gain_solutions
+    )
+    payload = calibrate_payload_from_inputs("dd", _dd_with_slow_input_parms(), tmp_path)
+
+    outputs = run_flow_for_test(
+        calibrate_flow,
+        payload,
+        execution_config=ExecutionConfig(task_runner="sync"),
+        shell_operation_cls=fake_calibrate_shell_operation_cls,
+    )
+
+    # Every per-solve h5parm is given the patch positions of the calibration sky
+    # model, and the combined h5parms inherit them, so none is adjusted again
+    adjusted = fake_direct_calibrate_helpers["adjust_h5parm_sources"]
+    assert sorted(call["h5parm_file"] for call in adjusted) == sorted(
+        str(tmp_path / filename)
+        for filename in (
+            "fast_phases.h5parm",
+            "medium1_phases.h5parm",
+            "slow_gains.h5parm",
+            "medium2_phases.h5parm",
+        )
+    )
+    assert {call["skymodel"] for call in adjusted} == {payload["sourcedb"]}
+    assert outputs["combined_solutions"] == file_record(tmp_path / "combined_solutions.h5")
+    assert processed_contents == ["adjusted"]
 
 
 @pytest.mark.parametrize("keep_temporary_files", [False, True])
@@ -4039,8 +4086,9 @@ def test_calibrate_dd_fast_medium_operation_run_uses_prefect_flow(
     assert field.dd_h5parm_filename == str(solutions_dir / "field-solutions.h5")
     assert field.fast_phases_h5parm_filename == str(solutions_dir / "field-solutions-fast-phase.h5")
     assert (solutions_dir / "field-solutions.h5").read_text() == "combined"
-    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "collected"
-    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "collected"
+    # The solutions of the single patch are given its position
+    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "adjusted"
+    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "adjusted"
     assert (plots_dir / "phase_solutions.png").is_file()
     assert (plots_dir / "medium1_phase_solutions.png").is_file()
     assert field.calibration_diagnostics == [{"cycle_number": 1, "solution_flagged_fraction": 0.0}]
@@ -4359,10 +4407,12 @@ def test_calibrate_dd_slow_source_adjusted_operation_run_uses_prefect_flow(
         solutions_dir / "field-solutions-medium2-phase.h5"
     )
     assert field.slow_gains_h5parm_filename == str(solutions_dir / "field-solutions-slow-gain.h5")
-    assert (solutions_dir / "field-solutions.h5").read_text() == "adjusted"
-    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "collected"
-    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "collected"
-    assert (solutions_dir / "field-solutions-medium2-phase.h5").read_text() == "collected"
+    # The per-solve h5parms are given the patch positions, which the combined
+    # h5parm inherits
+    assert (solutions_dir / "field-solutions.h5").read_text() == "combined"
+    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "adjusted"
+    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "adjusted"
+    assert (solutions_dir / "field-solutions-medium2-phase.h5").read_text() == "adjusted"
     assert (solutions_dir / "field-solutions-slow-gain.h5").read_text() == "processed"
     assert (plots_dir / "phase_solutions.png").is_file()
     assert (plots_dir / "medium1_phase_solutions.png").is_file()
