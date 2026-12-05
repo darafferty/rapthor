@@ -219,9 +219,11 @@ class Calibrate(FlowOperation):
                 # Get the averaging steps, used if the DP3 steps include averaging
                 "average_timestep": field.get_obs_parameters("calibration_timestep"),
                 "average_freqstep": field.get_obs_parameters("calibration_freqstep"),
-                # Get the channel step and first channel of the thinned solves
+                # Get the channel step and first channel of the thinned solves, or
+                # the number of channel sets of solves split into sets
                 "calibration_channel_step": field.get_obs_parameters("calibration_channel_step"),
                 "calibration_first_channel": field.get_obs_parameters("calibration_first_channel"),
+                "calibration_channel_sets": field.get_obs_parameters("calibration_channel_sets"),
                 "calibration_channel_spacing": field.get_obs_parameters(
                     "calibration_channel_spacing"
                 ),
@@ -284,14 +286,17 @@ class Calibrate(FlowOperation):
                 core_antenna_constraint=core_antenna_constraint,
             )
             self._log_channel_step()
-            if any(step > 1 for step in field.get_obs_parameters("calibration_channel_step")):
+            thinned = any(step > 1 for step in field.get_obs_parameters("calibration_channel_step"))
+            split = any(sets > 1 for sets in field.get_obs_parameters("calibration_channel_sets"))
+            if thinned:
                 field.channels_thinned = True
-                if "bdaavg" in dp3_steps:
-                    self.log.warning(
-                        "The thinned direction-dependent solves do not use baseline-"
-                        "dependent averaging, so they may be little faster than solves of "
-                        "all channels with it"
-                    )
+            if (thinned or split) and "bdaavg" in dp3_steps:
+                self.log.warning(
+                    "The %s direction-dependent solves do not use baseline-dependent "
+                    "averaging, so they may be little faster than solves of all channels "
+                    "with it",
+                    "thinned" if thinned else "split",
+                )
         elif self.mode == "di":
             solve_plan = self._build_solve_plan()
             self.solve_plan = solve_plan
@@ -705,37 +710,67 @@ class Calibrate(FlowOperation):
 
     def _log_channel_step(self):
         """
-        Log the channel step of the DD solves when the cycle is thinned.
+        Log the channel step or channel sets of the DD solves when they are requested.
 
-        Logged here rather than when the step is chosen, as the field chooses it
+        Logged here rather than when they are chosen, as the field chooses them
         more than once per cycle.
         """
         field = self.field
-        if field.channel_step == 1:
+        if field.channel_step == 1 and field.calibration_channel_sets == 1:
             return
-        if (
-            calibration_channel_reduction(
-                field.channel_step,
-                1,
-                generate_screens=field.generate_screens,
-                use_image_based_predict=self.use_image_based_predict,
-                use_wsclean_predict=self.use_wsclean_predict,
-            )[0]
-            == 1
-        ):
+        if calibration_channel_reduction(
+            field.channel_step,
+            field.calibration_channel_sets,
+            generate_screens=field.generate_screens,
+            use_image_based_predict=self.use_image_based_predict,
+            use_wsclean_predict=self.use_wsclean_predict,
+        ) == (1, 1):
             self.log.warning(
-                "The direction-dependent solves use all channels, as thinning the "
-                "channels is not supported with screens or image-based prediction"
+                "The direction-dependent solves use all channels together, as thinning "
+                "the channels or splitting them into sets is not supported with screens "
+                "or image-based prediction"
             )
             return
-        misc.log_channel_steps(
-            self.log,
-            "The direction-dependent solves",
-            field.channel_step,
-            field.get_obs_parameters("calibration_channel_step"),
-            "the channel step must divide their solution intervals after averaging and "
-            "only evenly spaced channels are thinned",
+        if field.channel_step > 1:
+            if field.calibration_channel_sets > 1:
+                self.log.info(
+                    "The direction-dependent solves of this cycle are thinned, so they "
+                    "are not split into channel sets"
+                )
+            misc.log_channel_steps(
+                self.log,
+                "The direction-dependent solves",
+                field.channel_step,
+                field.get_obs_parameters("calibration_channel_step"),
+                "the channel step must divide their solution intervals after averaging and "
+                "only evenly spaced channels are thinned",
+            )
+            return
+        # All observations are split into the same number of sets
+        requested = field.calibration_channel_sets
+        channel_sets = max(field.get_obs_parameters("calibration_channel_sets"))
+        limits = (
+            "the number of sets must divide their solution intervals and the number of "
+            "channels after averaging, and only evenly spaced channels are split"
         )
+        if channel_sets == 1:
+            self.log.warning(
+                "The direction-dependent solves are not split into %s channel sets, as %s",
+                requested,
+                limits,
+            )
+        elif channel_sets < requested:
+            self.log.warning(
+                "The direction-dependent solves are split into %s channel sets instead of %s, "
+                "as %s",
+                channel_sets,
+                requested,
+                limits,
+            )
+        else:
+            self.log.info(
+                "The direction-dependent solves are split into %s channel sets", channel_sets
+            )
 
     def _average_visibilities(self):
         """

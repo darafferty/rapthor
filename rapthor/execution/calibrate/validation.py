@@ -43,10 +43,21 @@ def validate_calibrate_payload(payload: Mapping[str, object]) -> CalibratePayloa
     raw_chunks = payload.get("chunks", [])
     if not isinstance(raw_chunks, list) or not raw_chunks:
         raise ValueError("chunks must be a non-empty list")
+    if any(isinstance(chunk, Mapping) and "channel_sets" in chunk for chunk in raw_chunks) and (
+        mode != "dd"
+        or calibration_kind == "dd_screen"
+        or payload.get("image_based_predict")
+        or payload.get("wsclean_predict")
+    ):
+        # The DI solves read model data predicted for all channels, and screens and
+        # image-based prediction have not been tested on thinned data
+        raise ValueError(
+            "Only DD solves on a model that DP3 predicts can be split into channel sets"
+        )
     for index, chunk in enumerate(raw_chunks):
         if not isinstance(chunk, Mapping):
             raise ValueError(f"chunks[{index}] must be a mapping")
-        _validate_calibrate_chunk(chunk, index, screen=calibration_kind == "dd_screen")
+        _validate_calibrate_chunk(chunk, f"chunks[{index}]", screen=calibration_kind == "dd_screen")
     if payload.get("image_based_predict") or payload.get("wsclean_predict"):
         _validate_calibrate_image_predict(payload.get("image_predict"))
     return payload
@@ -54,8 +65,7 @@ def validate_calibrate_payload(payload: Mapping[str, object]) -> CalibratePayloa
 
 def _validate_calibrate_solve_slot(
     solve_slot: Mapping[str, object],
-    chunk_index: int,
-    slot_index: int,
+    name: str,
 ) -> CalibrateSolveSlotPayload:
     """Validate one DP3 solve slot inside a calibration chunk payload."""
     _ = int(solve_slot["slot"])
@@ -63,10 +73,7 @@ def _validate_calibrate_solve_slot(
     _ = str(solve_slot["solution_label"])
     if solve_slot.get("medium_index") is not None:
         _ = int(solve_slot["medium_index"])
-    validate_basename(
-        solve_slot["h5parm"],
-        f"chunks[{chunk_index}].solve_slots[{slot_index}].h5parm",
-    )
+    validate_basename(solve_slot["h5parm"], f"{name}.h5parm")
     _ = str(solve_slot["h5parm_path"])
     _ = int(solve_slot["solint"])
     _ = str(solve_slot["mode"])
@@ -74,15 +81,13 @@ def _validate_calibrate_solve_slot(
     for list_key in ("solutions_per_direction", "smoothness_dd_factors"):
         value = solve_slot.get(list_key)
         if value is not None and not isinstance(value, list):
-            raise ValueError(
-                f"chunks[{chunk_index}].solve_slots[{slot_index}].{list_key} must be a list"
-            )
+            raise ValueError(f"{name}.{list_key} must be a list")
     return solve_slot
 
 
 def _validate_calibrate_chunk(
     chunk: Mapping[str, object],
-    index: int,
+    name: str,
     *,
     screen: bool,
 ) -> CalibrateChunkPayload:
@@ -90,7 +95,7 @@ def _validate_calibrate_chunk(
     _ = str(chunk["msin"])
     _ = str(chunk["starttime"])
     _ = int(chunk["ntimes"])
-    validate_basename(chunk["output_h5parm"], f"chunks[{index}].output_h5parm")
+    validate_basename(chunk["output_h5parm"], f"{name}.output_h5parm")
     _ = str(chunk["output_h5parm_path"])
     if screen:
         _ = int(chunk["solint_fast"])
@@ -100,24 +105,53 @@ def _validate_calibrate_chunk(
 
     for key in ("average_timestep", "average_freqstep", "channel_step"):
         if key in chunk and int(chunk[key]) < 1:
-            raise ValueError(f"chunks[{index}].{key} must be at least 1")
+            raise ValueError(f"{name}.{key} must be at least 1")
     if not 0 <= int(chunk.get("first_channel", 0)) < int(chunk.get("channel_step", 1)):
-        raise ValueError(f"chunks[{index}].first_channel must be at least 0 and below channel_step")
+        raise ValueError(f"{name}.first_channel must be at least 0 and below channel_step")
     # The spacing is negative when the channels are listed in decreasing frequency
     channel_spacing = float(chunk.get("channel_spacing", 0))
     if int(chunk.get("channel_step", 1)) > 1 and not (
         math.isfinite(channel_spacing) and channel_spacing != 0
     ):
-        raise ValueError(f"chunks[{index}].channel_spacing must be a finite number other than 0")
+        raise ValueError(f"{name}.channel_spacing must be a finite number other than 0")
 
     raw_solve_slots = chunk.get("solve_slots", [])
     if not isinstance(raw_solve_slots, list) or not raw_solve_slots:
-        raise ValueError(f"chunks[{index}].solve_slots must be a non-empty list")
+        raise ValueError(f"{name}.solve_slots must be a non-empty list")
     for slot_index, solve_slot in enumerate(raw_solve_slots):
         if not isinstance(solve_slot, Mapping):
-            raise ValueError(f"chunks[{index}].solve_slots[{slot_index}] must be a mapping")
-        _validate_calibrate_solve_slot(solve_slot, index, slot_index)
+            raise ValueError(f"{name}.solve_slots[{slot_index}] must be a mapping")
+        _validate_calibrate_solve_slot(solve_slot, f"{name}.solve_slots[{slot_index}]")
+    if "channel_sets" in chunk:
+        _validate_channel_sets(chunk, name)
     return chunk
+
+
+def _validate_channel_sets(chunk: Mapping[str, object], name: str) -> None:
+    """Validate the channel sets of a chunk: S complete chunks, set s solving every
+    Sth channel from channel s, with the solves of the chunk."""
+    channel_sets = chunk["channel_sets"]
+    if not isinstance(channel_sets, list) or len(channel_sets) < 2:
+        raise ValueError(f"{name}.channel_sets must be a list of at least 2 chunks")
+    if int(chunk.get("channel_step", 1)) > 1:
+        # A thinned chunk has too little signal to be split further
+        raise ValueError(f"{name} is thinned, so it cannot be split into channel sets")
+    slots = [slot["slot"] for slot in chunk["solve_slots"]]
+    for set_index, set_chunk in enumerate(channel_sets):
+        set_name = f"{name}.channel_sets[{set_index}]"
+        if not isinstance(set_chunk, Mapping):
+            raise ValueError(f"{set_name} must be a mapping")
+        _validate_calibrate_chunk(set_chunk, set_name, screen=False)
+        if (int(set_chunk.get("channel_step", 1)), int(set_chunk.get("first_channel", 0))) != (
+            len(channel_sets),
+            set_index,
+        ):
+            raise ValueError(
+                f"{set_name} must have channel_step {len(channel_sets)} and "
+                f"first_channel {set_index}"
+            )
+        if [slot["slot"] for slot in set_chunk["solve_slots"]] != slots:
+            raise ValueError(f"{set_name} must have the solve slots of {name}")
 
 
 def _validate_calibrate_image_predict(
