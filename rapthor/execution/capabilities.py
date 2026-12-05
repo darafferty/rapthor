@@ -1,6 +1,7 @@
 """Preflight checks for the Prefect/Dask execution path."""
 
 import shutil
+import subprocess
 from dataclasses import dataclass
 from typing import Callable, Iterable, List, Optional, Sequence, Set
 
@@ -29,6 +30,12 @@ class PreflightError(RuntimeError):
 
 ToolResolver = Callable[[str], Optional[str]]
 SchedulerChecker = Callable[[str], object]
+CommandRunner = Callable[..., subprocess.CompletedProcess]
+
+# Lines of DP3 output given when the channel step probe fails
+DP3_PROBE_OUTPUT_LINES = 10
+# Time in seconds after which the channel step probe is taken to have failed
+DP3_PROBE_TIMEOUT_SECONDS = 300
 
 
 def preflight_execution(
@@ -133,3 +140,56 @@ def collect_preflight_issues(
 
 def _as_set(values: Optional[Iterable[str]]) -> Set[str]:
     return set(values or ())
+
+
+def build_dp3_channel_step_probe_command(msin: str) -> list[str]:
+    """
+    Build a DP3 command that checks that DP3 can thin channels.
+
+    DP3 only warns about parset keys it does not know, so a DP3 without the
+    channel step would solve all channels. With checkparset=1 it stops instead
+    when a key is unused, here the channel steps of the reader and of the
+    filter step that thin the data without and with frequency averaging.
+    """
+    return [
+        "DP3",
+        "checkparset=1",
+        f"msin={msin}",
+        "msin.ntimes=1",
+        "msin.chanstep=2",
+        "steps=[thin]",
+        "thin.type=filter",
+        "thin.chanstep=1",
+        "msout=",
+    ]
+
+
+def probe_dp3_channel_step(msin: str, runner: CommandRunner = subprocess.run) -> Optional[str]:
+    """
+    Return None if DP3 can thin channels, or else why it cannot.
+
+    The probe reads one time slot of msin, so it takes about a second.
+    """
+    try:
+        result = runner(
+            build_dp3_channel_step_probe_command(msin),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=DP3_PROBE_TIMEOUT_SECONDS,
+        )
+    except OSError as err:
+        return f"DP3 could not be run: {err}"
+    except subprocess.TimeoutExpired:
+        return (
+            "DP3 did not finish the check for the channel step options in "
+            f"{DP3_PROBE_TIMEOUT_SECONDS} s"
+        )
+    if result.returncode == 0:
+        return None
+    output = (result.stdout or "") + (result.stderr or "")
+    tail = "\n".join(output.strip().splitlines()[-DP3_PROBE_OUTPUT_LINES:])
+    return (
+        "DP3 failed the check for the channel step options (msin.chanstep and the "
+        f"chanstep of the filter step):\n{tail}"
+    )
