@@ -5,6 +5,7 @@ import pytest
 from rapthor.execution.capabilities import (
     PreflightError,
     build_dp3_channel_step_probe_command,
+    check_dp3_channel_step,
     collect_preflight_issues,
     preflight_execution,
     probe_dp3_channel_step,
@@ -204,3 +205,14 @@ def test_dp3_channel_step_probe_reports_a_missing_dp3():
         raise FileNotFoundError("No such file or directory: 'DP3'")
 
     assert "DP3 could not be run" in probe_dp3_channel_step("obs.ms", runner=runner)
+
+
+def test_dp3_channel_step_check_names_the_option_when_dp3_cannot_thin():
+    runner, _ = _fake_dp3(1, "    - msin.chanstep")
+
+    issue = check_dp3_channel_step("obs.ms", "selfcal_channel_step", runner=runner)
+
+    assert (issue.code, issue.option) == ("dp3_missing_channel_step", "selfcal_channel_step")
+    assert issue.message.startswith("selfcal_channel_step > 1 needs a DP3 with msin.chanstep")
+    assert issue.message.endswith("- msin.chanstep")
+    assert check_dp3_channel_step("obs.ms", "selfcal_channel_step", runner=_fake_dp3(0)[0]) is None
