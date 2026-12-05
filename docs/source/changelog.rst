@@ -63,6 +63,13 @@ This release includes the following changes:
       baseline-dependent averaging by N. The final cycle uses all channels.
       It needs a DP3 with ``msin.chanstep`` and the ``chanstep`` of the
       ``filter`` step, which Rapthor checks before it starts.
+    - The direction-dependent solves of cycles that use all channels can now be
+      split into interleaved channel sets, set by the experimental parset
+      option :term:`calibration_channel_sets` in the ``[calibration]`` section
+      (default 1, no split). Each set is solved as a separate task, which uses
+      less memory and can run on a node that would otherwise be idle, and the
+      solutions of the sets are then merged.
+      It needs the same DP3 as :term:`selfcal_channel_step`.
     - The selfcal summary in ``logs/diagnostics.txt`` now describes the result
       of selfcal after a final cycle. Earlier versions reported that no selfcal
       was done whenever a final cycle followed it. The summary also no longer
