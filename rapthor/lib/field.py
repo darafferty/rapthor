@@ -23,7 +23,7 @@ from lsmtool.operations_lib import make_wcs
 from shapely.geometry import MultiPolygon, Point, Polygon
 
 from rapthor.lib import miscellaneous as misc
-from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA, calibration_channel_step
+from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA, calibration_channel_reduction
 from rapthor.lib.observation import Observation, common_channel_step
 from rapthor.lib.sector import Sector
 from rapthor.lib.strategy import default_calibration_strategy
@@ -96,6 +96,9 @@ class Field(object):
         self.calibrate_bda_timebase = self.parset["calibration_specific"]["bda_timebase"]
         self.calibrate_bda_frequencybase = self.parset["calibration_specific"]["bda_frequencybase"]
         self.dd_interval_factor = self.parset["calibration_specific"]["dd_interval_factor"]
+        self.calibration_channel_sets = self.parset["calibration_specific"][
+            "calibration_channel_sets"
+        ]
         self.h5parm_filename = self.parset["input_h5parm"]
         self.fulljones_h5parm_filename = self.parset["input_fulljones_h5parm"]
         self.normalize_h5parm = self.parset["input_normalization_h5parm"]
@@ -503,27 +506,32 @@ class Field(object):
                 applied_solution_spacings=applied_solution_spacings,
             )
 
-        # Only the DD solves are thinned, so only their intervals limit the channel step
-        channel_step = calibration_channel_step(
+        # Only the DD solves are thinned or split into channel sets, so only their
+        # intervals limit the channel step and the number of sets. Both are the same
+        # for all observations, so that their solutions have the same frequencies
+        channel_step, channel_sets = calibration_channel_reduction(
             self.channel_step,
+            self.calibration_channel_sets,
             generate_screens=self.generate_screens,
             use_image_based_predict=self.use_image_based_predict,
             use_wsclean_predict=self.use_wsclean_predict,
         )
-        if channel_step > 1:
-            dd_solution_intervals = {
-                CALIBRATION_SOLVE_METADATA[solve].solution_interval_family
-                for solve in strategy.get("dd", [])
-            }
-            channel_step = common_channel_step(
-                channel_step,
-                [
-                    obs.get_calibration_channel_step_multiple(dd_solution_intervals)
-                    for obs in self.observations
-                ],
-            )
+        dd_solution_intervals = {
+            CALIBRATION_SOLVE_METADATA[solve].solution_interval_family
+            for solve in strategy.get("dd", [])
+        }
+        if channel_step > 1 or channel_sets > 1:
+            # Each of S channel sets is solved like a thinned solve with a step of S.
+            # The solution intervals divide the channels, so the sets then all have
+            # the same solution intervals, as their merge needs
+            multiples = [
+                obs.get_calibration_channel_step_multiple(dd_solution_intervals)
+                for obs in self.observations
+            ]
+            channel_step = common_channel_step(channel_step, multiples)
+            channel_sets = common_channel_step(channel_sets, multiples)
         for obs in self.observations:
-            obs.set_calibration_channel_step(channel_step)
+            obs.set_calibration_channel_step(channel_step, channel_sets)
         # Each observation is calibrated as one time chunk
         self.ntimechunks = len(self.observations)
 
