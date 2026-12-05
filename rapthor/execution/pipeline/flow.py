@@ -11,7 +11,11 @@ from rapthor.execution.artifacts import (
     publish_command_metrics_artifact_for_field,
     publish_plot_artifacts_for_field,
 )
-from rapthor.execution.capabilities import preflight_execution
+from rapthor.execution.capabilities import (
+    PreflightError,
+    check_dp3_channel_step,
+    preflight_execution,
+)
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.pipeline.plan import (
     SUPPORTED_PIPELINE_FEATURES,
@@ -432,6 +436,13 @@ def run_pipeline_preflight(
         requested_features=requested_features,
         supported_features=SUPPORTED_PIPELINE_FEATURES,
     )
+    if strategy_steps and field.parset["selfcal_channel_step"] > 1:
+        # The check runs here, on the node that starts the run, so the workers must
+        # use the same DP3. The preflight before the concatenation, which uses all
+        # channels, has no steps
+        issue = check_dp3_channel_step(field.observations[0].ms_filename, "selfcal_channel_step")
+        if issue is not None:
+            raise PreflightError([issue])
     _check_preflight_calibration_memory(field, strategy_steps)
 
 
