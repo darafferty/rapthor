@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from rapthor.lib.records import file_record
-from rapthor.lib.strategy import set_selfcal_strategy
+from rapthor.lib.strategy import set_image_strategy, set_selfcal_strategy
 from rapthor.operations.image.base import Image
 from rapthor.operations.image.diagnostics import report_sector_diagnostics
 from rapthor.operations.image.initial import ImageInitial
@@ -1169,6 +1169,63 @@ class TestImage:
         assert selected_h5parm == "dd-solutions.h5"
 
     @pytest.mark.parametrize(
+        "calibration_strategy, dd_h5parm, di_h5parm, use_facets, expected_steps",
+        [
+            (
+                {"dd": ["fast_phase", "slow_gains"]},
+                "dd-solutions.h5",
+                None,
+                False,
+                ["fulljones", "fastphase", "slowgain", "normalization"],
+            ),
+            (
+                {"di": ["slow_gains"]},
+                None,
+                "di-solutions.h5",
+                False,
+                ["slowgain", "fulljones", "normalization"],
+            ),
+            (
+                {"dd": ["fast_phase", "slow_gains"]},
+                "dd-solutions.h5",
+                None,
+                True,
+                ["fulljones", "normalization"],
+            ),
+            (
+                {"dd": ["fast_phase", "slow_gains"], "di": ["full_jones"]},
+                "dd-solutions.h5",
+                None,
+                False,
+                ["fastphase", "slowgain", "fulljones", "normalization"],
+            ),
+        ],
+        ids=["before-dd-steps", "after-di-steps", "facets", "placed-by-strategy"],
+    )
+    def test_build_image_applycal_steps_places_supplied_fulljones(
+        self, calibration_strategy, dd_h5parm, di_h5parm, use_facets, expected_steps
+    ):
+        """A supplied full-Jones file goes where calibration pre-applies it.
+
+        Calibration pre-applies it after the DI solutions and solves the DD ones on
+        the result. A full_jones solve in the strategy places the step instead.
+        """
+        steps, selected_h5parm = build_image_applycal_steps(
+            calibration_strategy,
+            dd_h5parm=dd_h5parm,
+            di_h5parm=di_h5parm,
+            has_fulljones_h5parm=True,
+            use_facets=use_facets,
+            apply_amplitudes=True,
+            apply_normalizations=True,
+            apply_none=False,
+            apply_supplied_fulljones=True,
+        )
+
+        assert steps == expected_steps
+        assert selected_h5parm == (dd_h5parm or di_h5parm)
+
+    @pytest.mark.parametrize(
         "preapply, average, bda_timebase, bda_frequencybase, regular, screens, expected_steps",
         [
             (False, True, 10.0, 0.0, True, False, ["applybeam", "shift", "avg", "bdaavg"]),
@@ -1394,6 +1451,104 @@ class TestImage:
 
         assert steps is None
         assert fulljones_h5parm is None
+
+    @pytest.mark.parametrize("with_input_h5parm", [False, True], ids=["fulljones-only", "both"])
+    def test_build_applycal_steps_applies_supplied_fulljones_in_image_only_run(
+        self, field, h5parm_file, tmp_path, with_input_h5parm
+    ):
+        """A supplied input_fulljones_h5parm is applied when the strategy only images.
+
+        The image strategy sets no calibration_strategy, so the field falls back to
+        the default one, which has no full-Jones solve. The supplied file has no
+        cycle number and must still be applied, as the CWL version did.
+        """
+        input_h5parm = tmp_path / "input_h5parm.h5"
+        input_h5parm.touch()
+        field.parset["regroup_input_skymodel"] = False
+        field.h5parm_filename = str(input_h5parm) if with_input_h5parm else None
+        field.parset["input_fulljones_h5parm"] = str(h5parm_file)
+        field.fulljones_h5parm_filename = str(h5parm_file)
+        field.scan_observations()
+        steps = set_image_strategy(field)
+        field.update(steps[0], index=1, final_cycle_number=0)
+        field.do_predict = False
+        field.image_pol = "I"
+        field.skip_final_major_iteration = True
+
+        image = Image(field=field, index=1)
+        image.use_facets = False
+        image.apply_normalizations = False
+        image.set_parset_parameters()
+
+        steps, _, fulljones_h5parm, _ = image._build_applycal_steps()
+
+        assert steps is not None
+        assert "fulljones" in steps.strip("[]").split(",")
+        assert fulljones_h5parm is not None
+        assert fulljones_h5parm["path"] == str(h5parm_file)
+
+    @pytest.mark.parametrize(
+        "do_calibrate, use_facets, solution_dir, supplied, expected_steps",
+        [
+            (True, False, "input", True, "[fulljones,fastphase]"),
+            (False, False, "input", True, "[fulljones,fastphase]"),
+            (False, True, "input", True, "[fulljones]"),
+            (True, False, "old_run/solutions/calibrate_di_3", True, "[fulljones,fastphase]"),
+            (False, False, "old_run/solutions/calibrate_3", True, "[fulljones,fastphase]"),
+            (False, False, "solutions/calibrate_di_1", False, "[fastphase]"),
+        ],
+        ids=[
+            "supplied-calibrating",
+            "supplied-image-only",
+            "supplied-facets",
+            "supplied-from-earlier-di-run-calibrating",
+            "supplied-from-earlier-dd-run-image-only",
+            "solved-in-cycle-1",
+        ],
+    )
+    def test_build_applycal_steps_fulljones_outside_strategy(
+        self,
+        field,
+        h5parm_file,
+        tmp_path,
+        do_calibrate,
+        use_facets,
+        solution_dir,
+        supplied,
+        expected_steps,
+    ):
+        """Only the supplied full-Jones file is applied when the strategy has no full-Jones solve.
+
+        A file from Rapthor's own full-Jones solve belongs to the cycle that made it:
+        a later strategy without that solve calibrated without it.
+        """
+        fulljones_h5parm = tmp_path / solution_dir / "fulljones-solutions.h5"
+        fulljones_h5parm.parent.mkdir(parents=True)
+        fulljones_h5parm.touch()
+        _prepare_field_for_image(field, h5parm_filename=h5parm_file)
+        field.dd_h5parm_filename = str(h5parm_file)
+        field.dd_h5parm_cycle_number = 2 if do_calibrate else 1
+        field.fulljones_h5parm_filename = str(fulljones_h5parm)
+        if supplied:
+            field.parset["input_fulljones_h5parm"] = str(fulljones_h5parm)
+        else:
+            field.fulljones_h5parm_cycle_number = 1
+        field.calibration_strategy = {"dd": ["fast_phase"]}
+        field.do_image = True
+        field.do_calibrate = do_calibrate
+
+        image = Image(field=field, index=2)
+        image.use_facets = use_facets
+        image.apply_normalizations = False
+        image.set_parset_parameters()
+
+        steps, _, fulljones_record, _ = image._build_applycal_steps()
+
+        assert steps == expected_steps
+        if "fulljones" in expected_steps:
+            assert fulljones_record["path"] == str(fulljones_h5parm)
+        else:
+            assert fulljones_record is None
 
     def test_set_input_parameters_dd_slow_only_facets_get_h5parm(self, field, h5parm_file):
         """Single DD slow-gain phase solves still provide an h5parm to WSClean facets."""

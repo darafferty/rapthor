@@ -170,9 +170,10 @@ The available options are described below under their respective sections.
         solutions (default = None). This file is used if no full-Jones
         calibration is to be done: it is used in every cycle until a
         ``full_jones`` solve in the calibration strategy (see :doc:`strategy`)
-        replaces it. The solutions are applied to the data before the
-        direction-dependent solves, separately from the scalar phase or
-        diagonal slow-gain products supplied through :term:`input_h5parm`. If
+        replaces it, including cycles that only image. The solutions are
+        applied to the data before the direction-dependent solves and before
+        imaging, separately from the scalar phase or diagonal slow-gain
+        products supplied through :term:`input_h5parm`. If
         the visibilities are averaged before calibration (see
         :term:`average_visibilities <average_visibilities (calibration)>`), the
         averaging is limited so that it fits the time and frequency spacing of

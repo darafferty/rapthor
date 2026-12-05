@@ -479,10 +479,14 @@ class Field(object):
         if self.fulljones_h5parm_filename is not None:
             # As for the calibration pre-apply, only a full-Jones file from the
             # cycle or one without a cycle number is applied
-            fulljones_cycle_number = self.solution_cycle_number(
-                self.fulljones_h5parm_filename,
-                "fulljones_h5parm_cycle_number",
-                include_di_calibration=True,
+            fulljones_cycle_number = (
+                None
+                if self.fulljones_h5parm_is_supplied()
+                else self.solution_cycle_number(
+                    self.fulljones_h5parm_filename,
+                    "fulljones_h5parm_cycle_number",
+                    include_di_calibration=True,
+                )
             )
             if cycle_number is None or fulljones_cycle_number in (None, cycle_number):
                 solution_intervals.add("fulljones")
@@ -1786,6 +1790,22 @@ class Field(object):
         """
         self.wcs_pixel_scale = misc.WCS_PIXEL_SCALE
         self.wcs = make_wcs(self.ra, self.dec, self.wcs_pixel_scale)
+
+    def fulljones_h5parm_is_supplied(self):
+        """
+        Return whether the full-Jones h5parm is the one supplied in the parset.
+
+        A supplied file is applied in every cycle until a full_jones solve
+        replaces it, wherever it is stored: a file from an earlier run's
+        ``calibrate_di_<cycle>`` directory does not belong to that cycle of this
+        run. A full_jones solve records the cycle of its own product, also when
+        its finalizer runs again on a restart.
+        """
+        return (
+            self.fulljones_h5parm_filename is not None
+            and self.fulljones_h5parm_filename == self.parset.get("input_fulljones_h5parm")
+            and getattr(self, "fulljones_h5parm_cycle_number", None) is None
+        )
 
     def solution_cycle_number(self, filepath, cycle_attr, *, include_di_calibration=False):
         """

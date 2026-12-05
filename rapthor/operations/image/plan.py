@@ -227,6 +227,7 @@ def build_image_applycal_steps(
     apply_none: bool,
     di_apply_amplitudes: Optional[bool] = None,
     dd_apply_amplitudes: Optional[bool] = None,
+    apply_supplied_fulljones: bool = False,
 ) -> tuple[list[str], Optional[str]]:
     """
     Build prepare-imaging applycal steps and select the h5parm to apply.
@@ -235,6 +236,11 @@ def build_image_applycal_steps(
     selected files to FileRecord payload values. This helper only decides the
     ordered DP3 step names and which non-full-Jones h5parm the selected steps
     share.
+
+    A full-Jones h5parm from a ``full_jones`` solve is applied where that solve
+    stands in the strategy. A supplied one (``apply_supplied_fulljones``) is
+    not a solve of the strategy, so it is applied where calibration pre-applies
+    it: after any DI steps and before any DD steps.
     """
     if apply_none:
         return [], None
@@ -253,6 +259,7 @@ def build_image_applycal_steps(
     )
 
     steps = []
+    first_dd_step = None
     selected_applycal_h5parm = None
     for mode, solves in strategy.items():
         for solve in solves:
@@ -283,7 +290,16 @@ def build_image_applycal_steps(
             if candidate_h5parm == selected_applycal_h5parm:
                 step = SOLVE_TYPE_TO_APPLYCAL_STEP[solve]
                 if step not in steps:
+                    if mode == "dd" and first_dd_step is None:
+                        first_dd_step = len(steps)
                     steps.append(step)
+
+    fulljones_step = SOLVE_TYPE_TO_APPLYCAL_STEP["full_jones"]
+    if apply_supplied_fulljones and fulljones_step not in steps:
+        # Calibration applies a supplied full-Jones file after the DI solutions
+        # and solves the DD solutions on the result, so it must come between
+        # them: full-Jones and diagonal gains do not commute
+        steps.insert(len(steps) if first_dd_step is None else first_dd_step, fulljones_step)
 
     if apply_normalizations:
         steps.append("normalization")

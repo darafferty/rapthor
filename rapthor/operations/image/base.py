@@ -233,6 +233,8 @@ class Image(FlowOperation):
 
     def _resolve_fulljones_h5parm(self):
         fulljones_h5parm = getattr(self.field, "fulljones_h5parm_filename", None)
+        if self.field.fulljones_h5parm_is_supplied():
+            return fulljones_h5parm
         if not self._is_current_cycle_solution(
             fulljones_h5parm,
             cycle_attr="fulljones_h5parm_cycle_number",
@@ -361,6 +363,10 @@ class Image(FlowOperation):
                 else getattr(self.field, "di_apply_amplitudes", False)
             ),
             dd_apply_amplitudes=self.apply_amplitudes,
+            # A supplied full-Jones file is pre-applied in every calibration
+            # cycle, whether or not the strategy has a full_jones solve, so
+            # the imaged data must be corrected with it too
+            apply_supplied_fulljones=self.field.fulljones_h5parm_is_supplied(),
         )
 
         if "fulljones" in steps:
