@@ -57,11 +57,18 @@ def imaging_sector(sector):
 
 
 def fake_observation_imaging_parameters(monkeypatch, sector, numchannels, calls=None):
-    """Replace the observations' imaging setup by one that writes numchannels channels."""
-    for observation in sector.observations:
+    """Replace the observations' imaging setup by one whose averaged data have
+    numchannels channels (one value for all observations, or one each)."""
+    if isinstance(numchannels, int):
+        numchannels = [numchannels] * len(sector.observations)
+    for observation, obs_numchannels in zip(sector.observations, numchannels):
 
-        def set_imaging_parameters(*args, observation=observation, **kwargs):
-            observation.parameters["image_numchannels"] = numchannels
+        def set_imaging_parameters(
+            *args, observation=observation, obs_numchannels=obs_numchannels, **kwargs
+        ):
+            channel_step = kwargs.get("channel_step", 1)
+            observation.parameters["image_numchannels"] = obs_numchannels // channel_step
+            observation.parameters["image_channel_step"] = channel_step
             if calls is not None:
                 calls.append((args, kwargs))
 
@@ -80,7 +87,7 @@ def test_set_imaging_parameters_uses_short_baseline_solution_limits(imaging_sect
     for args, kwargs in calls:
         assert args[5:9] == (20.0, 60.0, 100e3, 400e3)
         assert args[9] is True
-        assert kwargs == {"average_visibilities": False}
+        assert kwargs == {"average_visibilities": False, "channel_step": 1}
 
 
 @pytest.mark.parametrize(
@@ -196,3 +203,52 @@ def test_initialize_vertices_can_rebuild_polygon_after_size_change(sector):
     assert sector.poly.area > old_area
     assert sector.poly_padded.area > sector.poly.area
     assert Path(sector.vertices_file).name == "test_sector_vertices.npy"
+
+
+@pytest.mark.parametrize(
+    "numchannels, channels_are_evenly_spaced, expected_channel_step",
+    [
+        pytest.param([16, 16], [True, True], 4, id="as-requested"),
+        # A common divisor of both observations
+        pytest.param([16, 12], [True, True], 2, id="common-step-of-two-observations"),
+        # At least 4 channels are left for the output channels
+        pytest.param([8, 8], [True, True], 2, id="limited-by-the-output-channels"),
+        pytest.param([16, 16], [True, False], 1, id="irregular-channels"),
+    ],
+)
+def test_set_imaging_parameters_thins_all_observations_alike(
+    imaging_sector, monkeypatch, numchannels, channels_are_evenly_spaced, expected_channel_step
+):
+    """The prepared data of the observations are concatenated in time, so they keep the
+    same channels."""
+    sector = imaging_sector
+    sector.observations = [sector.observations[0], sector.observations[0].copy()]
+    for observation, regular in zip(sector.observations, channels_are_evenly_spaced):
+        observation.channels_are_evenly_spaced = regular
+    fake_observation_imaging_parameters(monkeypatch, sector, numchannels)
+
+    sector.set_imaging_parameters(channel_step=4)
+
+    assert sector.get_obs_parameters("image_channel_step") == [expected_channel_step] * 2
+    assert sector.get_obs_parameters("image_numchannels") == [
+        count // expected_channel_step for count in numchannels
+    ]
+
+
+def test_set_imaging_parameters_scales_the_major_iterations_with_the_imaged_bandwidth(
+    imaging_sector, monkeypatch
+):
+    """Thinned data are less sensitive, so they need fewer major iterations, while the
+    output channels still cover the whole band."""
+    imaging_sector.max_nmiter = 100
+    for observation in imaging_sector.observations:
+        # A wide band, so that the bandwidth sets the number of major iterations
+        observation.channelwidth = 400e6
+    fake_observation_imaging_parameters(monkeypatch, imaging_sector, 16)
+    nmiter = {}
+    for channel_step in (1, 4):
+        imaging_sector.set_imaging_parameters(channel_step=channel_step)
+        nmiter[channel_step] = imaging_sector.wsclean_nmiter
+
+    # The iterations scale with the square root of the imaged bandwidth
+    assert nmiter[4] == pytest.approx(nmiter[1] / 2, abs=1)

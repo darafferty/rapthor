@@ -718,6 +718,7 @@ class Observation(object):
         min_solve_freqstep_short_baselines,
         preapply_dd_solutions,
         average_visibilities=True,
+        channel_step=1,
     ):
         """
         Sets the imaging parameters
@@ -746,6 +747,11 @@ class Observation(object):
         average_visibilities : bool, optional
             If True, the data are averaged with the image_freqstep and
             image_timestep steps before imaging
+        channel_step : int, optional
+            Channel step: the imaging uses one of every channel_step averaged
+            channels, starting with the middle one (the lower of the middle two for
+            an even step). It must divide the number of averaged channels, which
+            the imaging parameters for a step of 1 give
         """
         chan_width_hz = self.channelwidth
         nchan = self.numchannels
@@ -805,9 +811,17 @@ class Observation(object):
             "s" if self.parameters["image_timestep"] > 1 else "",
         )
 
-        # The number of channels that the imaging preparation writes
+        # The number of channels that the imaging preparation writes, after
+        # thinning to one of every channel_step averaged channels
         averaged_nchan = nchan // (self.parameters["image_freqstep"] if average_visibilities else 1)
-        self.parameters["image_numchannels"] = averaged_nchan
+        if averaged_nchan % channel_step:
+            raise ValueError(
+                f"The channel step {channel_step} does not divide the {averaged_nchan} "
+                "averaged channels"
+            )
+        self.parameters["image_channel_step"] = channel_step
+        self.parameters["image_first_channel"] = (channel_step - 1) // 2
+        self.parameters["image_numchannels"] = averaged_nchan // channel_step
 
         # BDA limits apply to the shortest baselines, so only consider solutions
         # that are relevant on those baselines.
@@ -828,10 +842,10 @@ class Observation(object):
             ),
         )
         # DP3's BDA averager refuses a minimum number of channels above the number
-        # of channels it receives, which the averaging before it can reduce below
-        # the number of solution intervals
+        # of channels it receives, which the averaging and thinning before it can
+        # reduce below the number of solution intervals
         self.parameters["image_bda_minchannels"] = min(
-            max(1, int(nchan / target_freqstep)), averaged_nchan
+            max(1, int(nchan / target_freqstep)), self.parameters["image_numchannels"]
         )
         self.log.debug(
             "If BDA is enabled, maxinterval = %.1f s and minchannels = %d will be used for imaging",
