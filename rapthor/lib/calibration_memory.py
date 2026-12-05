@@ -251,12 +251,13 @@ def _averaging_steps(
     observation: object,
     mode: str,
     strategy_step: Optional[Mapping[str, object]],
-) -> tuple[int, int]:
-    """Return the time and channel averaging steps of the data reaching the solves.
+) -> tuple[int, int, int]:
+    """Return the time and channel averaging steps and the channel step of the data
+    reaching the solves.
 
-    As in the Calibrate operation, only the DD solves average, and not with
-    WSClean prediction or screens. A preflight check runs before the steps are
-    known, so it assumes no averaging.
+    As in the Calibrate operation, only the DD solves average or are thinned, and not
+    with WSClean prediction or screens. A preflight check runs before the steps are
+    known, so it assumes neither.
     """
     if (
         strategy_step is not None
@@ -264,10 +265,11 @@ def _averaging_steps(
         or field.generate_screens
         or field.use_wsclean_predict
     ):
-        return 1, 1
+        return 1, 1, 1
     return (
         observation.parameters["calibration_timestep"],
         observation.parameters["calibration_freqstep"],
+        observation.parameters["calibration_channel_step"],
     )
 
 
@@ -277,13 +279,13 @@ def _estimate_calibration_task(
     observation: object,
     directions: int,
     solution_interval_seconds: float,
-    averaging_steps: tuple[int, int],
+    averaging_steps: tuple[int, int, int],
 ) -> CalibrationMemoryEstimate:
     """Estimate one observation/solve task using resolved scientific inputs."""
     station_count = len(observation.stations)
     baselines = station_count * (station_count + 1) // 2
-    timestep, freqstep = averaging_steps
-    channels = observation.numchannels // freqstep
+    timestep, freqstep, channel_step = averaging_steps
+    channels = observation.numchannels // (freqstep * channel_step)
     sampling_interval_seconds = observation.timepersample * timestep
     memory = estimate_dp3_peak_memory(
         baselines=baselines,
