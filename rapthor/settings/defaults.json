@@ -16,6 +16,7 @@
         "regroup_input_skymodel": true,
         "strategy": "selfcal",
         "selfcal_data_minutes": 30,
+        "selfcal_channel_step": 1,
         "final_data_fraction": 1.0,
         "ntimes_to_repeat_final_cycle": 0,
         "input_h5parm": null,

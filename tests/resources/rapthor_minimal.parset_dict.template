@@ -83,6 +83,7 @@
  'facet_layout': None,
  'final_data_fraction': 1.0,
  'selfcal_data_minutes': 30,
+ 'selfcal_channel_step': 1,
  'ntimes_to_repeat_final_cycle': 0,
  'imaging_specific': {'apply_diagonal_solutions': True,
                       'bda_timebase': 20000.0,

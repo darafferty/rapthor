@@ -59,6 +59,12 @@ strategy = selfcal
 # number of nodes
 selfcal_data_minutes = 30
 
+# Use one of every N channels (after any averaging) for the calibration and
+# imaging of self calibration and of the initial sky model (default = 1, all
+# channels). The final cycle uses all channels. Experimental: it needs a DP3
+# with msin.chanstep and the chanstep of the filter step
+selfcal_channel_step = 1
+
 # Fraction of data to process in the final pass, i.e., after selfcal finishes
 # (default = 1.0). If less than one, time ranges are used as for self
 # calibration, nearest to the requested fraction
