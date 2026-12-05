@@ -630,8 +630,9 @@ class TestObservation:
         assert observation.parameters["predict_ntimes"] == 0
 
     @pytest.mark.parametrize(
-        "preapply_dd_solutions, expected_image_timestep, expected_image_freqstep",
-        [(False, 2, 1), (True, 2, 8)],
+        "preapply_dd_solutions, expected_image_timestep, expected_image_freqstep, "
+        "expected_minchannels",
+        [(False, 2, 1, 2), (True, 2, 8, 1)],
     )
     def test_set_imaging_parameters(
         self,
@@ -640,6 +641,7 @@ class TestObservation:
         preapply_dd_solutions,
         expected_image_timestep,
         expected_image_freqstep,
+        expected_minchannels,
     ):
         """Preapplied DD solutions allow more time/frequency averaging."""
         observation.set_imaging_parameters(
@@ -668,7 +670,38 @@ class TestObservation:
         # The 60 s short-baseline interval is 6 time slots of 10.0139008 s
         maxinterval = observation.parameters["image_bda_maxinterval"]
         assert math.floor(maxinterval / observation.timepersample) == 6
-        assert observation.parameters["image_bda_minchannels"] == 2
+        # The 4-channel short-baseline interval gives 2 BDA channels, but averaging
+        # all 8 channels into one leaves only one
+        assert observation.parameters["image_bda_minchannels"] == expected_minchannels
+
+    @pytest.mark.parametrize(
+        "average_visibilities, expected_numchannels, expected_minchannels",
+        [
+            pytest.param(True, 1, 1, id="averaged-to-one-channel"),
+            pytest.param(False, 8, 2, id="not-averaged"),
+        ],
+    )
+    def test_set_imaging_parameters_caps_bda_minchannels_at_the_averaged_channels(
+        self, observation, average_visibilities, expected_numchannels, expected_minchannels
+    ):
+        """DP3's BDA averager fails when its minimum exceeds the channels it receives."""
+        observation.set_imaging_parameters(
+            sector_name="sector_1",
+            cellsize_arcsec=3.0,
+            max_peak_smearing=0.1,
+            width_ra=1.2,
+            width_dec=0.8,
+            min_solve_timestep=20.0,
+            min_solve_timestep_short_baselines=60.0,
+            min_solve_freqstep=observation.channelwidth,
+            min_solve_freqstep_short_baselines=observation.channelwidth * 4,
+            preapply_dd_solutions=True,
+            average_visibilities=average_visibilities,
+        )
+
+        assert observation.parameters["image_freqstep"] == 8
+        assert observation.parameters["image_numchannels"] == expected_numchannels
+        assert observation.parameters["image_bda_minchannels"] == expected_minchannels
 
     @pytest.mark.parametrize("time_slots", [6, 29])
     def test_set_imaging_parameters_gives_the_bda_interval_in_seconds(
