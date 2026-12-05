@@ -147,9 +147,7 @@ def _run_locked_pipeline(
         log.info("Prefect run tags: %s", ", ".join(config.run_tags))
 
     field = hooks.build_field(parset)
-    _check_channel_options_unchanged(
-        parset["dir_working"], {"selfcal_channel_step": parset["selfcal_channel_step"]}
-    )
+    _check_channel_options_unchanged(parset["dir_working"], _channel_options(parset))
     needs_concatenation = needs_concatenate_operation(field)
     if needs_concatenation:
         _check_concatenation_runs_first(parset["dir_working"])
@@ -452,11 +450,13 @@ def run_pipeline_preflight(
         requested_features=requested_features,
         supported_features=SUPPORTED_PIPELINE_FEATURES,
     )
-    if strategy_steps and field.parset["selfcal_channel_step"] > 1:
+    # Thinning and channel sets both select every Nth channel in DP3
+    requested = [name for name, value in _channel_options(field.parset).items() if value > 1]
+    if strategy_steps and requested:
         # The check runs here, on the node that starts the run, so the workers must
         # use the same DP3. The preflight before the concatenation, which uses all
         # channels, has no steps
-        issue = check_dp3_channel_step(field.observations[0].ms_filename, "selfcal_channel_step")
+        issue = check_dp3_channel_step(field.observations[0].ms_filename, " and ".join(requested))
         if issue is not None:
             raise PreflightError([issue])
     _check_preflight_calibration_memory(field, strategy_steps)
@@ -545,12 +545,21 @@ def _check_concatenation_runs_first(working_dir: str) -> None:
         )
 
 
+def _channel_options(parset: dict) -> dict[str, int]:
+    """Return the options that choose the channels of the solves and images."""
+    return {
+        "selfcal_channel_step": parset["selfcal_channel_step"],
+        "calibration_channel_sets": parset["calibration_specific"]["calibration_channel_sets"],
+    }
+
+
 def _check_channel_options_unchanged(working_dir: str, options: dict[str, int]) -> None:
     """
     Refuse to resume a run whose operations used other channel options.
 
-    Their products, such as the data prepared for imaging, hold other channels, and
-    all selfcal cycles must use the same channels to be compared. The options are
+    Their products, such as the data prepared for imaging or the solutions merged
+    from channel sets, hold other channels, and all selfcal cycles must use the same
+    channels to be compared. The options are
     recorded when no operation other than Concatenate, which uses all channels, has
     started. An option missing from the record, as in runs started by earlier
     versions, was 1.
