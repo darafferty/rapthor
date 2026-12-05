@@ -6,6 +6,7 @@ import pytest
 from astropy.io import fits as pyfits
 from astropy.wcs import WCS
 
+import rapthor.execution.draw_model as draw_model
 import rapthor.execution.mosaic.model_rendering as model_rendering
 from rapthor.execution.commands import normalize_command
 from rapthor.execution.config import ExecutionConfig
@@ -149,7 +150,7 @@ def test_render_model_mosaic_draws_with_at_least_two_threads(
         root.with_name(f"{root.name}-term-0.fits").write_text("drawn model")
 
     monkeypatch.setattr(model_rendering, "run_external_command", fake_run_external_command)
-    monkeypatch.setattr(model_rendering, "_physical_memory_bytes", lambda: memory_bytes)
+    monkeypatch.setattr(draw_model, "physical_memory_bytes", lambda: memory_bytes)
     args = (
         [_write_skymodel(tmp_path / "sector_1.true_sky.txt", True)],
         str(template),

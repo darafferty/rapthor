@@ -431,8 +431,8 @@ def _beam_mode(use_array_beam: bool) -> str:
 
 def _first_model_image(model_images: list[str]) -> str:
     # IDGCal reads one Stokes I image and uses it at all frequencies, so it gets
-    # only term-0, the model at the reference frequency of the sky model; the
-    # higher spectral terms are not used
+    # only term-0, the model at the centre of the band of the data; the higher
+    # spectral terms are not used
     if not isinstance(model_images, list) or not model_images:
         raise ValueError("model_images must be a non-empty list")
     return str(model_images[0])

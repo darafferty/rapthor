@@ -21,6 +21,7 @@ from rapthor.execution.calibrate.commands import (
 )
 from rapthor.execution.calibrate.payloads import CalibrateImagePredictPayload, CalibratePayload
 from rapthor.execution.config import ExecutionConfig
+from rapthor.execution.draw_model import check_draw_model_threads, draw_model_threads
 from rapthor.execution.outputs import require_directory, require_file
 from rapthor.execution.regions import make_ds9_region_from_skymodel
 from rapthor.execution.scratch import task_temporary_directory, temporary_environment
@@ -34,6 +35,19 @@ log = logging.getLogger("rapthor:calibrate")
 MODEL_IMAGE_MARGIN_PIXELS = WSCLEAN_SINC_WINDOW_PIXELS // 2 + 1
 # Above this size per axis (1 GiB per image), a model image is reported as large
 MAX_MODEL_IMAGE_SIZE = 16384
+# The model images are reported as large above this size of all their terms
+MAX_MODEL_IMAGE_BYTES = 4 * MAX_MODEL_IMAGE_SIZE**2
+# What to do when the model images are too large to draw
+DRAW_MODEL_REMEDY = (
+    "Run the calibration on a node with more memory, or predict the calibration model "
+    "from the sky model instead of from model images."
+)
+# The model images represent a logarithmic spectrum of this spectral index, typical of
+# the sources, to this accuracy relative to the spectrum across the band, with at most
+# this many spectral terms (each a model image)
+LOGARITHMIC_SPECTRUM_INDEX = -0.8
+LOGARITHMIC_SPECTRUM_TOLERANCE = 1e-3
+MAX_SPECTRAL_TERMS = 8
 WSCLEAN_MODEL_STORAGE_MANAGER = "default"
 WSCLEAN_PREDICT_MODEL_ROOT = "wsclean_predict_model_{model}"
 WSCLEAN_PREDICT_CHUNK_MS = "wsclean_predict_chunk_{chunk}.ms"
@@ -131,11 +145,7 @@ def plan_wsclean_predict_models(payload: CalibratePayload) -> list[dict]:
             name = WSCLEAN_PREDICT_MODEL_ROOT.format(model=len(models) + 1)
             models[frequencies] = {
                 "name": os.path.join(str(payload["pipeline_working_dir"]), name),
-                "bands": _frequency_bands(
-                    list(frequencies),
-                    list(image_predict["model_image_frequency_bandwidth"]),
-                    max_bandwidth_hz=max_bandwidth_hz,
-                ),
+                "bands": _frequency_bands(list(frequencies), max_bandwidth_hz=max_bandwidth_hz),
                 "chunks": [],
             }
         models[frequencies]["chunks"].append(index)
@@ -158,15 +168,17 @@ def draw_wsclean_predict_model(
     image_predict = _image_predict_payload(payload)
     bands = list(model["bands"])
     model_root = _band_model_name(str(model["name"]), band_index, len(bands))
-    command = build_draw_model_command(
-        _wsclean_draw_model_options(
-            payload,
-            image_predict,
-            _drawn_skymodel(payload, image_predict),
-            model_root=model_root,
-            frequency_bandwidth=list(bands[band_index]["frequency_bandwidth"]),
-        )
+    options = _wsclean_draw_model_options(
+        payload,
+        image_predict,
+        _drawn_skymodel(payload, image_predict),
+        model_root=model_root,
+        frequency_bandwidth=list(bands[band_index]["frequency_bandwidth"]),
     )
+    check_draw_model_threads(
+        options.imsize, options.num_terms, "The calibration model image", DRAW_MODEL_REMEDY
+    )
+    command = build_draw_model_command(options)
     run_external_command(
         command,
         str(payload["pipeline_working_dir"]),
@@ -289,7 +301,9 @@ def adjust_prediction_normalization_h5parm(payload: CalibratePayload) -> str:
     return str(normalize_record["path"])
 
 
-def model_image_geometry(skymodel, center_coords, max_uv_wavelengths, max_w_wavelengths):
+def model_image_geometry(
+    skymodel, center_coords, max_uv_wavelengths, max_w_wavelengths, num_terms=1
+):
     """
     Return the cell size and size of a model image that samples a sky model for prediction
 
@@ -320,6 +334,9 @@ def model_image_geometry(skymodel, center_coords, max_uv_wavelengths, max_w_wave
         Largest absolute u or v coordinate of the data in wavelengths
     max_w_wavelengths : float
         Largest absolute w coordinate of the data in wavelengths
+    num_terms : int, optional
+        Number of spectral terms drawn at once, each an image of this size, for which
+        a large image is reported
 
     Returns
     -------
@@ -353,17 +370,108 @@ def model_image_geometry(skymodel, center_coords, max_uv_wavelengths, max_w_wave
         4 * math.ceil((math.ceil(half_width / cellsize) + MODEL_IMAGE_MARGIN_PIXELS) / 2)
         for half_width in half_widths
     ]
-    if max(size) > MAX_MODEL_IMAGE_SIZE:
+    # WSClean keeps every term for each thread that draws them, and DP3 reads them all
+    image_bytes = 4 * num_terms * size[0] * size[1]
+    if max(size) > MAX_MODEL_IMAGE_SIZE or image_bytes > MAX_MODEL_IMAGE_BYTES:
         log.warning(
             "The calibration model image is %i x %i pixels of %.3f arcsec, to sample "
             "baselines of up to %.0f wavelengths for sources up to %.2f degrees from its "
-            "center. Drawing and predicting it can need a lot of memory and time",
+            "center, with %i spectral term(s) (%.1f GB). Drawing it needs about this much "
+            "memory for each WSClean thread, and drawing and predicting it can take a lot "
+            "of time",
             *size,
             math.degrees(cellsize) * 3600,
             max_uv_wavelengths,
             math.degrees(max(half_widths)),
+            num_terms,
+            image_bytes / 1024.0**3,
         )
     return math.degrees(cellsize), size
+
+
+def model_image_frequency_bandwidth(observations):
+    """
+    Return the centre and width, as [frequency, bandwidth] in Hz, of the band of all
+    channels of the observations, from the lower edge of the lowest to the upper edge of
+    the highest
+
+    Parameters
+    ----------
+    observations : list of Observation objects
+        The observations
+    """
+    low = min(obs.startfreq - obs.channelwidth / 2 for obs in observations)
+    high = max(obs.endfreq + obs.channelwidth / 2 for obs in observations)
+    return [float(low + high) / 2, float(high - low)]
+
+
+def model_image_spectral_terms(skymodel, frequency_bandwidth):
+    """
+    Return the number of spectral terms of the model images for DP3 image-based prediction
+
+    WSClean draws the spectrum of each source as a polynomial in (f / f_c - 1) about the
+    centre f_c of the band, which it writes as the frequency of the images and about
+    which DP3 evaluates the polynomial at each channel. WSClean converts an ordinary
+    polynomial spectrum (LogarithmicSI = false) to this polynomial exactly, so it needs
+    only its own terms. It represents a logarithmic spectrum by the polynomial through
+    the spectrum at as many frequencies, evenly spaced from the lower to the upper edge
+    of the band, as the source has terms (all drawn terms, as the sources are padded
+    with zeros: see ``_write_padded_skymodel``). Between them, the polynomial departs from
+    the spectrum, the more so the wider the band. So a sky model with logarithmic
+    spectra is drawn with at least the fewest terms for which this polynomial of a
+    spectrum of spectral index ``LOGARITHMIC_SPECTRUM_INDEX`` stays within
+    ``LOGARITHMIC_SPECTRUM_TOLERANCE`` of the spectrum across the band, but no more than
+    ``MAX_SPECTRAL_TERMS``: 4 terms for 120-168 or 110-190 MHz, 6 for 30-80 MHz and 8
+    across two octaves (within 0.06%). A wider band is drawn with 8 terms, with a
+    warning, as for 15-90 MHz (within 0.4%) and 10-90 MHz (1.5%). A steeper spectrum
+    departs further: for an index of -2 with these terms, by 0.9% for 30-80 MHz and
+    1.6% across two octaves.
+
+    Parameters
+    ----------
+    skymodel : LSMTool skymodel object
+        The sky model
+    frequency_bandwidth : [float, float]
+        Central frequency and bandwidth of the model images in Hz
+    """
+    if "SpectralIndex" not in skymodel.getColNames():
+        return 1
+    num_terms = skymodel.getColValues("SpectralIndex").shape[1] + 1
+    if num_terms == 1 or not np.any(_logarithmic_spectra(skymodel)):
+        return num_terms
+    if num_terms >= MAX_SPECTRAL_TERMS:
+        return num_terms
+
+    centre, bandwidth = (float(value) for value in frequency_bandwidth)
+    for band_terms in range(num_terms, MAX_SPECTRAL_TERMS + 1):
+        error = _logarithmic_spectrum_error(centre, bandwidth, band_terms)
+        if error <= LOGARITHMIC_SPECTRUM_TOLERANCE:
+            return band_terms
+    log.warning(
+        "The calibration model images are drawn with %i spectral terms, the most, which "
+        "follow a logarithmic spectrum of spectral index %.1f to %.2f%% across the band of "
+        "%.1f-%.1f MHz, rather than to %.2f%%. Steeper spectra are followed less closely",
+        MAX_SPECTRAL_TERMS,
+        LOGARITHMIC_SPECTRUM_INDEX,
+        100 * error,
+        (centre - bandwidth / 2) / 1e6,
+        (centre + bandwidth / 2) / 1e6,
+        100 * LOGARITHMIC_SPECTRUM_TOLERANCE,
+    )
+    return MAX_SPECTRAL_TERMS
+
+
+def _logarithmic_spectrum_error(centre, bandwidth, num_terms):
+    """Return the largest relative error across the band of the polynomial of
+    ``num_terms`` terms that WSClean draws for a logarithmic spectrum of spectral index
+    ``LOGARITHMIC_SPECTRUM_INDEX`` (see ``model_image_spectral_terms``)."""
+    frequencies = centre + bandwidth * np.linspace(-0.5, 0.5, 101)
+    spectrum = (frequencies / centre) ** LOGARITHMIC_SPECTRUM_INDEX
+    samples = centre + bandwidth * np.linspace(-0.5, 0.5, num_terms)
+    polynomial = np.polynomial.Polynomial.fit(
+        samples / centre - 1, (samples / centre) ** LOGARITHMIC_SPECTRUM_INDEX, num_terms - 1
+    )
+    return float(np.max(np.abs(polynomial(frequencies / centre - 1) / spectrum - 1)))
 
 
 def model_image_region_widths(size, cellsize):
@@ -415,7 +523,11 @@ def _run_draw_model(
 ) -> list[dict]:
     pipeline_working_dir = str(payload["pipeline_working_dir"])
     skymodel = _drawn_skymodel(payload, image_predict)
-    command = build_draw_model_command(_draw_model_options(payload, image_predict, skymodel))
+    options = _draw_model_options(payload, image_predict, skymodel)
+    check_draw_model_threads(
+        options.imsize, options.num_terms, "The calibration model image", DRAW_MODEL_REMEDY
+    )
+    command = build_draw_model_command(options)
     run_external_command(
         command,
         pipeline_working_dir,
@@ -523,7 +635,7 @@ def _draw_model_options(
         frequency_bandwidth=list(image_predict["model_image_frequency_bandwidth"]),
         cellsize_deg=image_predict["model_image_cellsize"],
         imsize=list(image_predict["model_image_imsize"]),
-        num_threads=int(payload["max_threads"]),
+        num_threads=draw_model_threads(payload["max_threads"]),
     )
 
 
@@ -543,7 +655,7 @@ def _wsclean_draw_model_options(
         frequency_bandwidth=frequency_bandwidth,
         cellsize_deg=image_predict["model_image_cellsize"],
         imsize=list(image_predict["model_image_imsize"]),
-        num_threads=int(payload["max_threads"]),
+        num_threads=draw_model_threads(payload["max_threads"]),
     )
 
 
@@ -576,17 +688,17 @@ def _measurement_set_channel_frequencies(msin: str) -> list[float]:
 
 def _frequency_bands(
     frequencies: list[float],
-    fallback_frequency_bandwidth: list[object],
     *,
     max_bandwidth_hz: float,
 ) -> list[dict[str, object]]:
-    """Split channels into narrow WSClean model-image frequency bands."""
+    """Split channels into narrow WSClean model-image frequency bands.
+
+    A single channel, whose width is not known here, is given the widest band, as
+    WSClean fits a logarithmic spectrum across the band (see
+    ``model_image_spectral_terms``).
+    """
     if len(frequencies) == 1:
-        return [
-            {
-                "frequency_bandwidth": [frequencies[0], float(fallback_frequency_bandwidth[1])],
-            }
-        ]
+        return [{"frequency_bandwidth": [frequencies[0], max_bandwidth_hz]}]
 
     channel_widths = [
         abs(next_frequency - frequency)

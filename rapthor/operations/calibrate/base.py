@@ -6,13 +6,14 @@ import os
 import shutil
 
 import lsmtool
-import numpy as np
 
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
 from rapthor.execution.calibrate.flow import calibrate_flow
 from rapthor.execution.calibrate.prediction import (
+    model_image_frequency_bandwidth,
     model_image_geometry,
     model_image_region_widths,
+    model_image_spectral_terms,
 )
 from rapthor.lib import miscellaneous as misc
 from rapthor.lib.records import DirectoryRecord, FileRecord
@@ -115,6 +116,7 @@ class Calibrate(FlowOperation):
                     model_image_ra_dec,
                     model_image_imsize,
                     model_image_cellsize,
+                    num_spectral_terms,
                 ) = self._get_model_image_parameters()
                 model_image_frequency_bandwidth = list(model_image_frequency_bandwidth)
                 model_image_ra_dec = [str(value) for value in model_image_ra_dec]
@@ -854,20 +856,15 @@ class Calibrate(FlowOperation):
             Size of image as [RA, Dec] in pixels
         cellsize : float
             Size of image cell (pixel) in degrees/pixel
+        num_spectral_terms : int
+            Number of spectral terms of the model images
         """
-        # Set frequency parameters. For the central frequency, we use the reference
-        # frequency of the sky model (i.e., the frequency to which the fluxes are
-        # referenced). For the bandwidth, we use 1 MHz as it is appropriate for images at
-        # LOFAR frequencies, but the exact value is not important since the bandwidth does
-        # not have any effect on the processing done in Rapthor
+        # The model images are drawn for the whole band of the data, about its centre,
+        # so that DP3 evaluates the polynomial that represents each source spectrum only
+        # within the band that WSClean fits it to (see model_image_spectral_terms)
         skymodel = lsmtool.load(self.field.calibration_skymodel_file)
-        if "ReferenceFrequency" in skymodel.getColNames():
-            # Each source can have its own reference frequency, so use the median over all
-            # sources
-            ref_freq = np.median(skymodel.getColValues("ReferenceFrequency"))  # Hz
-        else:
-            ref_freq = skymodel.table.meta["ReferenceFrequency"]  # Hz
-        frequency_bandwidth = [ref_freq, 1e6]  # Hz
+        frequency_bandwidth = model_image_frequency_bandwidth(self.field.observations)  # Hz
+        num_spectral_terms = model_image_spectral_terms(skymodel, frequency_bandwidth)
 
         # Neither DP3 nor WSClean reads the center of the model image: both place it at
         # the phase center of the data
@@ -878,12 +875,14 @@ class Calibrate(FlowOperation):
             center_coords,
             max(max_uv for max_uv, _ in max_uvw),
             max(max_w for _, max_w in max_uvw),
+            # The WSClean path draws one term at a time, for each band
+            num_terms=1 if self.use_wsclean_predict else num_spectral_terms,
         )
 
         # Convert RA and Dec to strings (required by WSClean)
         center_coords = lsmtool.utils.format_coordinates(*center_coords)
 
-        return frequency_bandwidth, center_coords, size, cellsize
+        return frequency_bandwidth, center_coords, size, cellsize, num_spectral_terms
 
     @staticmethod
     def _to_file_record_if_exists(filepath):
