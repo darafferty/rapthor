@@ -64,6 +64,9 @@ class ImageNormalize(Image):
         self.do_predict = False
         self.do_multiscale_clean = False
         self.skip_final_major_iteration = False
+        # The normalizations are applied in every later cycle, so they are derived
+        # from all channels, whose widths give the frequencies of their solutions
+        self.channel_step = 1
         self.field.normalize_sector.auto_mask = 5.0
         self.field.normalize_sector.auto_mask_nmiter = 2
         self.field.normalize_sector.threshisl = 4.0

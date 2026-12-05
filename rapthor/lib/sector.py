@@ -17,6 +17,12 @@ from shapely.geometry import Polygon
 
 from rapthor.lib import cluster
 from rapthor.lib import miscellaneous as misc
+from rapthor.lib.observation import common_channel_step
+
+# The number of WSClean output channels that the imaging of a sector aims for at
+# least, for the spectral fitting, and so the fewest channels that thinning the
+# imaging data may leave
+MIN_IMAGE_CHANNELS = 4
 
 
 class Sector(object):
@@ -95,6 +101,7 @@ class Sector(object):
         recalculate_imsize=False,
         imaging_parameters=None,
         preapply_dd_solutions=False,
+        channel_step=1,
     ):
         """
         Sets the parameters needed for the imaging operation
@@ -126,6 +133,11 @@ class Sector(object):
         preapply_dd_solutions : bool, optional
             If True, use setup appropriate for case in which all DD
             solutions are preapplied before imaging is done
+        channel_step : int, optional
+            Requested channel step: the imaging uses one of every channel_step
+            channels after averaging. The step used is the largest one up to it
+            that divides the averaged channels of every observation and leaves at
+            least MIN_IMAGE_CHANNELS of them. Irregular channels are not thinned
         """
         if imaging_parameters is None:
             imaging_parameters = self.field.parset["imaging_specific"]
@@ -233,21 +245,42 @@ class Sector(object):
             calibration_parameters["slow_freqstep_hz"],
             calibration_parameters["fulljones_freqstep_hz"],
         )
-        for obs in self.observations:
-            # Set imaging parameters
-            obs.set_imaging_parameters(
-                self.name,
-                self.cellsize_arcsec,
-                max_peak_smearing,
-                self.width_ra,
-                self.width_dec,
-                min_solve_timestep,
-                min_solve_timestep_short_baselines,
-                min_solve_freqstep,
-                min_solve_freqstep_short_baselines,
-                preapply_dd_solutions,
-                average_visibilities=self.field.average_visibilities,
+
+        def set_obs_imaging_parameters(obs_channel_step):
+            for obs in self.observations:
+                obs.set_imaging_parameters(
+                    self.name,
+                    self.cellsize_arcsec,
+                    max_peak_smearing,
+                    self.width_ra,
+                    self.width_dec,
+                    min_solve_timestep,
+                    min_solve_timestep_short_baselines,
+                    min_solve_freqstep,
+                    min_solve_freqstep_short_baselines,
+                    preapply_dd_solutions,
+                    average_visibilities=self.field.average_visibilities,
+                    channel_step=obs_channel_step,
+                )
+
+        set_obs_imaging_parameters(1)
+        if channel_step > 1:
+            # All observations use the same channels, as their prepared data are
+            # concatenated in time, and thinning must leave enough channels for the
+            # output channels
+            averaged_numchannels = [
+                obs.parameters["image_numchannels"] for obs in self.observations
+            ]
+            channel_step = common_channel_step(
+                channel_step,
+                [
+                    numchannels if obs.channels_are_evenly_spaced else 1
+                    for numchannels, obs in zip(averaged_numchannels, self.observations)
+                ],
+                limit=min(averaged_numchannels) / MIN_IMAGE_CHANNELS,
             )
+            if channel_step > 1:
+                set_obs_imaging_parameters(channel_step)
 
         # Set number of output channels to get the requested bandwidth per channel
         # (at least 4, for the spectral fitting below), but never more than the
@@ -256,13 +289,15 @@ class Sector(object):
         # images that WSClean makes only from several output channels
         target_bandwidth = self.channel_width_hz
         max_nchannels = max(2, *(obs.parameters["image_numchannels"] for obs in self.observations))
-        min_nchannels = 4
+        min_nchannels = MIN_IMAGE_CHANNELS
         tot_bandwidth = 0.0
         for obs in self.observations:
-            # Find observation with largest bandwidth
+            # Find observation with largest bandwidth, and the part of it that is
+            # imaged when the channels are thinned
             obs_bandwidth = obs.numchannels * obs.channelwidth
             if obs_bandwidth > tot_bandwidth:
                 tot_bandwidth = obs_bandwidth
+                imaged_bandwidth = obs_bandwidth / obs.parameters["image_channel_step"]
         self.wsclean_nchannels = min(
             max_nchannels, max(min_nchannels, int(np.ceil(tot_bandwidth / target_bandwidth)))
         )
@@ -283,7 +318,7 @@ class Sector(object):
         for obs in self.observations:
             # Find total observation time in hours
             total_time_hr += (obs.endtime - obs.starttime) / 3600.0
-        scaling_factor = np.sqrt(float(tot_bandwidth / 2e6) * total_time_hr / 16.0)
+        scaling_factor = np.sqrt(float(imaged_bandwidth / 2e6) * total_time_hr / 16.0)
         min_dist_deg, max_dist_deg = self.get_distance_to_obs_center()
         sens_factor = np.e ** (-4.0 * np.log(2.0) * min_dist_deg**2 / self.field.fwhm_deg**2)
         self.wsclean_niter = int(1e7)  # set to high value and just use nmiter to limit clean
