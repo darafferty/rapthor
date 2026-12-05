@@ -68,6 +68,10 @@ class Observation(object):
         # The name and times with which the observation was planned as a chunk (see
         # chunk), as scan_ms moves the times to those of the first and last samples
         self.planned_times = None
+        # The Measurement Set of the full observation that the observation is part of,
+        # which stays the same when a chunk is pointed at data written from it, such as
+        # its peeled data
+        self.full_ms_filename = self.ms_filename
         self.parameters = {}
         self.scan_ms()
 
