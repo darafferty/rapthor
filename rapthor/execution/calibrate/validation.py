@@ -1,6 +1,6 @@
 """Payload validators for calibration execution."""
 
-from typing import Mapping, Optional
+from typing import Mapping
 
 from rapthor.execution.calibrate.payloads import (
     CalibrateChunkPayload,
@@ -113,10 +113,8 @@ def _validate_calibrate_chunk(
 
 def _validate_calibrate_image_predict(
     image_predict: object,
-) -> Optional[CalibrateImagePredictPayload]:
+) -> CalibrateImagePredictPayload:
     """Validate image-prediction inputs used by image-based calibration solves."""
-    if image_predict is None:
-        return None
     if not isinstance(image_predict, Mapping):
         raise ValueError("image_predict must be a mapping")
     _ = optional_file_path(image_predict.get("skymodel"), "image_predict.skymodel")
