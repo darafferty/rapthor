@@ -8,6 +8,7 @@ import casacore.tables as pt
 import lsmtool
 import numpy as np
 import pytest
+from astropy.io import fits
 
 from rapthor.execution.calibrate.prediction import (
     _wsclean_channel_ranges,
@@ -16,6 +17,7 @@ from rapthor.execution.calibrate.prediction import (
     make_predict_region_file,
     plan_wsclean_predict_models,
     prepare_wsclean_predict_chunk,
+    write_draw_model_skymodel,
     wsclean_predict_facet_info,
 )
 from rapthor.execution.config import ExecutionConfig
@@ -113,6 +115,8 @@ def test_full_band_prediction_reusing_reordered_data_matches_prediction_per_band
         "correcttimesmearing": False,
         "image_predict": {
             "skymodel": skymodel.as_posix(),
+            "model_image_root": "calibration_model",
+            "num_spectral_terms": 1,
             "model_image_ra_dec": list(lsmtool.utils.format_coordinates(ra, dec)),
             "model_image_imsize": [512, 512],
             "model_image_cellsize": 9 / 3600,
@@ -133,6 +137,7 @@ def test_full_band_prediction_reusing_reordered_data_matches_prediction_per_band
     [model] = plan_wsclean_predict_models(payload)
     channel_ranges = _wsclean_channel_ranges(8, len(model["bands"]))
     assert channel_ranges == [(0, 2), (2, 5), (5, 8)]
+    write_draw_model_skymodel(payload)
     for band_index in range(len(model["bands"])):
         draw_wsclean_predict_model(payload, model, band_index, config)
     full_band = copy_wsclean_predict_chunk(payload, payload["chunks"][0], 0, config)
@@ -177,3 +182,48 @@ def test_full_band_prediction_reusing_reordered_data_matches_prediction_per_band
             assert np.abs(model_data).min() > 0
             np.testing.assert_array_equal(model_data, per_band_table.getcol(patch))
     assert not list(tmp_path.glob("*_tmp"))
+
+
+@pytest.mark.parametrize(
+    ("default", "value"),
+    [
+        pytest.param("='false'", "", id="blank-under-default-false"),
+        pytest.param("", "False", id="upper-case-false"),
+    ],
+)
+def test_wsclean_model_bands_draw_a_linear_spectrum_as_dp3_reads_it(tmp_path, default, value):
+    """WSClean reads a blank LogarithmicSI value under a default of false in the FORMAT
+    line, and False, as true. A source of spectral index -0.8 at 150 MHz was therefore
+    drawn at 180 MHz with 0.864 of its flux, rather than the 0.84 of the linear spectrum
+    that DP3 reads, as WSClean draws from the copy of the sky model that the DP3 path
+    draws from."""
+    skymodel = tmp_path / "calibration.skymodel"
+    skymodel.write_text(
+        "FORMAT = Name, Type, Ra, Dec, I, SpectralIndex, "
+        f"LogarithmicSI{default}, ReferenceFrequency\n"
+        f"a, POINT, 12:00:00.0, +45.00.00.0, 1.0, [-0.8], {value}, 150e6\n"
+    )
+    payload = {
+        "pipeline_working_dir": tmp_path.as_posix(),
+        "max_threads": 2,
+        "image_predict": {
+            "skymodel": skymodel.as_posix(),
+            "model_image_root": "calibration_model",
+            "num_spectral_terms": 2,
+            "model_image_ra_dec": ["12:00:00.0", "+45.00.00.0"],
+            "model_image_imsize": [64, 64],
+            "model_image_cellsize": 10 / 3600,
+        },
+    }
+    model = {
+        "name": (tmp_path / "wsclean_predict_model_1").as_posix(),
+        "bands": [{"frequency_bandwidth": [180e6, 2e6]}],
+        "chunks": [0],
+    }
+
+    write_draw_model_skymodel(payload)
+    record = draw_wsclean_predict_model(payload, model, 0, ExecutionConfig(task_runner="sync"))
+
+    # The source lies on the centre pixel, which holds its flux
+    with fits.open(record["path"]) as hdul:
+        assert np.max(hdul[0].data) == pytest.approx(1 - 0.8 * (180 / 150 - 1), rel=1e-3)

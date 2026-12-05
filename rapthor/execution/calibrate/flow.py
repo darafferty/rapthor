@@ -28,6 +28,7 @@ from rapthor.execution.calibrate.prediction import (
     plan_wsclean_predict_models,
     prediction_intermediate_paths,
     prepare_wsclean_predict_chunk,
+    write_draw_model_skymodel,
     wsclean_predict_facet_info,
 )
 from rapthor.execution.calibrate.solves import run_calibrate_chunk, run_calibrate_screen_chunk
@@ -175,17 +176,22 @@ def _prepare_prediction_payload_with_tasks(
         **task_run_options("make_predict_region", tags=["python"])
     ).submit(payload)
 
+    # The model images of both paths are drawn from this copy of the sky model
+    skymodel_future = write_draw_skymodel_task.with_options(
+        **task_run_options("write_draw_skymodel", tags=["python"])
+    ).submit(payload)
+
     model_images_future = None
     if payload.get("image_based_predict"):
         model_images_future = draw_predict_model_task.with_options(
             **task_run_options("draw_model", tags=["wsclean"])
-        ).submit(payload, execution_config=config)
+        ).submit(payload, execution_config=config, wait_for=[skymodel_future])
 
     facet_info_future = None
     prepared_chunk_futures = None
     if payload.get("wsclean_predict"):
         facet_info_future, prepared_chunk_futures = _submit_wsclean_prediction(
-            payload, region_future, config
+            payload, region_future, skymodel_future, config
         )
 
     normalization_future = None
@@ -227,7 +233,9 @@ def _normalizes_model_buffers(payload: CalibratePayload) -> bool:
     return "normalization" in parse_steps(payload.get("applycal_steps") or "")
 
 
-def _submit_wsclean_prediction(payload: CalibratePayload, region_future, config: ExecutionConfig):
+def _submit_wsclean_prediction(
+    payload: CalibratePayload, region_future, skymodel_future, config: ExecutionConfig
+):
     """Submit the tasks that predict the WSClean model columns into a copy of each chunk."""
     facet_info_future = wsclean_predict_facet_info_task.with_options(
         **task_run_options("read_predict_facets", tags=["python"])
@@ -252,7 +260,13 @@ def _submit_wsclean_prediction(payload: CalibratePayload, region_future, config:
                 **task_run_options(
                     "draw_model", model_index + 1, "band", band_index + 1, tags=["wsclean"]
                 )
-            ).submit(payload, model, band_index, execution_config=config)
+            ).submit(
+                payload,
+                model,
+                band_index,
+                execution_config=config,
+                wait_for=[skymodel_future],
+            )
             for band_index in range(len(model["bands"]))
         ]
         for model_index, model in enumerate(models)
@@ -425,6 +439,16 @@ def make_predict_region_task(payload: CalibratePayload) -> dict:
     assert_serializable_payload(payload)
     with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
         result = make_predict_region_file(payload)
+    assert_serializable_payload(result)
+    return result
+
+
+@task(name="write_draw_skymodel")
+def write_draw_skymodel_task(payload: CalibratePayload) -> dict:
+    """Prefect task wrapper for writing the sky model that the model images are drawn from."""
+    assert_serializable_payload(payload)
+    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
+        result = write_draw_model_skymodel(payload)
     assert_serializable_payload(result)
     return result
 

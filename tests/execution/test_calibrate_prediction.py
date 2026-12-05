@@ -116,6 +116,7 @@ def test_draw_wsclean_predict_model_names_the_band_image_as_wsclean_reads_it(
             Path(f"{command[command.index('-name') + 1]}-term-0.fits").write_text("model")
 
     payload = _wsclean_payload(tmp_path, ["input.ms"])
+    skymodel = _write_draw_skymodel(tmp_path, payload)
     model = {
         "name": str(tmp_path / "wsclean_predict_model_1"),
         "bands": [{"frequency_bandwidth": [100.0 + 10 * band, 10.0]} for band in range(band_count)],
@@ -132,12 +133,112 @@ def test_draw_wsclean_predict_model_names_the_band_image_as_wsclean_reads_it(
 
     [command] = commands
     assert command[command.index("-name") + 1] == str(tmp_path / expected_name)
+    # The bands are drawn from the copy of the sky model that the DP3 path draws from
+    assert command[command.index("-draw-model") + 1] == skymodel
     assert command[command.index("-draw-frequencies") + 1 :][:2] == [
         str(100.0 + 10 * (band_count - 1)),
         "10.0",
     ]
     assert record["path"] == str(tmp_path / f"{expected_name}-model-fpb.fits")
     assert Path(record["path"]).read_text() == "model"
+
+
+def test_dp3_model_images_are_drawn_with_every_spectral_term_of_every_source(tmp_path):
+    """WSClean reads spectral term k of each source for the image of term k, also past the
+    end of a shorter list, so the sources of the copy it draws from all have the drawn
+    terms, padded with zeros. A list equal to the default of the FORMAT line, which
+    WSClean ignores, is written too."""
+    skymodel = tmp_path / "calibration.skymodel"
+    skymodel.write_text(
+        "FORMAT = Name, Type, Ra, Dec, I, SpectralIndex='[0.0, 0.0]', LogarithmicSI, "
+        "ReferenceFrequency='144e6'\n"
+        "short, POINT, 10.0, 0.0, 1.0, [-0.8], true\n"
+        "long, POINT, 10.0, 0.5, 1.0, [-0.8, -0.3], true\n"
+        "default, POINT, 10.0, 1.0, 1.0, [0.0, 0.0], false\n"
+    )
+    commands = []
+
+    class RecordingShellOperation:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def run(self):
+            commands.append(shlex.split(self.kwargs["commands"][-1]))
+            for path in payload["image_predict"]["model_images"]:
+                Path(path).write_text("model")
+
+    payload = _wsclean_payload(tmp_path, ["input.ms"])
+    payload["image_predict"].update(
+        {
+            "skymodel": str(skymodel),
+            "model_image_root": "calibration_model",
+            "num_spectral_terms": 3,
+            "model_images": [str(tmp_path / f"calibration_model-term-{k}.fits") for k in range(3)],
+        }
+    )
+
+    calibrate_prediction.write_draw_model_skymodel(payload)
+    calibrate_prediction.draw_predict_model_images(
+        payload, ExecutionConfig(), shell_operation_cls=RecordingShellOperation
+    )
+
+    [command] = commands
+    drawn = Path(command[command.index("-draw-model") + 1])
+    assert drawn == tmp_path / "calibration_model-skymodel.txt"
+    spectral_indices = {
+        line.split(",")[0]: line[line.index("[") : line.index("]") + 1]
+        for line in drawn.read_text().splitlines()
+        if "POINT" in line
+    }
+    assert spectral_indices == {
+        "short": "[-0.8, 0.0]",
+        "long": "[-0.8, -0.3]",
+        "default": "[0.0, 0.0]",
+    }
+    for path in ("image_based_predict", "wsclean_predict"):
+        assert drawn.as_posix() in calibrate_prediction.prediction_intermediate_paths(
+            {**payload, path: True, "predict_images": []}
+        )
+
+
+def test_drawn_sky_model_gives_every_source_the_logarithmic_si_that_dp3_reads(tmp_path):
+    """WSClean reads every LogarithmicSI value but a lower-case false as true, also a blank
+    one under a default of false in the FORMAT line, whereas DP3 reads a value by its first
+    character and a blank one as the default. So the copy that WSClean draws from gives
+    every source an explicit true or false, as DP3 reads it, without a default."""
+    skymodel = tmp_path / "calibration.skymodel"
+    skymodel.write_text(
+        "FORMAT = Name, Type, Ra, Dec, I, SpectralIndex, LogarithmicSI='false', "
+        "ReferenceFrequency='144e6'\n"
+        "blank, POINT, 10.0, 0.0, 1.0, [-0.8], \n"
+        "upper, POINT, 10.0, 0.5, 1.0, [-0.8], False\n"
+        "lower, POINT, 10.0, 1.0, 1.0, [-0.8], true\n"
+        "yes, POINT, 10.0, 1.5, 1.0, [-0.8], Y\n"
+        "zero, POINT, 10.0, 2.0, 1.0, [-0.8], 0\n"
+    )
+    drawn = tmp_path / "drawn.skymodel"
+
+    calibrate_prediction._write_padded_skymodel(str(skymodel), 2, str(drawn))
+
+    lines = drawn.read_text().splitlines()
+    assert "LogarithmicSI," in lines[0]
+    assert {
+        line.split(",")[0]: line.rsplit(",", 1)[1].strip() for line in lines if "POINT" in line
+    } == {
+        "blank": "false",
+        "upper": "false",
+        "lower": "true",
+        "yes": "true",
+        "zero": "false",
+    }
+
+
+def _write_draw_skymodel(tmp_path, payload):
+    """Write the copy of a one-source sky model that the model images are drawn from."""
+    skymodel = tmp_path / "calibration.skymodel"
+    skymodel.write_text("FORMAT = Name, Type, Ra, Dec, I\na, POINT, 10.0, 0.0, 1.0\n")
+    payload["image_predict"]["skymodel"] = str(skymodel)
+    return calibrate_prediction.write_draw_model_skymodel(payload)["path"]
 
 
 def _wsclean_payload(workdir, msins):
@@ -148,6 +249,8 @@ def _wsclean_payload(workdir, msins):
         "image_predict": {
             "skymodel": "model.txt",
             "facet_region_path": "facets.reg",
+            "model_image_root": "calibration_model",
+            "num_spectral_terms": 1,
             "model_image_ra_dec": ["12:00:00.0", "+45.00.00.0"],
             "model_image_frequency_bandwidth": [150_000_000.0, 1_000_000.0],
             "max_predict_bandwidth_hz": 2_000_000.0,
