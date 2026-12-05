@@ -174,6 +174,16 @@ def test_validate_calibrate_payload_rejects_averaging_step_below_one():
         validate_calibrate_payload(payload)
 
 
+@pytest.mark.parametrize("predict_flag", ["image_based_predict", "wsclean_predict"])
+def test_validate_calibrate_payload_requires_image_predict_inputs(predict_flag):
+    payload = representative_calibrate_payload()
+    payload[predict_flag] = True
+    payload["image_predict"] = None
+
+    with pytest.raises(ValueError, match="image_predict must be a mapping"):
+        validate_calibrate_payload(payload)
+
+
 def test_validate_calibrate_payload_validates_image_predict_contract():
     payload = representative_calibrate_payload()
     payload["image_based_predict"] = True
