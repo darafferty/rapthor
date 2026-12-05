@@ -542,6 +542,7 @@ def _patch_dd_model_metadata(monkeypatch):
             ("12:00:00.0", "+45.00.00.0"),
             (1024, 1024),
             0.001,
+            1,
         ),
     )
 
