@@ -63,6 +63,36 @@ def append_key_value(command: list[str], key: str, value: object) -> None:
     command.append(f"{key}={value}")
 
 
+def parse_steps(steps: object) -> list[str]:
+    """Parse a DP3 steps token into individual step names."""
+    return [step.strip() for step in str(steps).strip("[]").split(",") if step.strip()]
+
+
+def dp3_channel_step_options(
+    steps: str, *, average_freqstep: int, channel_step: int, first_channel: int
+) -> tuple[str, list[tuple[str, object]]]:
+    """
+    Return the DP3 steps and options that keep one of every channel_step channels.
+
+    Thinning follows any frequency averaging, as averaged thinned channels would
+    span channel_step times the bandwidth that the averaging allows. With
+    frequency averaging, a filter step after the averager keeps the channels;
+    otherwise the reader reads only those channels. With a channel step of 1,
+    the steps are returned unchanged and no options are needed.
+    """
+    if channel_step == 1:
+        return steps, []
+    step_names = parse_steps(steps)
+    if "avg" in step_names and average_freqstep > 1:
+        step_names.insert(step_names.index("avg") + 1, "thin")
+        return bracketed_list_token(step_names), [
+            ("thin.type", "filter"),
+            ("thin.startchan", first_channel),
+            ("thin.chanstep", channel_step),
+        ]
+    return steps, [("msin.startchan", first_channel), ("msin.chanstep", channel_step)]
+
+
 def build_fpack_command(image: str, output: str, *, lossless: bool = False) -> list[str]:
     """
     Build the `fpack` command that compresses one FITS image into ``output``.

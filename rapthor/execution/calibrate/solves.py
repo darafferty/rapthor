@@ -2,6 +2,8 @@
 
 from typing import Mapping, Optional
 
+import h5py
+
 from rapthor.execution.calibrate.commands import (
     CalibrationSolveOptions,
     IdgcalScreenSolveOptions,
@@ -48,7 +50,39 @@ def run_calibrate_chunk(
             f"{_solve_type_label(slot['solve_type'])} h5parm"
         )
         output_records[f"solve{slot['slot']}"] = require_file(str(slot["h5parm_path"]), label)
+    offset = thinned_solution_frequency_offset(chunk)
+    if offset:
+        for record in output_records.values():
+            shift_solution_frequencies(record["path"], offset)
     return output_records
+
+
+def thinned_solution_frequency_offset(chunk: CalibrateChunkPayload) -> float:
+    """
+    Return the offset in Hz from the solution frequencies of a thinned chunk to the
+    centers of the solution intervals of all channels.
+
+    A thinned solve uses one of every channel_step channels, from first_channel on,
+    so its solutions lie at the mean frequency of those channels: the center of the
+    interval for an odd step, and half a channel below it for an even one. Moving
+    them there gives thinned and full solves the same frequency axis, so that their
+    solutions are collected together and applied to all channels without ties
+    between the nearest solutions.
+    """
+    channel_step = int(chunk.get("channel_step", 1))
+    if channel_step == 1:
+        return 0.0
+    first_channel = int(chunk["first_channel"])
+    return ((channel_step - 1) / 2 - first_channel) * float(chunk["channel_spacing"])
+
+
+def shift_solution_frequencies(h5parm_path: str, offset: float) -> None:
+    """Add an offset in Hz to the frequency axis of every soltab of an h5parm."""
+    with h5py.File(h5parm_path, "r+") as solutions:
+        for solset in solutions.values():
+            for soltab in solset.values():
+                if isinstance(soltab, h5py.Group) and "freq" in soltab:
+                    soltab["freq"][...] += offset
 
 
 def run_calibrate_screen_chunk(
@@ -113,6 +147,8 @@ def _calibration_options_for_chunk(
         normalize_h5parm=payload.get("normalize_h5parm"),
         average_timestep=chunk.get("average_timestep"),
         average_freqstep=chunk.get("average_freqstep"),
+        channel_step=int(chunk.get("channel_step", 1)),
+        first_channel=int(chunk.get("first_channel", 0)),
         timebase=payload.get("bda_timebase"),
         maxinterval=chunk.get("bda_maxinterval"),
         frequencybase=payload.get("bda_frequencybase"),
