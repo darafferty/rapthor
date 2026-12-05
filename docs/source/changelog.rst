@@ -219,6 +219,10 @@ This release includes the following changes:
       models with ordinary polynomial spectra, such as those that Rapthor makes
       after the first cycle, keep their own number of terms. The model images
       of screen generation are now drawn at the centre of the band.
+    - Setting :term:`dd_interval_factor` above 1 no longer switches the solver
+      to ``directioniterative``. Direction-dependent solution intervals are not
+      supported yet, so the factor is reset to 1 and the requested
+      :term:`solveralgorithm` is kept.
 
 
 Version 3.0 (unreleased)

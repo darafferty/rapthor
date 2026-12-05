@@ -183,6 +183,27 @@ def test_mismatched_time_frequency_smearing_options_warn(tmp_path, caplog):
     assert "Correction for time and frequency smearing is enabled" in caplog.text
 
 
+def test_disabled_direction_dependent_intervals_keep_the_solver(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger="rapthor:parset"):
+        parset = _prepare_run_from_parset(
+            tmp_path,
+            {
+                "calibration": {
+                    "dd_interval_factor": "3",
+                    "solveralgorithm": "hybrid",
+                    "fast_datause": "full",
+                    "medium_datause": "full",
+                    "slow_datause": "full",
+                }
+            },
+        )
+
+    calibration = parset["calibration_specific"]
+    assert calibration["dd_interval_factor"] == 1
+    assert calibration["solveralgorithm"] == "hybrid"
+    assert "Switching off direction-dependent intervals" in caplog.text
+
+
 @pytest.mark.parametrize(
     "predict_option",
     [
