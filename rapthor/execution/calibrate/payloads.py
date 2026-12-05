@@ -50,6 +50,12 @@ class CalibrateChunkPayload(TypedDict, total=False):
     # Averaging steps of the plain DP3 averager that runs before all other steps.
     average_timestep: int
     average_freqstep: int
+    # Channel step and first channel of thinned solves, which use every
+    # channel_step-th channel after averaging, and the spacing in Hz of the averaged
+    # channels. Left out when all channels are used.
+    channel_step: int
+    first_channel: int
+    channel_spacing: float
     bda_maxinterval: object
     bda_minchannels: object
     solint_fast: int

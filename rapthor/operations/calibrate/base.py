@@ -16,6 +16,7 @@ from rapthor.execution.calibrate.prediction import (
     model_image_spectral_terms,
 )
 from rapthor.lib import miscellaneous as misc
+from rapthor.lib.calibration import calibration_channel_step
 from rapthor.lib.records import DirectoryRecord, FileRecord
 from rapthor.operations.calibrate.plan import (
     build_calibration_core_stations,
@@ -218,6 +219,12 @@ class Calibrate(FlowOperation):
                 # Get the averaging steps, used if the DP3 steps include averaging
                 "average_timestep": field.get_obs_parameters("calibration_timestep"),
                 "average_freqstep": field.get_obs_parameters("calibration_freqstep"),
+                # Get the channel step and first channel of the thinned solves
+                "calibration_channel_step": field.get_obs_parameters("calibration_channel_step"),
+                "calibration_first_channel": field.get_obs_parameters("calibration_first_channel"),
+                "calibration_channel_spacing": field.get_obs_parameters(
+                    "calibration_channel_spacing"
+                ),
                 # Get the BDA (baseline-dependent averaging) parameters
                 "bda_maxinterval": field.get_obs_parameters("bda_maxinterval"),
                 "bda_minchannels": field.get_obs_parameters("bda_minchannels"),
@@ -276,6 +283,7 @@ class Calibrate(FlowOperation):
                 dp3_steps=dp3_steps,
                 core_antenna_constraint=core_antenna_constraint,
             )
+            self._log_channel_step()
         elif self.mode == "di":
             solve_plan = self._build_solve_plan()
             self.solve_plan = solve_plan
@@ -686,6 +694,43 @@ class Calibrate(FlowOperation):
             preapply_solutions=preapply_solutions,
             average_visibilities=average_visibilities,
         )
+
+    def _log_channel_step(self):
+        """
+        Log the channel step of the DD solves when the cycle is thinned.
+
+        Logged here rather than when the step is chosen, as the field chooses it
+        more than once per cycle.
+        """
+        field = self.field
+        if field.channel_step == 1:
+            return
+        if (
+            calibration_channel_step(
+                field.channel_step,
+                generate_screens=field.generate_screens,
+                use_image_based_predict=self.use_image_based_predict,
+                use_wsclean_predict=self.use_wsclean_predict,
+            )
+            == 1
+        ):
+            self.log.warning(
+                "The direction-dependent solves use all channels, as thinning the "
+                "channels is not supported with screens or image-based prediction"
+            )
+            return
+        channel_steps = sorted(set(field.get_obs_parameters("calibration_channel_step")))
+        used = " or ".join(str(step) for step in channel_steps)
+        if channel_steps[0] < field.channel_step:
+            self.log.warning(
+                "The direction-dependent solves use one of every %s channels instead of "
+                "one of every %s, as the channel step must divide their solution "
+                "intervals after averaging and only evenly spaced channels are thinned",
+                used,
+                field.channel_step,
+            )
+        else:
+            self.log.info("The direction-dependent solves use one of every %s channels", used)
 
     def _average_visibilities(self):
         """

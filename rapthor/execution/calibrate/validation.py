@@ -1,5 +1,6 @@
 """Payload validators for calibration execution."""
 
+import math
 from typing import Mapping
 
 from rapthor.execution.calibrate.payloads import (
@@ -97,9 +98,17 @@ def _validate_calibrate_chunk(
             _ = int(chunk["solint_slow"])
         return chunk
 
-    for key in ("average_timestep", "average_freqstep"):
+    for key in ("average_timestep", "average_freqstep", "channel_step"):
         if key in chunk and int(chunk[key]) < 1:
             raise ValueError(f"chunks[{index}].{key} must be at least 1")
+    if not 0 <= int(chunk.get("first_channel", 0)) < int(chunk.get("channel_step", 1)):
+        raise ValueError(f"chunks[{index}].first_channel must be at least 0 and below channel_step")
+    # The spacing is negative when the channels are listed in decreasing frequency
+    channel_spacing = float(chunk.get("channel_spacing", 0))
+    if int(chunk.get("channel_step", 1)) > 1 and not (
+        math.isfinite(channel_spacing) and channel_spacing != 0
+    ):
+        raise ValueError(f"chunks[{index}].channel_spacing must be a finite number other than 0")
 
     raw_solve_slots = chunk.get("solve_slots", [])
     if not isinstance(raw_solve_slots, list) or not raw_solve_slots:
