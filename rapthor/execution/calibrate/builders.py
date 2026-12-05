@@ -1,8 +1,10 @@
 """Payload builders for calibration execution."""
 
 import os
+from functools import partial
 from typing import Mapping, Optional
 
+from rapthor.execution.calibrate.channel_sets import channel_set_h5parm_name
 from rapthor.execution.calibrate.payloads import (
     CalibrateChunkPayload,
     CalibrateImagePredictPayload,
@@ -179,7 +181,6 @@ def calibrate_payload_from_inputs(
         raise ValueError("modeldatacolumn must be a non-empty string or None")
 
     chunks: list[CalibrateChunkPayload] = []
-    last_solve_slot = solve_slots[-1]
     uses_averaging = "avg" in dp3_steps
     for index in range(chunk_count):
         averaging_steps = {"average_timestep": 1, "average_freqstep": 1}
@@ -187,67 +188,41 @@ def calibrate_payload_from_inputs(
             averaging_steps = {
                 key: int(_scatter_value(input_parms[key], index, key)) for key in averaging_steps
             }
+        chunk_payload = partial(
+            _chunk_payload,
+            input_parms,
+            pipeline_dir,
+            solve_slots,
+            index,
+            averaging_steps=averaging_steps if uses_averaging else None,
+            image_based_predict=image_based_predict,
+            wsclean_predict=wsclean_predict,
+        )
         channel_step = int(
             _optional_scatter_value(input_parms, "calibration_channel_step", index) or 1
         )
-        chunk_solve_slots: list[CalibrateSolveSlotPayload] = []
-        for slot in solve_slots:
-            # Each solve reuses the model kept, and so corrected, by the solve
-            # before it. With image-based prediction the model is made before
-            # the first solve, which then reuses it as well. The WSClean model
-            # columns are named only once they are predicted, so their reuse
-            # is set when the chunk command is built. Keeping the model costs
-            # DDECal a copy of it, so the last solve does not keep it.
-            keepmodel = "True" if slot != last_solve_slot else None
-            reusemodel = None
-            if image_based_predict:
-                reusemodel = "[predict.*]"
-            elif slot != first_solve_slot and not wsclean_predict:
-                reusemodel = f"[solve{first_solve_slot}.*]"
-            chunk_solve_slots.append(
-                _solve_slot_from_inputs(
-                    input_parms,
-                    pipeline_dir,
-                    slot=slot,
-                    index=index,
-                    keepmodel=keepmodel,
-                    reusemodel=reusemodel,
-                    channel_step=channel_step,
-                    **averaging_steps,
-                )
-            )
-        chunk = {
-            "msin": directory_record_path(filenames[index]),
-            "starttime": str(starttimes[index]),
-            "ntimes": int(ntimes[index]),
-            "output_h5parm": chunk_solve_slots[0]["h5parm"],
-            "output_h5parm_path": chunk_solve_slots[0]["h5parm_path"],
-            "solve1_solint": chunk_solve_slots[0]["solint"],
-            "solve1_nchan": chunk_solve_slots[0]["nchan"],
-            "solve_slots": chunk_solve_slots,
-        }
-        if uses_averaging:
-            chunk.update(averaging_steps)
-        if channel_step > 1:
-            chunk["channel_step"] = channel_step
-            chunk["first_channel"] = int(
+        first_channel = (
+            int(
                 _scatter_value(
                     input_parms["calibration_first_channel"], index, "calibration_first_channel"
                 )
             )
-            chunk["channel_spacing"] = float(
-                _scatter_value(
-                    input_parms["calibration_channel_spacing"], index, "calibration_channel_spacing"
+            if channel_step > 1
+            else 0
+        )
+        chunk = chunk_payload(channel_step=channel_step, first_channel=first_channel)
+        channel_sets = int(
+            _optional_scatter_value(input_parms, "calibration_channel_sets", index) or 1
+        )
+        if channel_sets > 1:
+            # Set s solves channels s, s + S, s + 2S, ... of the averaged data into
+            # h5parms of its own, which are merged into those of the chunk
+            chunk["channel_sets"] = [
+                chunk_payload(
+                    channel_step=channel_sets, first_channel=set_index, set_index=set_index
                 )
-            )
-        if "bda_maxinterval" in input_parms:
-            chunk["bda_maxinterval"] = _scatter_value(
-                input_parms["bda_maxinterval"], index, "bda_maxinterval"
-            )
-        if "bda_minchannels" in input_parms:
-            chunk["bda_minchannels"] = _scatter_value(
-                input_parms["bda_minchannels"], index, "bda_minchannels"
-            )
+                for set_index in range(channel_sets)
+            ]
         chunks.append(chunk)
 
     payload: CalibratePayload = {
@@ -310,6 +285,85 @@ def calibrate_payload_from_inputs(
     )
     assert_serializable_payload(payload)
     return payload
+
+
+def _chunk_payload(
+    input_parms: Mapping[str, object],
+    pipeline_dir: str,
+    solve_slots: list[int],
+    index: int,
+    *,
+    averaging_steps: Optional[Mapping[str, int]],
+    image_based_predict: bool,
+    wsclean_predict: bool,
+    channel_step: int = 1,
+    first_channel: int = 0,
+    set_index: Optional[int] = None,
+) -> CalibrateChunkPayload:
+    """
+    Return the payload of one time chunk, or of one channel set of it.
+
+    The solves use one of every channel_step averaged channels, starting at
+    first_channel. A channel set (set_index) writes h5parms of its own.
+    """
+    first_solve_slot = solve_slots[0]
+    last_solve_slot = solve_slots[-1]
+    chunk_solve_slots: list[CalibrateSolveSlotPayload] = []
+    for slot in solve_slots:
+        # Each solve reuses the model kept, and so corrected, by the solve
+        # before it. With image-based prediction the model is made before
+        # the first solve, which then reuses it as well. The WSClean model
+        # columns are named only once they are predicted, so their reuse
+        # is set when the chunk command is built. Keeping the model costs
+        # DDECal a copy of it, so the last solve does not keep it.
+        keepmodel = "True" if slot != last_solve_slot else None
+        reusemodel = None
+        if image_based_predict:
+            reusemodel = "[predict.*]"
+        elif slot != first_solve_slot and not wsclean_predict:
+            reusemodel = f"[solve{first_solve_slot}.*]"
+        chunk_solve_slots.append(
+            _solve_slot_from_inputs(
+                input_parms,
+                pipeline_dir,
+                slot=slot,
+                index=index,
+                keepmodel=keepmodel,
+                reusemodel=reusemodel,
+                channel_step=channel_step,
+                set_index=set_index,
+                **(averaging_steps or {}),
+            )
+        )
+    chunk = {
+        "msin": directory_record_path(input_parms["timechunk_filename"][index]),
+        "starttime": str(input_parms["starttime"][index]),
+        "ntimes": int(input_parms["ntimes"][index]),
+        "output_h5parm": chunk_solve_slots[0]["h5parm"],
+        "output_h5parm_path": chunk_solve_slots[0]["h5parm_path"],
+        "solve1_solint": chunk_solve_slots[0]["solint"],
+        "solve1_nchan": chunk_solve_slots[0]["nchan"],
+        "solve_slots": chunk_solve_slots,
+    }
+    if averaging_steps is not None:
+        chunk.update(averaging_steps)
+    if channel_step > 1:
+        chunk["channel_step"] = channel_step
+        chunk["first_channel"] = first_channel
+        chunk["channel_spacing"] = float(
+            _scatter_value(
+                input_parms["calibration_channel_spacing"], index, "calibration_channel_spacing"
+            )
+        )
+    if "bda_maxinterval" in input_parms:
+        chunk["bda_maxinterval"] = _scatter_value(
+            input_parms["bda_maxinterval"], index, "bda_maxinterval"
+        )
+    if "bda_minchannels" in input_parms:
+        chunk["bda_minchannels"] = _scatter_value(
+            input_parms["bda_minchannels"], index, "bda_minchannels"
+        )
+    return chunk
 
 
 def _plain_payload_value(value: object) -> object:
@@ -587,19 +641,25 @@ def _validate_channel_step_inputs(
     steps: list[str],
     input_parms: Mapping[str, object],
 ) -> None:
-    channel_steps = input_parms.get("calibration_channel_step") or []
-    if all(int(step) == 1 for step in channel_steps):
+    reductions = [
+        *(input_parms.get("calibration_channel_step") or []),
+        *(input_parms.get("calibration_channel_sets") or []),
+    ]
+    if all(int(reduction) == 1 for reduction in reductions):
         return
     # The DI solves read model data predicted for all channels, and screens and
     # image-based prediction have not been tested on thinned data
     if mode != "dd":
-        raise ValueError("Only DD calibration can use a channel step")
+        raise ValueError("Only DD calibration can use a channel step or channel sets")
     if (
         input_parms.get("generate_screens")
         or _uses_image_based_predict(steps)
         or _uses_wsclean_predict(input_parms)
     ):
-        raise ValueError("A channel step is not supported with screens or image-based prediction")
+        raise ValueError(
+            "A channel step or channel sets are not supported with screens or image-based "
+            "prediction"
+        )
 
 
 def _supported_calibration_kind(mode: str, input_parms: Mapping[str, object]) -> str:
@@ -692,6 +752,7 @@ def _solve_slot_from_inputs(
     average_timestep: int = 1,
     average_freqstep: int = 1,
     channel_step: int = 1,
+    set_index: Optional[int] = None,
 ) -> CalibrateSolveSlotPayload:
     h5parm = validate_basename(
         _scatter_value(
@@ -699,6 +760,8 @@ def _solve_slot_from_inputs(
         ),
         f"output_solve{slot}_h5parm[{index}]",
     )
+    if set_index is not None:
+        h5parm = channel_set_h5parm_name(h5parm, set_index)
     slot_record = {
         "slot": slot,
         "solve_type": _solve_type_from_slot(input_parms, slot),

@@ -444,6 +444,7 @@ class CalibrateFieldStub:
         self.di_slow_gains_h5parm_filename = None
         self.scan_h5parms_calls = 0
         self.channel_step = 1
+        self.calibration_channel_sets = 1
         self._obs_parameters = {
             "predict_di_output_filename": ["obs_0_predict.ms", "obs_1_predict.ms"],
             "timechunk_filename": ["dd_obs_0.ms", "dd_obs_1.ms"],
@@ -455,6 +456,7 @@ class CalibrateFieldStub:
             "calibration_freqstep": [1, 1],
             "calibration_channel_step": [1, 1],
             "calibration_first_channel": [0, 0],
+            "calibration_channel_sets": [1, 1],
             "calibration_channel_spacing": [1e6, 1e6],
             "solint_fulljones_timestep": [5, 6],
             "solint_fulljones_freqstep": [2, 3],
@@ -2256,6 +2258,146 @@ def test_validate_calibrate_payload_rejects_invalid_channel_steps(
     with pytest.raises(
         ValueError, match=r"chunks\[0\]\.(channel_step|first_channel|channel_spacing)"
     ):
+        validate_calibrate_payload(payload)
+
+
+def _dd_channel_set_input_parms(channel_sets=(1, 2)):
+    """DD fast and medium solves of two chunks, the second split into channel sets."""
+    input_parms = _dd_averaged_input_parms()
+    input_parms["dp3_steps"] = "[solve1,solve2,null]"
+    input_parms["calibration_channel_sets"] = list(channel_sets)
+    input_parms["calibration_channel_spacing"] = [1.0e5, 2.0e5]
+    return input_parms
+
+
+def test_calibrate_payload_from_inputs_builds_a_chunk_for_each_channel_set(tmp_path):
+    """Set s of S solves every Sth channel from channel s into h5parms of its own, which
+    are merged into the h5parms that the unsplit chunk writes."""
+    payload = calibrate_payload_from_inputs("dd", _dd_channel_set_input_parms(), tmp_path)
+
+    unsplit, split = payload["chunks"]
+    assert "channel_sets" not in unsplit
+    assert "channel_spacing" not in unsplit
+    assert "channel_step" not in split
+    assert "channel_spacing" not in split
+    assert [slot["h5parm_path"] for slot in split["solve_slots"]] == [
+        str(tmp_path / "fast_phase_1.h5parm"),
+        str(tmp_path / "medium1_phase_1.h5parm"),
+    ]
+    set_chunks = split["channel_sets"]
+    assert [
+        (chunk["channel_step"], chunk["first_channel"], chunk["channel_spacing"])
+        for chunk in set_chunks
+    ] == [(2, 0, 2.0e5), (2, 1, 2.0e5)]
+    assert [chunk["output_h5parm"] for chunk in set_chunks] == [
+        "fast_phase_1_set0.h5parm",
+        "fast_phase_1_set1.h5parm",
+    ]
+    assert [[slot["h5parm_path"] for slot in chunk["solve_slots"]] for chunk in set_chunks] == [
+        [
+            str(tmp_path / f"fast_phase_1_set{index}.h5parm"),
+            str(tmp_path / f"medium1_phase_1_set{index}.h5parm"),
+        ]
+        for index in range(2)
+    ]
+    # The 4- and 8-channel intervals hold 2 and 4 channels of each set
+    assert [[slot["nchan"] for slot in chunk["solve_slots"]] for chunk in set_chunks] == [
+        [2, 4]
+    ] * 2
+    assert {chunk["msin"] for chunk in set_chunks} == {split["msin"]}
+    validate_calibrate_payload(payload)
+
+    command = build_calibrate_chunk_command(payload, set_chunks[1])
+    assert "msin.startchan=1" in command
+    assert "msin.chanstep=2" in command
+    assert "solve1.h5parm=fast_phase_1_set1.h5parm" in command
+    assert "solve2.h5parm=medium1_phase_1_set1.h5parm" in command
+    assert "solve1.nchan=2" in command
+
+
+def test_calibrate_payload_from_inputs_does_not_split_a_thinned_chunk(tmp_path):
+    input_parms = _dd_channel_set_input_parms()
+    input_parms["calibration_channel_step"] = [1, 2]
+    input_parms["calibration_first_channel"] = [0, 0]
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    with pytest.raises(ValueError, match=r"chunks\[1\] is thinned"):
+        validate_calibrate_payload(payload)
+
+
+@pytest.mark.parametrize(
+    "mode, make_input_parms",
+    [
+        pytest.param("di", _di_fulljones_input_parms, id="di"),
+        pytest.param("dd", _dd_image_predict_input_parms, id="image-based-predict"),
+        pytest.param("dd", _dd_wsclean_predict_input_parms, id="wsclean-predict"),
+        pytest.param("dd", _dd_screen_input_parms, id="screens"),
+    ],
+)
+def test_calibrate_payload_from_inputs_rejects_channel_sets_without_dp3_dd_solves(
+    tmp_path, mode, make_input_parms
+):
+    """Only DD solves on a model that DP3 predicts itself can be split into channel sets."""
+    input_parms = make_input_parms()
+    input_parms["calibration_channel_sets"] = [2] * len(input_parms["timechunk_filename"])
+
+    with pytest.raises(ValueError, match="channel sets"):
+        calibrate_payload_from_inputs(mode, input_parms, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        pytest.param(
+            lambda chunk: chunk["channel_sets"].pop(),
+            r"chunks\[1\]\.channel_sets must be a list of at least 2",
+            id="one-set",
+        ),
+        pytest.param(
+            lambda chunk: chunk["channel_sets"].reverse(),
+            r"chunks\[1\]\.channel_sets\[0\] must have channel_step 2 and first_channel 0",
+            id="sets-out-of-order",
+        ),
+        pytest.param(
+            lambda chunk: chunk["channel_sets"][1]["solve_slots"].pop(),
+            r"chunks\[1\]\.channel_sets\[1\] must have the solve slots of chunks\[1\]",
+            id="missing-solve",
+        ),
+        pytest.param(
+            lambda chunk: chunk["channel_sets"][0].update(channel_spacing=0.0),
+            r"chunks\[1\]\.channel_sets\[0\]\.channel_spacing must be a finite number other than 0",
+            id="no-spacing",
+        ),
+        pytest.param(
+            lambda chunk: chunk["channel_sets"][0]["solve_slots"][0].update(h5parm="../x.h5"),
+            r"chunks\[1\]\.channel_sets\[0\]\.solve_slots\[0\]\.h5parm",
+            id="invalid-set-chunk",
+        ),
+    ],
+)
+def test_validate_calibrate_payload_rejects_invalid_channel_sets(tmp_path, change, message):
+    payload = calibrate_payload_from_inputs("dd", _dd_channel_set_input_parms(), tmp_path)
+    change(payload["chunks"][1])
+
+    with pytest.raises(ValueError, match=message):
+        validate_calibrate_payload(payload)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({"mode": "di"}, id="di"),
+        pytest.param({"image_based_predict": True}, id="image-based-predict"),
+        pytest.param({"wsclean_predict": True}, id="wsclean-predict"),
+        pytest.param({"calibration_kind": "dd_screen"}, id="screens"),
+    ],
+)
+def test_validate_calibrate_payload_rejects_channel_sets_without_dp3_dd_solves(tmp_path, changes):
+    payload = calibrate_payload_from_inputs("dd", _dd_channel_set_input_parms(), tmp_path)
+    payload.update(changes)
+    payload["image_predict"] = None
+
+    with pytest.raises(ValueError, match="split into channel sets"):
         validate_calibrate_payload(payload)
 
 
