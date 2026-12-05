@@ -320,9 +320,11 @@ class Observation(object):
         # Define the BDA (baseline-dependent averaging) max interval constraints. They
         # are set to the solution intervals *before* adjusting for the DD intervals
         # to ensure that they match the smallest interval used in the solves (since
-        # maxinterval cannot exceed solint in DP3 calibration)
+        # maxinterval cannot exceed solint in DP3 calibration, and every baseline
+        # needs a channel for each solution interval in frequency)
         min_timestep = min(
             self.parameters["solint_fast_timestep"],
+            self.parameters["solint_medium_timestep"],
             self.parameters["solint_slow_timestep"],
         )
         bda_maxinterval = max(1.0, int(min_timestep / solve_max_factor) * self.timepersample)  # sec
@@ -330,6 +332,7 @@ class Observation(object):
 
         min_freqstep = min(
             self.parameters["solint_fast_freqstep"],
+            self.parameters["solint_medium_freqstep"],
             self.parameters["solint_slow_freqstep"],
         )
         bda_minchannels = max(1, int(self.numchannels / min_freqstep))  # channels

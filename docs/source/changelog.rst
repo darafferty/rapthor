@@ -37,6 +37,12 @@ This release includes the following changes:
       baseline-dependent averaging is limited to them as well. Earlier versions
       asked for at least 4 output channels and for one channel per solution
       interval, which WSClean and DP3 refuse when there are fewer channels.
+    - The baseline-dependent averaging before the calibration solves (see
+      :term:`bda_timebase <bda_timebase (calibration)>`) now also keeps
+      every medium-phase solution interval apart. Earlier versions took its
+      limits from the fast-phase and slow-gain intervals only, so DP3 refused
+      to solve when the medium-phase solves had the shortest interval in time
+      or frequency.
     - The selfcal summary in ``logs/diagnostics.txt`` now describes the result
       of selfcal after a final cycle. Earlier versions reported that no selfcal
       was done whenever a final cycle followed it. The summary also no longer

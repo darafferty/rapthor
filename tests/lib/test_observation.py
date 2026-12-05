@@ -213,6 +213,34 @@ class TestObservation:
         assert params["bda_maxinterval"] == expected_bda_maxinterval
         assert params["bda_minchannels"] == expected_bda_minchannels
 
+    def test_set_calibration_parameters_bda_limits_fit_the_medium_solves(self, observation):
+        """Every baseline keeps a channel for each medium-phase solution interval,
+        which DDECal requires, when the medium solves have the shortest intervals."""
+        parset = {
+            "calibration_specific": {
+                "fast_freqstep_hz": 4 * observation.channelwidth,
+                "medium_freqstep_hz": 2 * observation.channelwidth,
+                "slow_freqstep_hz": 8 * observation.channelwidth,
+                "fulljones_freqstep_hz": 8 * observation.channelwidth,
+                "dd_interval_factor": 1,
+                "dd_smoothness_factor": 1,
+                "fast_smoothnessreffrequency": None,
+                "medium_smoothnessreffrequency": None,
+            }
+        }
+
+        observation.set_calibration_parameters(
+            parset,
+            [1.0],
+            6 * observation.timepersample,
+            3 * observation.timepersample,
+            12 * observation.timepersample,
+            12 * observation.timepersample,
+        )
+
+        assert observation.parameters["bda_maxinterval"] == 3 * observation.timepersample
+        assert observation.parameters["bda_minchannels"] == observation.numchannels // 2
+
     @pytest.mark.parametrize("generate_screens", [True, False])
     def test_set_calibration_parameters_multiple_fluxes(
         self, observation, test_ms, calibration_parset, generate_screens
