@@ -2,6 +2,7 @@ import configparser
 import subprocess
 from pathlib import Path
 
+import casacore.tables as pt
 import numpy as np
 import pytest
 from losoto.h5parm import h5parm
@@ -9,9 +10,11 @@ from losoto.h5parm import h5parm
 from rapthor.execution.commands import normalize_command
 
 from .utils import (
+    assert_h5parm_has_solutions,
     find_command_records,
     first_command_arguments,
     get_working_dir_from_parset,
+    run_rapthor,
     update_parset_path,
 )
 
@@ -326,3 +329,74 @@ def test_rapthor_run_thins_the_selfcal_channels(
     )
     tokens = normalize_command(wsclean_records[0].command)
     assert int(tokens[tokens.index("-channels-out") + 1]) <= 4
+
+
+@pytest.mark.integration
+@pytest.mark.usefixtures("requires_dp3_channel_step")
+@pytest.mark.parametrize(
+    "generated_parset_path",
+    [
+        (
+            "tests/resources/integration_template.parset",
+            "tests/resources/integration_true_sky.txt",
+            "tests/resources/integration_apparent_sky.txt",
+        )
+    ],
+    indirect=True,
+)
+def test_rapthor_run_splits_the_dd_solves_into_channel_sets(
+    generated_parset_path, calibrate_then_image_only_strategy_path, test_ms
+):
+    """The DD solves of the selfcal cycle run as two channel sets of every second
+    channel, whose solutions are merged into one solution interval centred on the
+    band, as for a solve of all channels; the DI full-Jones solves use all channels."""
+    updated_parset_path = update_parset_path(
+        generated_parset_path,
+        {
+            "allow_internet_access": "False",
+            "strategy": str(calibrate_then_image_only_strategy_path),
+        },
+    )
+    parset = configparser.ConfigParser()
+    parset.read(updated_parset_path)
+    parset["calibration"]["calibration_channel_sets"] = "2"
+    with Path(updated_parset_path).open("w") as fp:
+        parset.write(fp)
+    # Without averaging, the 8-channel solution intervals allow 2 sets of 4 channels
+    _set_calibration_averaging(updated_parset_path, False)
+
+    working_dir = get_working_dir_from_parset(updated_parset_path)
+    print("---Rapthor working dir: ", working_dir)
+    run_rapthor(updated_parset_path)
+
+    set_commands = find_command_records(
+        working_dir, operation="calibrate_1", executable="DP3", contains="msin.chanstep"
+    )
+    assert sorted(
+        (
+            record.arguments["msin.startchan"],
+            record.arguments["msin.chanstep"],
+            record.arguments["solve1.h5parm"],
+            record.arguments["solve1.nchan"],
+        )
+        for record in set_commands
+    ) == [
+        ("0", "2", "fast_phase_0_set0.h5parm", "4"),
+        ("1", "2", "fast_phase_0_set1.h5parm", "4"),
+    ]
+    # The data of the sets are not averaged with BDA
+    assert all("bdaavg" not in record.arguments["steps"] for record in set_commands)
+    di_arguments = first_command_arguments(
+        working_dir, operation="calibrate_di_1", executable="DP3"
+    )
+    assert "msin.chanstep" not in di_arguments
+
+    # The set h5parms are removed once they are merged
+    assert not list((Path(working_dir) / "pipelines" / "calibrate_1").glob("*_set*.h5parm"))
+    solutions = Path(working_dir) / "solutions" / "calibrate_1" / "field-solutions.h5"
+    assert_h5parm_has_solutions(solutions, expected_soltabs=["phase000"])
+    with pt.table(f"{test_ms}/SPECTRAL_WINDOW", ack=False) as spectral_window:
+        frequencies = spectral_window.getcol("CHAN_FREQ")[0]
+    with h5parm(str(solutions), readonly=True) as merged:
+        merged_frequencies = merged.getSolset("sol000").getSoltab("phase000").freq[:]
+    np.testing.assert_allclose(merged_frequencies, [np.mean(frequencies)])
