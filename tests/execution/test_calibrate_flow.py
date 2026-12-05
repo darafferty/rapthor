@@ -189,6 +189,7 @@ def fake_direct_calibrate_helpers(monkeypatch):
         "patch_names_from_region": [],
         "channel_frequencies": [],
         "process_gains": [],
+        "write_padded_skymodel": [],
     }
 
     def fake_adjust_h5parm_source_coordinates(skymodel, h5parm_file, solset_name="sol000"):
@@ -272,6 +273,12 @@ def fake_direct_calibrate_helpers(monkeypatch):
         calls["channel_frequencies"].append(msin)
         return [149625000.0, 149875000.0, 150125000.0, 150375000.0]
 
+    def fake_write_padded_skymodel(skymodel_file, num_terms, output_file):
+        calls["write_padded_skymodel"].append(
+            {"skymodel_file": skymodel_file, "num_terms": num_terms, "output_file": output_file}
+        )
+        Path(output_file).write_text("padded")
+
     monkeypatch.setattr(
         calibrate_collection,
         "adjust_h5parm_source_coordinates",
@@ -303,6 +310,7 @@ def fake_direct_calibrate_helpers(monkeypatch):
         "_measurement_set_channel_frequencies",
         fake_measurement_set_channel_frequencies,
     )
+    monkeypatch.setattr(calibrate_prediction, "_write_padded_skymodel", fake_write_padded_skymodel)
     return calls
 
 
@@ -3163,7 +3171,7 @@ def test_run_calibrate_flow_supports_dd_preapply(
 
 
 def test_run_calibrate_flow_supports_dd_image_predict(
-    prefect_server, tmp_path, fake_calibrate_shell_operation_cls
+    prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_direct_calibrate_helpers
 ):
     payload = calibrate_payload_from_inputs("dd", _dd_image_predict_input_parms(), tmp_path)
 
@@ -3181,6 +3189,16 @@ def test_run_calibrate_flow_supports_dd_image_predict(
     assert not (tmp_path / "calibration_model-term-0.fits").exists()
     assert not (tmp_path / "calibration_model-term-1.fits").exists()
     assert not (tmp_path / "field_facets_ds9.reg").exists()
+    # The model is drawn from a copy of the sky model with two spectral terms per source
+    padded_skymodel = tmp_path / "calibration_model-skymodel.txt"
+    assert fake_direct_calibrate_helpers["write_padded_skymodel"] == [
+        {
+            "skymodel_file": "/data/calibration.skymodel",
+            "num_terms": 2,
+            "output_file": str(padded_skymodel),
+        }
+    ]
+    assert not padded_skymodel.exists()
 
     commands = [
         shlex.split(instance.kwargs["commands"][-1])
@@ -3193,7 +3211,7 @@ def test_run_calibrate_flow_supports_dd_image_predict(
         "-j",
         "4",
         "-draw-model",
-        "/data/calibration.skymodel",
+        str(padded_skymodel),
         "-draw-spectral-terms",
         "2",
         "-name",
@@ -3348,7 +3366,10 @@ def test_calibrate_cleanup_removes_wsclean_chunk_copies_of_an_earlier_run(tmp_pa
         "pipeline_working_dir": str(tmp_path),
         "wsclean_predict": True,
         "chunks": [{"msin": str(input_ms)}],
-        "image_predict": {"facet_region_path": str(tmp_path / "facets.reg")},
+        "image_predict": {
+            "facet_region_path": str(tmp_path / "facets.reg"),
+            "model_image_root": "calibration_model",
+        },
     }
     payload = {**original_payload, "chunks": [{"msin": str(copies[0])}]}
 
@@ -4228,7 +4249,7 @@ def test_calibrate_dd_image_predict_operation_run_uses_prefect_flow(
         "-j",
         "4",
         "-draw-model",
-        field.calibration_skymodel_file,
+        str(pipeline_dir / "calibration_model-skymodel.txt"),
         "-draw-spectral-terms",
         "1",
         "-name",
