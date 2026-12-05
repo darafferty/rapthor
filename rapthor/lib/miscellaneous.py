@@ -402,7 +402,38 @@ def remove_soltabs(solset, soltabnames):
             print(f"Error: soltab {soltabname!r} could not be removed")
 
 
-def calc_theoretical_noise(obs_list, w_factor=1.5, use_lotss_estimate=False):
+def thinned_channel_slices(numchannels, average_freqstep, channel_step, first_channel):
+    """
+    Return the slices of the input channels that the thinning of averaged data keeps
+
+    Keeping one of every channel_step channels after averaging by average_freqstep,
+    starting at first_channel, keeps groups of average_freqstep input channels, one
+    group in every average_freqstep * channel_step input channels.
+
+    Parameters
+    ----------
+    numchannels : int
+        Number of input channels
+    average_freqstep : int
+        Number of input channels averaged into one
+    channel_step : int
+        One of every channel_step averaged channels is kept
+    first_channel : int
+        Index of the first averaged channel kept
+
+    Returns
+    -------
+    slices : list of tuple
+        The (start, stop, step) of each slice of the kept input channels
+    """
+    stride = average_freqstep * channel_step
+    return [
+        (first_channel * average_freqstep + offset, numchannels, stride)
+        for offset in range(average_freqstep)
+    ]
+
+
+def calc_theoretical_noise(obs_list, w_factor=1.5, use_lotss_estimate=False, channel_slices=None):
     """
     Return the expected theoretical image noise for a dataset. For convenience,
     the total unflagged fraction is also returned.
@@ -425,6 +456,11 @@ def calc_theoretical_noise(obs_list, w_factor=1.5, use_lotss_estimate=False):
     use_lotss_estimate : bool, optional
         If True, the empirical LoTSS noise estimate from Shimwell et. al
         (2022) is used instead of the one from SKA Memo 113
+    channel_slices : list, optional
+        For each observation, the (start, stop, step) slices of the channels
+        that are imaged (see thinned_channel_slices), or None if all channels
+        are imaged. The bandwidth and unflagged fraction are those of the
+        imaged channels
 
     Returns
     -------
@@ -449,13 +485,19 @@ def calc_theoretical_noise(obs_list, w_factor=1.5, use_lotss_estimate=False):
     mid_freq = 0
     unflagged_fraction = 0
     elevation = 0
-    for obs in obs_list:
+    for obs, obs_channel_slices in zip(obs_list, channel_slices or [None] * nobs, strict=True):
+        if obs_channel_slices is None:
+            numchannels = obs.numchannels
+        else:
+            numchannels = sum(len(range(*channels)) for channels in obs_channel_slices)
         total_time += obs.numsamples * obs.timepersample  # sec
-        total_bandwidth += obs.numchannels * obs.channelwidth  # Hz
+        total_bandwidth += numchannels * obs.channelwidth  # Hz
         ncore += len([stat for stat in obs.stations if stat.startswith("CS")])
         nremote += len([stat for stat in obs.stations if stat.startswith("RS")])
         mid_freq += (obs.endfreq + obs.startfreq) / 2 / 1e6  # MHz
-        unflagged_fraction += find_unflagged_fraction(obs.ms_filename, obs.starttime, obs.endtime)
+        unflagged_fraction += find_unflagged_fraction(
+            obs.ms_filename, obs.starttime, obs.endtime, obs_channel_slices
+        )
         elevation += obs.mean_el_rad  # radians
     total_bandwidth /= nobs
     ncore = int(np.round(ncore / nobs))
@@ -496,10 +538,10 @@ def calc_theoretical_noise(obs_list, w_factor=1.5, use_lotss_estimate=False):
     return (noise, unflagged_fraction)
 
 
-def find_unflagged_fraction(ms_file, start_time, end_time):
+def find_unflagged_fraction(ms_file, start_time, end_time, channel_slices=None):
     """
     Finds the fraction of data that is unflagged for an MS file in the given
-    time range
+    time range, and optionally in some of its channels
 
     Parameters
     ----------
@@ -509,6 +551,9 @@ def find_unflagged_fraction(ms_file, start_time, end_time):
         MJD time in seconds for start of time range
     end_time : float
         MJD time in seconds for end of time range
+    channel_slices : list of tuple, optional
+        The (start, stop, step) slices of the channels to use. If None, all
+        channels are used
 
     Returns
     -------
@@ -517,8 +562,14 @@ def find_unflagged_fraction(ms_file, start_time, end_time):
     """
     # Call taql
     time_selection = f"[select from {ms_file} where TIME in [{start_time} =:= {end_time}]]"
-    sum_nfalse = f"sum([select nfalse(FLAG) from {time_selection}])"
-    sum_nelements = f"sum([select nelements(FLAG) from {time_selection}])"
+    if channel_slices is None:
+        flags = ["FLAG"]
+    else:
+        flags = [f"FLAG[{start}:{stop}:{step},]" for start, stop, step in channel_slices]
+    nfalse = " + ".join(f"nfalse({flag})" for flag in flags)
+    nelements = " + ".join(f"nelements({flag})" for flag in flags)
+    sum_nfalse = f"sum([select {nfalse} from {time_selection}])"
+    sum_nelements = f"sum([select {nelements} from {time_selection}])"
     cmd = f"taql 'CALC {sum_nfalse} / {sum_nelements}'"
     result = subprocess.run(cmd, shell=True, capture_output=True, check=True)
     unflagged_fraction = float(result.stdout)

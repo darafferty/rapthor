@@ -2,7 +2,10 @@
 
 import multiprocessing
 import os
+import shutil
+from types import SimpleNamespace
 
+import casacore.tables as pt
 import numpy as np
 import pytest
 
@@ -23,6 +26,7 @@ from rapthor.lib.miscellaneous import (
     rename_skymodel_patches,
     string2bool,
     string2list,
+    thinned_channel_slices,
 )
 
 
@@ -139,6 +143,77 @@ def test_find_unflagged_fraction_runs_taql_for_time_range(monkeypatch):
     assert find_unflagged_fraction("input.ms", 4567890123, 4567890134) == 0.75
     assert "input.ms" in calls[0]
     assert "TIME in [4567890123 =:= 4567890134]" in calls[0]
+
+
+@pytest.mark.parametrize(
+    "average_freqstep, channel_step, first_channel, expected_channels",
+    [
+        pytest.param(1, 1, 0, [0, 1, 2, 3, 4, 5, 6, 7], id="all-channels"),
+        pytest.param(1, 4, 1, [1, 5], id="every-fourth-channel"),
+        pytest.param(2, 2, 1, [2, 3, 6, 7], id="every-second-averaged-channel"),
+    ],
+)
+def test_thinned_channel_slices_keep_the_input_channels_of_the_kept_averaged_channels(
+    average_freqstep, channel_step, first_channel, expected_channels
+):
+    slices = thinned_channel_slices(8, average_freqstep, channel_step, first_channel)
+
+    assert sorted(channel for channels in slices for channel in range(*channels)) == (
+        expected_channels
+    )
+
+
+def test_find_unflagged_fraction_counts_only_the_given_channels(test_ms, tmp_path):
+    """The unflagged fraction of thinned data is that of the channels kept."""
+    ms_path = str(tmp_path / "flagged.ms")
+    shutil.copytree(test_ms, ms_path)
+    with pt.table(ms_path, readonly=False, ack=False) as table:
+        flags = table.getcol("FLAG")
+        # Flag all of channels 2 and 6, which are kept, and none of the others
+        flags[:] = False
+        flags[:, [2, 6], :] = True
+        table.putcol("FLAG", flags)
+        times = table.getcol("TIME")
+
+    unflagged_fraction = find_unflagged_fraction(
+        ms_path, times.min(), times.max(), thinned_channel_slices(8, 2, 2, 1)
+    )
+
+    # Channels 2, 3, 6 and 7 are kept
+    assert unflagged_fraction == pytest.approx(0.5)
+    assert find_unflagged_fraction(ms_path, times.min(), times.max()) == pytest.approx(0.75)
+
+
+def test_calc_theoretical_noise_uses_the_imaged_channels(monkeypatch):
+    """Imaging a quarter of the channels gives twice the noise, at the unflagged
+    fraction of those channels."""
+    observation = SimpleNamespace(
+        numsamples=100,
+        timepersample=10.0,
+        numchannels=8,
+        channelwidth=1e6,
+        stations=["CS001", "RS106"],
+        startfreq=140e6,
+        endfreq=148e6,
+        ms_filename="input.ms",
+        starttime=0.0,
+        endtime=1000.0,
+        mean_el_rad=1.0,
+    )
+    unflagged_fraction_calls = []
+
+    def fake_unflagged_fraction(ms_file, start_time, end_time, channel_slices=None):
+        unflagged_fraction_calls.append(channel_slices)
+        return 1.0
+
+    monkeypatch.setattr(miscellaneous, "find_unflagged_fraction", fake_unflagged_fraction)
+    thinned = thinned_channel_slices(8, 1, 4, 1)
+
+    noise, _ = calc_theoretical_noise([observation])
+    thinned_noise, _ = calc_theoretical_noise([observation], channel_slices=[thinned])
+
+    assert thinned_noise == pytest.approx(2 * noise)
+    assert unflagged_fraction_calls == [None, thinned]
 
 
 def test_get_flagged_solution_fraction_counts_nonfinite_and_zero_weight(monkeypatch):
