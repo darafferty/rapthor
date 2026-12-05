@@ -53,8 +53,9 @@ class Calibrate(FlowOperation):
 
         # Add DD-specific parameters only when needed
         if self.mode == "dd":
-            # Set whether image-based prediction is used. Note that generation
-            # of screens (IDGCal) requires image-based prediction.
+            # Set which image-based prediction path is used. Screen generation
+            # (IDGCal) needs the model images that the DP3 path draws, so it
+            # selects the DP3 path instead of the WSClean path.
             self.use_image_based_predict = (
                 self.field.generate_screens or self.field.use_image_based_predict
             )
@@ -105,8 +106,9 @@ class Calibrate(FlowOperation):
             model_image_frequency_bandwidth = model_image_ra_dec = model_image_imsize = None
             model_image_cellsize = None
             facet_region_widths = [None, None]
-            # Only image-based prediction, which screen generation also uses, draws model
-            # images, and their geometry reads all baseline coordinates of the data
+            # Only the two image-based prediction paths, one of which screen generation
+            # also uses, draw model images, and their geometry reads all baseline
+            # coordinates of the data
             if self.use_image_based_predict or self.use_wsclean_predict:
                 (
                     model_image_frequency_bandwidth,
@@ -208,10 +210,8 @@ class Calibrate(FlowOperation):
                 "dp3_steps": f"[{','.join(dp3_steps)}]",
                 # --- Applycal + H5parm inputs ---
                 # Set the DP3 applycal steps and input H5parm files depending on what
-                # solutions need to be applied. Note: applycal steps are needed for
-                # both the case in which applycal is part of the calibration solve step and
-                # the case in which it is a separate step that precedes the calibration step.
-                # The latter is used when image-based predict is done
+                # solutions need to be applied, both for the stand-alone applycal step
+                # and for the solves (see _build_applycal)
                 **applycal_inputs,
                 # Get the averaging steps, used if the DP3 steps include averaging
                 "average_timestep": field.get_obs_parameters("calibration_timestep"),

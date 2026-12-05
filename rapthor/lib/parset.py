@@ -360,8 +360,9 @@ class Parset:
             # earlier cycles, so BDA has not been tested with these paths.
             log.warning(
                 f"Switching off BDA during calibration, since {image_predict_option} is "
-                "activated. BDA has not yet been tested with image-based prediction and "
-                "a DP3 that keeps the initial solutions of BDA solves."
+                "activated. BDA has not yet been tested with use_image_based_predict or "
+                "use_wsclean_predict and a DP3 that keeps the initial solutions of BDA "
+                "solves."
             )
             options["bda_timebase"] = 0
             options["bda_frequencybase"] = 0
