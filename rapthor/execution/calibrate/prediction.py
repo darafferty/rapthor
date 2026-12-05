@@ -39,6 +39,8 @@ WSCLEAN_PREDICT_MODEL_ROOT = "wsclean_predict_model_{model}"
 WSCLEAN_PREDICT_CHUNK_MS = "wsclean_predict_chunk_{chunk}.ms"
 # Holds the reordered data when there is no local scratch directory
 WSCLEAN_PREDICT_CHUNK_TEMP_DIR = "wsclean_predict_chunk_{chunk}_tmp"
+# The copy of the normalization h5parm with one direction per calibration patch
+PREDICT_NORMALIZATION_H5PARM = "predict_normalization.h5parm"
 
 
 def prediction_intermediate_paths(payload: Mapping) -> list:
@@ -48,7 +50,10 @@ def prediction_intermediate_paths(payload: Mapping) -> list:
         payload.get("image_based_predict") or payload.get("wsclean_predict")
     ):
         return []
-    paths = [image_predict["facet_region_path"]]
+    paths = [
+        image_predict["facet_region_path"],
+        os.path.join(str(payload["pipeline_working_dir"]), PREDICT_NORMALIZATION_H5PARM),
+    ]
     if payload.get("image_based_predict"):
         paths.extend(payload["predict_images"])
     if payload.get("wsclean_predict"):
@@ -238,12 +243,19 @@ def prepare_wsclean_predict_chunk(
 
 
 def adjust_prediction_normalization_h5parm(payload: CalibratePayload) -> str:
-    """Adjust a normalization h5parm to the prediction source coordinates."""
+    """Adjust a copy of a normalization h5parm to the prediction source coordinates."""
     normalize_h5parm = payload.get("normalize_h5parm")
     if not normalize_h5parm:
         raise ValueError("normalize_h5parm is required for normalization adjustment")
+    # The h5parm may be a user input, and imaging and later cycles need it with
+    # its single direction, so only a copy is given the patch directions. A
+    # rerun overwrites the copy.
+    adjusted_h5parm = os.path.join(
+        str(payload["pipeline_working_dir"]), PREDICT_NORMALIZATION_H5PARM
+    )
+    shutil.copyfile(str(normalize_h5parm), adjusted_h5parm)
     normalize_record = adjust_h5parm_sources(
-        file_record(str(normalize_h5parm)),
+        file_record(adjusted_h5parm),
         payload,
         "Adjusted normalization h5parm",
     )
