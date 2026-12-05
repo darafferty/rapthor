@@ -45,6 +45,14 @@ This release includes the following changes:
     - The amount of data processed by each calibration, prediction and imaging
       operation is recorded in ``logs/data.jsonl`` and given in the main log,
       for benchmarking (see :ref:`monitoring_rapthor`).
+    - Imaging no longer fails when averaging leaves 2 or 3 channels, as it can
+      when the direction-dependent solutions are applied before imaging
+      (:term:`dde_method` = ``single``). The number of WSClean output channels
+      is now limited to the channels left after averaging, but is at least 2,
+      for the MFS images. The minimum number of channels of the
+      baseline-dependent averaging is limited to them as well. Earlier versions
+      asked for at least 4 output channels and for one channel per solution
+      interval, which WSClean and DP3 refuse when there are fewer channels.
     - The selfcal summary in ``logs/diagnostics.txt`` now describes the result
       of selfcal after a final cycle. Earlier versions reported that no selfcal
       was done whenever a final cycle followed it. The summary also no longer
