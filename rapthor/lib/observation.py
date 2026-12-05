@@ -36,6 +36,67 @@ def get_largest_divisor(number, limit):
     return max([step for step in divisors if step <= limit], default=1)
 
 
+def common_channel_step(requested_step, multiples, limit=None):
+    """
+    Returns the channel step that all observations of a field use
+
+    All observations use the same channels, so that the solutions of their time
+    chunks have the same frequencies (which are collected into one solution table)
+    and their imaging data can be concatenated in time. The step is the largest one
+    up to the requested step (and the limit) that divides every multiple
+
+    Parameters
+    ----------
+    requested_step : int
+        Requested channel step
+    multiples : list of int
+        For each observation, a number of channels that the step must divide,
+        or 1 if its channels must not be thinned
+    limit : float, optional
+        Maximum allowed step
+
+    Returns
+    -------
+    channel_step : int
+        The channel step to use
+    """
+    if limit is not None:
+        requested_step = min(requested_step, limit)
+    return get_largest_divisor(math.gcd(*multiples), requested_step)
+
+
+def is_regular_channel_grid(frequencies, widths, tolerance=1.0):
+    """
+    Returns whether channels lie on a regular grid: center i at f0 + i * spacing, all
+    with the same width, to within a tolerance
+
+    Parameters
+    ----------
+    frequencies : array of float
+        Channel center frequencies in Hz, in the order of the channels
+    widths : array of float
+        Channel widths in Hz
+    tolerance : float, optional
+        Largest allowed deviation in Hz
+
+    Returns
+    -------
+    regular : bool
+        True if the channels form a regular grid (always for a single channel)
+    """
+    frequencies = np.asarray(frequencies, dtype=float)
+    widths = np.asarray(widths, dtype=float)
+    if len(frequencies) < 2:
+        return True
+    spacing = (frequencies[-1] - frequencies[0]) / (len(frequencies) - 1)
+    grid = frequencies[0] + spacing * np.arange(len(frequencies))
+    return bool(
+        spacing != 0
+        and np.all(np.abs(frequencies - grid) <= tolerance)
+        and np.all(np.abs(widths - widths[0]) <= tolerance)
+    )
+
+
 class Observation(object):
     """
     The Observation object contains various MS-related parameters
@@ -161,6 +222,11 @@ class Observation(object):
                 "Irregular spacing of channel frequencies found. Baseline-"
                 "dependent averaging (if any) will be disabled."
             )
+        # Thinning and channel sets keep every Nth channel, which samples the band
+        # evenly only when the channels lie on an exact grid
+        self.channels_are_evenly_spaced = is_regular_channel_grid(
+            self.channelfreqs, self.channelwidths
+        )
 
         # Get pointing info
         with pt.table(self.ms_filename + "::FIELD", ack=False) as obs:
@@ -409,7 +475,11 @@ class Observation(object):
         self.parameters["medium_smoothnessreffrequency"] = medium_smoothnessreffrequency
 
     def set_calibration_averaging_parameters(
-        self, parset, calibration_radius, solution_intervals, applied_solution_spacings=None
+        self,
+        parset,
+        calibration_radius,
+        solution_intervals,
+        applied_solution_spacings=None,
     ):
         """
         Sets the time and frequency averaging steps used before the calibration solves
@@ -518,6 +588,70 @@ class Observation(object):
 
         self.parameters["calibration_timestep"] = timestep
         self.parameters["calibration_freqstep"] = freqstep
+
+    def get_calibration_channel_step_multiple(self, solved_solution_intervals):
+        """
+        Returns the number of averaged channels that the channel step of the solves
+        must divide
+
+        A thinned solve uses one of every N averaged channels, and DP3 counts its
+        solution interval in the channels it uses, so N must divide the averaged
+        solution intervals of the solves (which the averaging step divides).
+        Solutions that are only applied are interpolated to the channels used, so
+        they do not limit N. Irregular channels are not thinned, as every Nth one
+        would not sample the band evenly. Note: set_calibration_averaging_parameters()
+        must be called first
+
+        Parameters
+        ----------
+        solved_solution_intervals : list of str
+            Solution intervals ('fast', 'medium', 'slow') of the solves done on the
+            averaged data
+
+        Returns
+        -------
+        multiple : int
+            Number of channels that the channel step must divide, or 1 if the
+            channels must not be thinned
+        """
+        if not self.channels_are_evenly_spaced:
+            return 1
+        freqstep = self.parameters["calibration_freqstep"]
+        return math.gcd(
+            *(
+                self.parameters[f"solint_{interval}_freqstep"] // freqstep
+                for interval in solved_solution_intervals
+            )
+        )
+
+    def set_calibration_channel_step(self, channel_step):
+        """
+        Sets the channel step of the solves, which use one of every channel_step
+        averaged channels
+
+        The middle channel of each group of channel_step channels (the lower of the
+        middle two for an even step) is used, which keeps the centers of the solution
+        intervals closest to those of all channels. The spacing of the averaged
+        channels is set as well, by which the solution frequencies of a thinned solve
+        are moved to the centers of the solution intervals of all channels. Note:
+        set_calibration_averaging_parameters() must be called first
+
+        Parameters
+        ----------
+        channel_step : int
+            The channel step (see get_calibration_channel_step_multiple)
+        """
+        self.parameters["calibration_channel_step"] = channel_step
+        self.parameters["calibration_first_channel"] = (channel_step - 1) // 2
+        # Channels are thinned only when they are evenly spaced
+        spacing = (
+            self.channelfreqs[1] - self.channelfreqs[0]
+            if self.numchannels > 1
+            else self.channelwidth
+        )
+        self.parameters["calibration_channel_spacing"] = float(
+            spacing * self.parameters["calibration_freqstep"]
+        )
 
     def set_prediction_parameters(self, sector_name, patch_names):
         """

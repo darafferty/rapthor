@@ -16,7 +16,7 @@ from rapthor.execution.pipeline.lifecycle import (
     do_final_pass,
     rechunk_observations,
 )
-from rapthor.lib.observation import Observation
+from rapthor.lib.observation import Observation, common_channel_step, is_regular_channel_grid
 
 # Time and channel widths of the test MS, for parametrizations that need them
 TIMEPERSAMPLE = 10.0139008
@@ -38,6 +38,45 @@ def calibration_parset(observation):
             "medium_smoothnessreffrequency": None,
         }
     }
+
+
+@pytest.mark.parametrize(
+    "requested_step, multiples, limit, expected_step",
+    [
+        pytest.param(4, [8], None, 4, id="as-requested"),
+        pytest.param(3, [8], None, 2, id="largest-divisor-below-the-request"),
+        pytest.param(8, [4], None, 4, id="limited-by-the-multiple"),
+        # 8 and 6 channels have only 2 as a common divisor up to 4
+        pytest.param(4, [8, 6], None, 2, id="common-divisor-of-two-observations"),
+        pytest.param(2, [8, 1], None, 1, id="one-observation-not-thinned"),
+        pytest.param(4, [8], 2.5, 2, id="limited"),
+    ],
+)
+def test_common_channel_step_fits_every_observation(
+    requested_step, multiples, limit, expected_step
+):
+    """All observations use the same channels, so their solutions and imaging data match."""
+    assert common_channel_step(requested_step, multiples, limit) == expected_step
+
+
+GRID = 150e6 + 40e3 * np.arange(4)
+
+
+@pytest.mark.parametrize(
+    "frequencies, widths, expected",
+    [
+        pytest.param(GRID, [40e3] * 4, True, id="grid"),
+        pytest.param(GRID[::-1], [40e3] * 4, True, id="decreasing"),
+        pytest.param(GRID[:1], [40e3], True, id="one-channel"),
+        # Steps of 40, 10 and 10 kHz, which the looser check for BDA accepts
+        pytest.param(150e6 + np.array([0, 40e3, 50e3, 60e3]), [40e3] * 4, False, id="gap"),
+        pytest.param(GRID + [0, 0, 2.0, 0], [40e3] * 4, False, id="shifted-channel"),
+        pytest.param(GRID, [40e3, 40e3, 39e3, 40e3], False, id="narrower-channel"),
+    ],
+)
+def test_is_regular_channel_grid_needs_an_exact_grid(frequencies, widths, expected):
+    """Every Nth channel samples the band evenly only on an exact grid."""
+    assert is_regular_channel_grid(frequencies, widths) is expected
 
 
 class TestObservation:
@@ -84,6 +123,7 @@ class TestObservation:
         assert np.isclose(observation.startfreq, 134288024.90234375)
         assert np.isclose(observation.endfreq, 134458923.33984375)
         assert observation.channels_are_regular is True
+        assert observation.channels_are_evenly_spaced is True
         assert np.isclose(observation.ra, 24.422081000000002)
         assert np.isclose(observation.dec, 33.15975900000001)
         assert list(observation.stations) == [
@@ -566,6 +606,109 @@ class TestObservation:
 
         assert observation.parameters["calibration_timestep"] == expected_timestep
         assert observation.parameters["calibration_freqstep"] == expected_freqstep
+
+    @pytest.mark.parametrize(
+        "average_visibilities, calibration_radius, expected_freqstep, expected_multiple",
+        [
+            # The 4-channel fast-phase and 8-channel slow-gain intervals
+            pytest.param(False, 0.7, 1, 4, id="not-averaged"),
+            # 4 averaged channels leave 1 averaged channel per fast-phase interval
+            pytest.param(True, 0.7, 4, 1, id="averaged-to-the-interval"),
+            # 2 averaged channels leave 2 averaged channels per fast-phase interval
+            pytest.param(True, 1.4, 2, 2, id="averaged-to-half-the-interval"),
+        ],
+    )
+    def test_get_calibration_channel_step_multiple_divides_the_averaged_intervals(
+        self,
+        observation,
+        calibration_parset,
+        average_visibilities,
+        calibration_radius,
+        expected_freqstep,
+        expected_multiple,
+    ):
+        """The channel step must divide every solved interval after averaging."""
+        self.set_averaging_test_parameters(
+            observation,
+            calibration_parset,
+            timesteps={"fast": 6, "medium": 6, "slow": 6},
+            freqsteps={"fast": 4, "medium": 8, "slow": 8},
+        )
+        calibration_parset["calibration_specific"]["average_visibilities"] = average_visibilities
+        observation.set_calibration_averaging_parameters(
+            calibration_parset, calibration_radius, ["fast", "slow"]
+        )
+
+        multiple = observation.get_calibration_channel_step_multiple(["fast", "slow"])
+
+        assert observation.parameters["calibration_freqstep"] == expected_freqstep
+        assert multiple == expected_multiple
+
+    def test_get_calibration_channel_step_multiple_does_not_thin_irregular_channels(
+        self, observation, calibration_parset
+    ):
+        """Every Nth irregular channel would not sample the band evenly."""
+        self.set_averaging_test_parameters(
+            observation,
+            calibration_parset,
+            timesteps={"fast": 6, "medium": 6, "slow": 6},
+            freqsteps={"fast": 8, "medium": 8, "slow": 8},
+        )
+        observation.channels_are_evenly_spaced = False
+        observation.set_calibration_averaging_parameters(calibration_parset, 0.05, ["fast"])
+
+        assert observation.get_calibration_channel_step_multiple(["fast"]) == 1
+
+    def test_get_calibration_channel_step_multiple_ignores_applied_solutions(
+        self, observation, calibration_parset
+    ):
+        """Applied solutions are interpolated to the channels used, so they do not limit
+        the channel step, only the averaging."""
+        self.set_averaging_test_parameters(
+            observation,
+            calibration_parset,
+            timesteps={"fast": 6, "medium": 6, "slow": 6, "fulljones": 6},
+            freqsteps={"fast": 8, "medium": 8, "slow": 8, "fulljones": 1},
+        )
+        observation.set_calibration_averaging_parameters(
+            calibration_parset,
+            0.05,
+            ["fast", "fulljones"],
+            applied_solution_spacings=[(None, CHANNELWIDTH)],
+        )
+
+        assert observation.parameters["calibration_freqstep"] == 1
+        assert observation.get_calibration_channel_step_multiple(["fast"]) == 8
+
+    @pytest.mark.parametrize(
+        "channel_step, expected_first_channel", [(1, 0), (2, 0), (3, 1), (4, 1)]
+    )
+    def test_set_calibration_channel_step_starts_at_the_middle_channel(
+        self, observation, channel_step, expected_first_channel
+    ):
+        """The middle channel of each group (the lower one for an even step) is used."""
+        observation.parameters["calibration_freqstep"] = 2
+
+        observation.set_calibration_channel_step(channel_step)
+
+        assert observation.parameters["calibration_channel_step"] == channel_step
+        assert observation.parameters["calibration_first_channel"] == expected_first_channel
+        # The spacing of the channels averaged in pairs
+        assert observation.parameters["calibration_channel_spacing"] == pytest.approx(
+            2 * CHANNELWIDTH
+        )
+
+    def test_set_calibration_channel_step_gives_the_spacing_of_decreasing_frequencies(
+        self, observation
+    ):
+        """The spacing is negative when the channels are listed in decreasing frequency,
+        which moves the thinned solutions in the right direction."""
+        observation.channelfreqs = observation.channelfreqs[::-1]
+        observation.parameters["calibration_freqstep"] = 1
+
+        observation.set_calibration_channel_step(2)
+
+        assert observation.parameters["calibration_channel_spacing"] == pytest.approx(-CHANNELWIDTH)
 
     def test_set_prediction_parameters(self, observation, test_ms):
         observation.set_prediction_parameters("sector_1", ["patch_a", "patch_b"])
