@@ -1,5 +1,6 @@
 """Calibration solve chunk execution helpers."""
 
+from pathlib import Path
 from typing import Mapping, Optional
 
 import h5py
@@ -36,6 +37,9 @@ def run_calibrate_chunk(
     config = execution_config or ExecutionConfig(task_runner="sync")
     pipeline_working_dir = str(payload["pipeline_working_dir"])
     command = build_calibrate_chunk_command(payload, chunk)
+    # An h5parm left by an earlier attempt must not be taken for an output of this one
+    for slot in chunk["solve_slots"]:
+        Path(slot["h5parm_path"]).unlink(missing_ok=True)
     run_external_command(
         command,
         pipeline_working_dir,
