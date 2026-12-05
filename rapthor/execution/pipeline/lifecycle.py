@@ -127,24 +127,29 @@ def rechunk_observations(field, steps, index):
         return
 
     ranges = _peeled_ranges(field)
-    field.update_observations([_chunk_of_ranges(ranges, times) for _, times in plan])
+    field.update_observations([_chunk_of_ranges(ranges, obs, times) for obs, times in plan])
     # The peeled data are written to DATA
     field.data_colname = "DATA"
 
 
 def _peeled_ranges(field):
     """
-    Return the Measurement Set, start and end time of each time range of the peeled data.
+    Return the full observation's and the peeled Measurement Set, and the start and end
+    time, of each time range of the peeled data.
 
-    The chunks of a range are contiguous. When they are in more than one Measurement
-    Set, they are joined in time into one beside them, from which the new chunks are
-    cut. A range in one Measurement Set (a single chunk, or one joined in an earlier
-    cycle) is used as it is.
+    The chunks of a range are contiguous chunks of the same observation (observations
+    can overlap in time). When they are in more than one Measurement Set, they are
+    joined in time into one beside them, from which the new chunks are cut. A range in
+    one Measurement Set (a single chunk, or one joined in an earlier cycle) is used as
+    it is.
     """
     ranges = []
-    for obs in sorted(field.observations, key=lambda obs: obs.starttime):
-        if ranges and abs(obs.starttime - ranges[-1][-1].endtime - obs.timepersample) < (
-            obs.timepersample / 2
+    for obs in sorted(field.observations, key=lambda obs: (obs.full_ms_filename, obs.starttime)):
+        if (
+            ranges
+            and obs.full_ms_filename == ranges[-1][-1].full_ms_filename
+            and abs(obs.starttime - ranges[-1][-1].endtime - obs.timepersample)
+            < obs.timepersample / 2
         ):
             ranges[-1].append(obs)
         else:
@@ -176,17 +181,30 @@ def _peeled_ranges(field):
         # samples (see Observation.range_times)
         margin = chunks[0].timepersample / 2
         peeled_ranges.append(
-            (ms_filename, chunks[0].starttime - margin, chunks[-1].endtime + margin)
+            (
+                chunks[0].full_ms_filename,
+                ms_filename,
+                chunks[0].starttime - margin,
+                chunks[-1].endtime + margin,
+            )
         )
     return peeled_ranges
 
 
-def _chunk_of_ranges(ranges, times):
-    """Return the chunk with the given name and times, cut from the range that holds it."""
+def _chunk_of_ranges(ranges, obs, times):
+    """
+    Return the chunk of the full observation with the given name and times, cut from the
+    range of its peeled data that holds it.
+    """
     name, starttime, endtime = times
-    for ms_filename, range_starttime, range_endtime in ranges:
-        if range_starttime <= starttime and endtime <= range_endtime:
+    for full_ms_filename, ms_filename, range_starttime, range_endtime in ranges:
+        if (
+            full_ms_filename == obs.ms_filename
+            and range_starttime <= starttime
+            and endtime <= range_endtime
+        ):
             chunk = Observation(ms_filename, starttime=starttime, endtime=endtime, name=name)
+            chunk.full_ms_filename = obs.ms_filename
             chunk.planned_times = times
             return chunk
     raise ValueError(f"The peeled data do not hold the planned chunk {name}")
