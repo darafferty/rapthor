@@ -36,6 +36,7 @@ from rapthor.execution.image.commands import (
     build_wsclean_restore_command,
     build_wsclean_screens_command,
 )
+from rapthor.execution.image.diagnostics import _imaged_channel_steps
 from rapthor.execution.image.flow import (
     image_flow,
     image_sector_concatenate_task,
@@ -1218,6 +1219,27 @@ def test_image_payload_from_inputs_carries_the_channel_steps_to_the_preparation(
     assert [(task["channel_step"], task["first_channel"]) for task in prepare_tasks] == [
         (2, 0),
         (1, 0),
+    ]
+
+
+@pytest.mark.parametrize(
+    "prepare_data_steps, expected_averaging_step",
+    [("[applybeam,shift,avg,bdaavg]", 4), ("[applybeam,shift,bdaavg]", 1)],
+)
+def test_image_diagnostics_get_the_imaged_channels_of_each_observation(
+    tmp_path, prepare_data_steps, expected_averaging_step
+):
+    input_parms = _image_input_parms()
+    input_parms["prepare_data_steps"] = prepare_data_steps
+    unthinned_sector = image_payload_from_inputs(input_parms, tmp_path)["sectors"][0]
+    input_parms["image_channel_step"] = [[2, 1]]
+    input_parms["image_first_channel"] = [[0, 0]]
+    thinned_sector = image_payload_from_inputs(input_parms, tmp_path)["sectors"][0]
+
+    assert _imaged_channel_steps(unthinned_sector) is None
+    assert _imaged_channel_steps(thinned_sector) == [
+        (expected_averaging_step, 2, 0),
+        (expected_averaging_step, 1, 0),
     ]
 
 
