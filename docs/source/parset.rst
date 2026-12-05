@@ -216,9 +216,10 @@ The available options are described below under their respective sections.
 
             The ``hybrid`` mode should be considered experimental.
 
-            IDGCal solves the screens against the calibration sky model at its
-            reference frequency only, so the spectral indices of the sources
-            are ignored.
+            IDGCal solves the screens against the calibration sky model at the
+            centre of the band of the data only, so the spectral indices of the
+            sources are ignored, although the model images are still drawn with
+            all their spectral terms, at a cost in memory and time.
 
 
 .. _parset_calibration_options:
@@ -243,13 +244,16 @@ The available options are described below under their respective sections.
         <https://wsclean.readthedocs.io/en/latest/skymodel_resampling.html>`_ in the
         WSClean documentation). Its size therefore grows with the longest baseline
         and the extent of the sky model. If it would exceed 16384 pixels on a side,
-        its pixels are made no smaller than a third of :term:`cellsize_arcsec`
-        instead, to limit the memory that it needs, and Rapthor logs a warning that
-        gives the longest baseline for which the model is then correct. Rapthor also
-        logs a warning when the image still exceeds 16384 pixels on a side. WSClean
-        draws the image in the SIN projection, which shows only the sky in front of the
-        phase center, so Rapthor stops with an error if the sky model has sources so far
-        from the phase center that the image would reach beyond the horizon.
+        or its spectral terms together would exceed 1 GB (WSClean keeps all of them
+        in memory for each thread that draws them), its pixels are made no smaller
+        than a third of :term:`cellsize_arcsec` instead, to limit the memory that it
+        needs, and Rapthor logs a warning that gives the longest baseline for which
+        the model is then correct. Rapthor also logs a warning when the image is
+        still that large.
+        WSClean draws the image in the SIN projection, which shows only the sky in
+        front of the phase center, so Rapthor stops with an error if the sky model has
+        sources so far from the phase center that the image would reach beyond the
+        horizon.
 
         Baseline-dependent averaging in the calibration (see :term:`bda_timebase
         <bda_timebase (calibration)>`) averages the predicted model with the data,
