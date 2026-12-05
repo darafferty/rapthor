@@ -57,15 +57,17 @@ def test_set_imaging_parameters_uses_short_baseline_solution_limits(sector, monk
         monkeypatch.setattr(
             observation,
             "set_imaging_parameters",
-            lambda *args: calls.append(args),
+            lambda *args, **kwargs: calls.append((args, kwargs)),
         )
+    sector.field.average_visibilities = False
 
     sector.set_imaging_parameters(preapply_dd_solutions=True)
 
     assert len(calls) == len(sector.observations)
-    for call in calls:
-        assert call[5:9] == (20.0, 60.0, 100e3, 400e3)
-        assert call[9] is True
+    for args, kwargs in calls:
+        assert args[5:9] == (20.0, 60.0, 100e3, 400e3)
+        assert args[9] is True
+        assert kwargs == {"average_visibilities": False}
 
 
 def test_get_nwavelengths_scales_with_cell_size_and_time(sector):
