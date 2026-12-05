@@ -2981,6 +2981,29 @@ def test_calibrate_chunk_task_runs_with_mocked_shell(
     assert os.environ["MALLOC_TRIM_THRESHOLD_"] == "65536"
 
 
+def test_calibrate_chunk_task_does_not_return_an_h5parm_of_an_earlier_attempt(
+    tmp_path, fake_calibrate_shell_operation_cls
+):
+    """A solve that writes no h5parm fails, even when an earlier attempt left one."""
+
+    class NoOutputShellOperation(fake_calibrate_shell_operation_cls):
+        def run(self):
+            return "OK"
+
+    payload = calibrate_payload_from_inputs("dd", _dd_fast_phase_input_parms(), tmp_path)
+    (tmp_path / "fast_phase_0.h5parm").write_text("stale")
+    task_fn = getattr(calibrate_chunk_task, "fn", calibrate_chunk_task)
+
+    with pytest.raises(FileNotFoundError, match="fast phase h5parm"):
+        task_fn(
+            payload,
+            payload["chunks"][0],
+            execution_config=ExecutionConfig(task_runner="sync"),
+            shell_operation_cls=NoOutputShellOperation,
+        )
+    assert not (tmp_path / "fast_phase_0.h5parm").exists()
+
+
 def test_run_plot_solutions_returns_only_its_own_plots(
     tmp_path, fake_calibrate_shell_operation_cls
 ):
