@@ -3,13 +3,13 @@
 import os
 from typing import Mapping, Optional
 
-from rapthor.execution.calibrate.commands import parse_steps
 from rapthor.execution.calibrate.payloads import (
     CalibrateChunkPayload,
     CalibrateImagePredictPayload,
     CalibratePayload,
     CalibrateSolveSlotPayload,
 )
+from rapthor.execution.commands import parse_steps
 from rapthor.execution.payloads import (
     assert_serializable_payload,
     optional_file_path,

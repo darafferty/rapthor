@@ -9,6 +9,8 @@ from rapthor.execution.commands import (
     append_option_values,
     bracketed_list_token,
     comma_join,
+    dp3_channel_step_options,
+    parse_steps,
     python_module_command,
 )
 
@@ -128,6 +130,10 @@ class CalibrationSolveOptions:
     normalize_h5parm: Optional[str] = None
     average_timestep: Optional[int] = None
     average_freqstep: Optional[int] = None
+    # The solves use one of every channel_step channels after averaging,
+    # starting at first_channel
+    channel_step: int = 1
+    first_channel: int = 0
     timebase: Optional[object] = None
     maxinterval: Optional[object] = None
     frequencybase: Optional[object] = None
@@ -217,13 +223,26 @@ def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[st
     ]
     if "null" in parse_steps(options.steps):
         command.append("null.type=null")
+    steps = options.steps
+    if options.channel_step > 1:
+        # DDECal on BDA data spreads its solution intervals evenly between the
+        # outer channel edges, which on thinned channels does not match the
+        # channels it solves, so thinned data are not averaged with BDA
+        steps = bracketed_list_token([step for step in parse_steps(steps) if step != "bdaavg"])
+    steps, channel_step_options = dp3_channel_step_options(
+        steps,
+        average_freqstep=options.average_freqstep or 1,
+        channel_step=options.channel_step,
+        first_channel=options.first_channel,
+    )
     common_options = [
         ("msin", options.msin),
         ("msin.datacolumn", options.data_colname),
         ("msin.extradatacolumns", options.extradatacolumns),
         ("msin.starttime", options.starttime),
         ("msin.ntimes", options.ntimes),
-        ("steps", options.steps),
+        *channel_step_options,
+        ("steps", steps),
         ("applycal.steps", options.applycal_steps),
         ("applycal.parmdb", options.applycal_h5parm),
         ("applycal.fulljones.parmdb", options.fulljones_h5parm),
@@ -392,11 +411,6 @@ def build_plot_solutions_command(
     if output_dir is not None:
         command.append(f"--output-dir={output_dir}")
     return command
-
-
-def parse_steps(steps: object) -> list[str]:
-    """Parse a DP3 steps token into individual step names."""
-    return [step.strip() for step in str(steps).strip("[]").split(",") if step.strip()]
 
 
 def _beam_mode(use_array_beam: bool) -> str:

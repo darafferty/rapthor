@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from losoto.h5parm import h5parm
 
 import rapthor.execution.calibrate.collection as calibrate_collection
 import rapthor.execution.calibrate.flow as calibrate_module
@@ -34,6 +35,8 @@ from rapthor.execution.calibrate.flow import (
 from rapthor.execution.calibrate.solves import (
     build_calibrate_chunk_command,
     initialsolutions_soltab,
+    shift_solution_frequencies,
+    thinned_solution_frequency_offset,
 )
 from rapthor.execution.calibrate.validation import validate_calibrate_payload
 from rapthor.execution.commands import normalize_command
@@ -41,6 +44,7 @@ from rapthor.execution.config import ExecutionConfig
 from rapthor.lib.field import Field as RapthorField
 from rapthor.lib.records import directory_record, file_record, validate_output_record
 from rapthor.operations.calibrate.base import Calibrate
+from tests.conftest import write_scalar_h5parm
 from tests.execution.conftest import run_flow_for_test
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
@@ -2071,6 +2075,115 @@ def test_calibrate_payload_from_inputs_counts_solution_intervals_in_thinned_chan
     assert [slot["nchan"] for slot in unthinned["solve_slots"]] == [2, 4]
     assert [slot["nchan"] for slot in thinned["solve_slots"]] == [2, 4]
     validate_calibrate_payload(payload)
+
+    assert not any(
+        "chanstep" in token for token in build_calibrate_chunk_command(payload, unthinned)
+    )
+    command = build_calibrate_chunk_command(payload, thinned)
+    assert "msin.startchan=0" in command
+    assert "msin.chanstep=2" in command
+    assert "solve1.nchan=2" in command
+
+
+@pytest.mark.parametrize(
+    "steps, average_freqstep, expected_steps, expected_thinning",
+    [
+        pytest.param(
+            "[solve1,null]",
+            None,
+            "[solve1,null]",
+            ["msin.startchan=1", "msin.chanstep=4"],
+            id="reader-without-averaging",
+        ),
+        pytest.param(
+            "[avg,solve1,null]",
+            1,
+            "[avg,solve1,null]",
+            ["msin.startchan=1", "msin.chanstep=4"],
+            id="reader-with-time-averaging-only",
+        ),
+        pytest.param(
+            "[avg,applycal,solve1,null]",
+            2,
+            "[avg,thin,applycal,solve1,null]",
+            ["thin.type=filter", "thin.startchan=1", "thin.chanstep=4"],
+            id="filter-after-frequency-averaging",
+        ),
+    ],
+)
+def test_build_calibration_solve_command_thins_after_frequency_averaging(
+    steps, average_freqstep, expected_steps, expected_thinning
+):
+    """Averaged thinned channels would smear, so the channels are thinned after averaging."""
+    command = build_calibration_solve_command(
+        _dd_calibration_solve_options(
+            steps=steps,
+            average_timestep=None if average_freqstep is None else 2,
+            average_freqstep=average_freqstep,
+            channel_step=4,
+            first_channel=1,
+        )
+    )
+
+    assert f"steps={expected_steps}" in command
+    assert [
+        token for token in command if token.startswith(("msin.startchan", "msin.chanstep", "thin."))
+    ] == expected_thinning
+
+
+def test_build_calibration_solve_command_does_not_average_thinned_channels_with_bda():
+    """DDECal on BDA data places its solution intervals as if the channels were adjacent."""
+    command = build_calibration_solve_command(
+        _dd_calibration_solve_options(
+            steps="[avg,bdaavg,solve1,null]",
+            average_freqstep=2,
+            frequencybase=5000.0,
+            channel_step=4,
+            first_channel=1,
+        )
+    )
+
+    assert "steps=[avg,thin,solve1,null]" in command
+
+
+@pytest.mark.parametrize(
+    "chunk, expected_offset",
+    [
+        pytest.param({}, 0.0, id="all-channels"),
+        # Channels 0 and 2 of intervals 0-3 lie half a channel below their center
+        pytest.param({"channel_step": 2, "first_channel": 0, "channel_spacing": 10.0}, 5.0),
+        pytest.param({"channel_step": 2, "first_channel": 1, "channel_spacing": 10.0}, -5.0),
+        # The middle channel of each group of 3 lies at the center
+        pytest.param({"channel_step": 3, "first_channel": 1, "channel_spacing": 10.0}, 0.0),
+        pytest.param({"channel_step": 4, "first_channel": 1, "channel_spacing": 10.0}, 5.0),
+        # Channels listed in decreasing frequency have a negative spacing
+        pytest.param(
+            {"channel_step": 2, "first_channel": 0, "channel_spacing": -10.0},
+            -5.0,
+            id="decreasing-frequency",
+        ),
+    ],
+)
+def test_thinned_solution_frequency_offset_centers_the_solution_intervals(chunk, expected_offset):
+    assert thinned_solution_frequency_offset(chunk) == expected_offset
+
+
+def test_shift_solution_frequencies_moves_the_frequencies_of_every_soltab(tmp_path):
+    path = write_scalar_h5parm(
+        tmp_path / "solutions.h5parm",
+        ["CS001", "CS002"],
+        with_amplitudes=True,
+        phases=0.5,
+        frequencies=[100e6, 101e6],
+    )
+
+    shift_solution_frequencies(path, 0.25e6)
+
+    with h5parm(path) as solutions:
+        for name in ("phase000", "amplitude000"):
+            soltab = solutions.getSolset("sol000").getSoltab(name)
+            np.testing.assert_allclose(soltab.freq, [100.25e6, 101.25e6])
+        np.testing.assert_allclose(solutions.getSolset("sol000").getSoltab("phase000").val, 0.5)
 
 
 def test_calibrate_payload_from_inputs_rejects_thinning_that_splits_a_solution_interval(
