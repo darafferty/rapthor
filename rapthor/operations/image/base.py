@@ -12,6 +12,7 @@ from rapthor.execution.image.flow import image_flow
 from rapthor.execution.regions import count_facets_in_image, read_facets
 from rapthor.lib import miscellaneous as misc
 from rapthor.lib.records import DirectoryRecord, FileRecord, move_record_recursive
+from rapthor.lib.sector import MIN_IMAGE_CHANNELS
 from rapthor.operations.flow_execution import FlowOperation, run_prefect_flow
 from rapthor.operations.image.diagnostics import report_sector_diagnostics
 from rapthor.operations.image.plan import (
@@ -508,6 +509,16 @@ class Image(FlowOperation):
         if self.channel_step is None:
             self.channel_step = self.field.channel_step
         sector_inputs = self._collect_sector_input_values()
+        if self.channel_step > 1:
+            misc.log_channel_steps(
+                self.log,
+                "The images",
+                self.channel_step,
+                [step for steps in sector_inputs["image_channel_step"] for step in steps],
+                "the channel step must divide the channels after averaging and leave at "
+                f"least {MIN_IMAGE_CHANNELS} of them, and only evenly spaced channels are "
+                "thinned",
+            )
 
         link_polarizations, join_polarizations, wsclean_niter = build_image_wsclean_control_inputs(
             self.image_pol,

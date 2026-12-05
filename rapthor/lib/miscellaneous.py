@@ -402,6 +402,36 @@ def remove_soltabs(solset, soltabnames):
             print(f"Error: soltab {soltabname!r} could not be removed")
 
 
+def log_channel_steps(logger, subject, requested_step, used_steps, limits):
+    """
+    Log the channel steps used for a requested channel step
+
+    Parameters
+    ----------
+    logger : logging.Logger
+        Logger to use
+    subject : str
+        What uses the channels, for example "The images"
+    requested_step : int
+        The requested channel step
+    used_steps : list of int
+        The channel steps used, for example one per observation
+    limits : str
+        Why the channel steps used can be smaller than the requested one
+    """
+    used = " or ".join(str(step) for step in sorted(set(used_steps)))
+    if min(used_steps) < requested_step:
+        logger.warning(
+            "%s use one of every %s channels instead of one of every %s, as %s",
+            subject,
+            used,
+            requested_step,
+            limits,
+        )
+    else:
+        logger.info("%s use one of every %s channels", subject, used)
+
+
 def thinned_channel_slices(numchannels, average_freqstep, channel_step, first_channel):
     """
     Return the slices of the input channels that the thinning of averaged data keeps

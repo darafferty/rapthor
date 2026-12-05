@@ -280,16 +280,20 @@ class TestImage:
             numsamples=first_observation.numsamples,
         )
 
-    def test_set_input_parameters_images_the_channels_of_the_cycle(self, field, monkeypatch):
+    def test_set_input_parameters_images_the_channels_of_the_cycle(
+        self, field, monkeypatch, caplog
+    ):
         """Imaging uses the channel step chosen for the data of the cycle."""
         _prepare_field_for_image(field)
         field.channel_step = 4
         calls = spy_sector_channel_steps(monkeypatch, field.imaging_sectors)
         image = Image(field=field, index=1)
         image.set_parset_parameters()
-        image.set_input_parameters()
+        with caplog.at_level("INFO"):
+            image.set_input_parameters()
 
         assert calls == [4] * len(field.imaging_sectors)
+        assert "The images use one of every" in caplog.text
         assert image.input_parms["image_channel_step"] == [
             sector.get_obs_parameters("image_channel_step") for sector in field.imaging_sectors
         ]

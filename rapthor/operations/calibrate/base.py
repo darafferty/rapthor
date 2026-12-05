@@ -717,18 +717,14 @@ class Calibrate(FlowOperation):
                 "channels is not supported with screens or image-based prediction"
             )
             return
-        channel_steps = sorted(set(field.get_obs_parameters("calibration_channel_step")))
-        used = " or ".join(str(step) for step in channel_steps)
-        if channel_steps[0] < field.channel_step:
-            self.log.warning(
-                "The direction-dependent solves use one of every %s channels instead of "
-                "one of every %s, as the channel step must divide their solution "
-                "intervals after averaging and only evenly spaced channels are thinned",
-                used,
-                field.channel_step,
-            )
-        else:
-            self.log.info("The direction-dependent solves use one of every %s channels", used)
+        misc.log_channel_steps(
+            self.log,
+            "The direction-dependent solves",
+            field.channel_step,
+            field.get_obs_parameters("calibration_channel_step"),
+            "the channel step must divide their solution intervals after averaging and "
+            "only evenly spaced channels are thinned",
+        )
 
     def _average_visibilities(self):
         """
