@@ -163,12 +163,16 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
             self.parset = parset
             self.calibration_diagnostics = []
             # The longest baselines, of 1e4 wavelengths, are in the second observation.
-            # A w of zero keeps the cell sizes simple.
+            # A w of zero keeps the cell sizes simple. The observations cover 120-144
+            # and 144-168 MHz with channels of 0.1 MHz.
             self.observations = [
                 mocker.NonCallableMagicMock(
-                    **{"get_max_uvw_wavelengths.return_value": (max_uv, 0.0)}
+                    startfreq=startfreq,
+                    endfreq=startfreq + 23.9e6,
+                    channelwidth=0.1e6,
+                    **{"get_max_uvw_wavelengths.return_value": (max_uv, 0.0)},
                 )
-                for max_uv in (5e3, 1e4)
+                for max_uv, startfreq in ((5e3, 120.05e6), (1e4, 144.05e6))
             ]
 
             # Needed for arithmetic in set_input_parameters
@@ -427,17 +431,20 @@ class TestCalibrate:
     @pytest.mark.parametrize("cycle", [1, 2])
     def test_get_model_image_parameters(self, single_source_sky_model, calibrate_field, cycle):
         """The cells suit the longest baselines of all observations, whatever the cells of
-        the imaging: s = 0.4 / 1e4 rad for 1e4 wavelengths, so 8.251 arcsec."""
+        the imaging: s = 0.4 / 1e4 rad for 1e4 wavelengths, so 8.251 arcsec. The images
+        are drawn for the band of all observations, about its centre, with one spectral
+        term for a source without spectral indices."""
         sky_model = single_source_sky_model
         field = calibrate_field
         field.ra, field.dec = sky_model["ra"], sky_model["dec"]
         field.parset["imaging_specific"] = {"cellsize_arcsec": 2}
 
-        frequency_bandwidth, center_coords, size, cellsize = Calibrate(
+        frequency_bandwidth, center_coords, size, cellsize, num_spectral_terms = Calibrate(
             "dd", field, index=cycle
         )._get_model_image_parameters()
 
-        assert frequency_bandwidth == [sky_model["reference_frequency"], 1e6]
+        assert frequency_bandwidth == pytest.approx([144e6, 48e6])
+        assert num_spectral_terms == 1
         assert center_coords == ("0:16:00.000000", "+2.00.00.000000")
         # 64 pixels on each side of the source, for WSClean's sinc window
         assert size == [128, 128]
@@ -454,7 +461,7 @@ class TestCalibrate:
         field.ra, field.dec = single_source_sky_model["ra"], single_source_sky_model["dec"]
         field.sector_bounds_mid_ra, field.sector_bounds_mid_dec = 5.0, 3.5
 
-        _, center_coords, size, _ = Calibrate(
+        _, center_coords, size, _, _ = Calibrate(
             "dd", field, index=cycle
         )._get_model_image_parameters()
 
@@ -500,7 +507,7 @@ class TestCalibrate:
         field = calibrate_field
         field.ra, field.dec = center
 
-        _, _, size, _ = Calibrate("dd", field, index=cycle)._get_model_image_parameters()
+        _, _, size, _, _ = Calibrate("dd", field, index=cycle)._get_model_image_parameters()
 
         assert size == expected_size
 
@@ -519,7 +526,7 @@ class TestCalibrate:
         field.calibration_skymodel_file = str(sky_model)
         field.ra, field.dec = 4.0, 2.0
 
-        _, _, size, _ = Calibrate("dd", field, index=1)._get_model_image_parameters()
+        _, _, size, _, _ = Calibrate("dd", field, index=1)._get_model_image_parameters()
 
         assert size == [168, 568]
 

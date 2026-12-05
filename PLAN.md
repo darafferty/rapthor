@@ -674,8 +674,8 @@ fragment alone does not establish a regression in these cases.
 - [ ] **L05 — IDGCal ignores the spectral terms of the model.** IDGCal reads a
   single model image (`solve.modelimage`, as `getdata(...)[0, 0]`) and uses it
   at all frequencies, in IDG master (1.3.0-8) and at the Docker pin `afeeadae`, so
-  `_idgcal_solve_command` passes only `term-0`: the sky model drawn at its
-  reference frequency. The screens are therefore solved against a model
+  `_idgcal_solve_command` passes only `term-0`: the sky model at the centre of
+  the band of the data. The screens are therefore solved against a model
   without spectral indices. Supporting the terms needs an IDGCal change.
 - [ ] **L06 — DDECal has no positions for model data columns.** DP3 gives each
   `msin.extradatacolumns` column the phase centre before it has read it from

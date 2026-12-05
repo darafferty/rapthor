@@ -219,9 +219,10 @@ The available options are described below under their respective sections.
 
             The ``hybrid`` mode should be considered experimental.
 
-            IDGCal solves the screens against the calibration sky model at its
-            reference frequency only, so the spectral indices of the sources
-            are ignored.
+            IDGCal solves the screens against the calibration sky model at the
+            centre of the band of the data only, so the spectral indices of the
+            sources are ignored, although the model images are still drawn with
+            all their spectral terms, at a cost in memory and time.
 
 
 .. _parset_calibration_options:
@@ -243,7 +244,9 @@ The available options are described below under their respective sections.
         the longest baseline of the data at its highest frequency, whatever the
         :term:`cellsize_arcsec` of the imaging, and which covers all sources. Its size
         therefore grows with the longest baseline and the extent of the sky model;
-        Rapthor logs a warning when it exceeds 16384 pixels on a side.
+        Rapthor logs a warning when it exceeds 16384 pixels on a side, or when its
+        spectral terms together exceed 1 GB, as WSClean keeps all of them in memory
+        for each thread that draws them.
 
         Baseline-dependent averaging is not used in the calibration with this
         option (see :term:`bda_timebase <bda_timebase (calibration)>`).

@@ -138,6 +138,25 @@ This release includes the following changes:
       :term:`use_wsclean_predict`, the model images are now drawn from the same
       copy, so such ordinary polynomial spectra are no longer drawn as
       logarithmic ones either.
+    - With :term:`use_image_based_predict`, the spectra of the sources now
+      follow the sky model across the whole band. The model images were drawn
+      for 1 MHz around the reference frequency of the sky model, and the
+      polynomial that WSClean fits to a logarithmic spectrum there was
+      extrapolated to the other channels: for a spectral index of -0.8, the
+      model was wrong by 2% at the edges of a 120-168 MHz band, and by about
+      15% at 30 and 80 MHz. The model images are now drawn for the band of the
+      data, with enough spectral terms to follow a logarithmic spectrum of
+      index -0.8 to 0.1% (for example, 4 terms for 110-190 MHz and 6 for 30-80
+      MHz, up to 8, with a warning if 8 terms do not suffice). Each term is one
+      more model image to draw and predict from, so prediction from a sky model
+      with logarithmic spectra takes longer and needs more memory: WSClean
+      keeps every term in memory for each thread that draws them. Rapthor now
+      stops with an error before drawing model images that are too large for
+      WSClean to draw with more than one thread, and draws them with at least
+      two threads, as WSClean 3.7 can hang with one. Sky
+      models with ordinary polynomial spectra, such as those that Rapthor makes
+      after the first cycle, keep their own number of terms. The model images
+      of screen generation are now drawn at the centre of the band.
 
 
 Version 3.0 (unreleased)
