@@ -41,6 +41,8 @@ def prepare_visibility_ms(
             num_threads=int(sector["max_threads"]),
             steps=str(sector["prepare_data_steps"]),
             minchannels=int(prepare_task["minchannels"]),
+            channel_step=int(prepare_task.get("channel_step", 1)),
+            first_channel=int(prepare_task.get("first_channel", 0)),
             maxinterval=prepare_task.get("maxinterval"),
             timebase=sector.get("timebase"),
             frequencybase=sector.get("frequencybase"),

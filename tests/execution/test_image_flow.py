@@ -466,6 +466,7 @@ class SectorStub:
         recalculate_imsize=False,
         imaging_parameters=None,
         preapply_dd_solutions=False,
+        channel_step=1,
     ):
         self.multiscale = bool(do_multiscale)
         for index, obs in enumerate(self.observations):
@@ -475,6 +476,8 @@ class SectorStub:
             obs.parameters["image_timestep"] = 2
             obs.parameters["image_bda_maxinterval"] = 8
             obs.parameters["image_bda_minchannels"] = 3
+            obs.parameters["image_channel_step"] = channel_step
+            obs.parameters["image_first_channel"] = (channel_step - 1) // 2
 
     def get_obs_parameters(self, name):
         if name == "ms_filename":
@@ -529,6 +532,7 @@ class FieldStub:
         self.apply_diagonal_solutions = False
         self.peel_bright_sources = False
         self.average_visibilities = True
+        self.channel_step = 1
         self.image_bda_timebase = 10.0
         self.image_bda_frequencybase = 0.0
         self.slow_timestep_sec = 0.0
@@ -1159,6 +1163,74 @@ def test_image_command_builders_match_reference_fixtures():
     )
 
 
+@pytest.mark.parametrize(
+    "steps, freqstep, expected_steps, expected_thinning",
+    [
+        pytest.param(
+            "[applybeam,shift,bdaavg]",
+            4,
+            "[applybeam,shift,bdaavg]",
+            ["msin.startchan=1", "msin.chanstep=4"],
+            id="reader-without-averaging",
+        ),
+        pytest.param(
+            "[applybeam,shift,avg,bdaavg]",
+            1,
+            "[applybeam,shift,avg,bdaavg]",
+            ["msin.startchan=1", "msin.chanstep=4"],
+            id="reader-with-time-averaging-only",
+        ),
+        pytest.param(
+            "[applybeam,shift,avg,bdaavg]",
+            4,
+            "[applybeam,shift,avg,thin,bdaavg]",
+            ["thin.type=filter", "thin.startchan=1", "thin.chanstep=4"],
+            id="filter-after-frequency-averaging",
+        ),
+    ],
+)
+def test_prepare_imaging_data_command_thins_after_frequency_averaging(
+    steps, freqstep, expected_steps, expected_thinning
+):
+    """Averaged thinned channels would smear, so the channels are thinned after averaging,
+    and BDA averages them in time only."""
+    command = build_prepare_imaging_data_command(
+        _prepare_imaging_data_options(
+            steps=steps, freqstep=freqstep, frequencybase=5.0, channel_step=4, first_channel=1
+        )
+    )
+
+    assert f"steps={expected_steps}" in command
+    assert [
+        token for token in command if token.startswith(("msin.startchan", "msin.chanstep", "thin."))
+    ] == expected_thinning
+    assert "bdaavg.frequencybase=0.0" in command
+
+
+def test_image_payload_from_inputs_carries_the_channel_steps_to_the_preparation(tmp_path):
+    input_parms = _image_input_parms()
+    input_parms["image_channel_step"] = [[2, 1]]
+    input_parms["image_first_channel"] = [[0, 0]]
+
+    payload = image_payload_from_inputs(input_parms, tmp_path)
+
+    prepare_tasks = validate_image_payload(payload)["sectors"][0]["prepare_tasks"]
+    assert [(task["channel_step"], task["first_channel"]) for task in prepare_tasks] == [
+        (2, 0),
+        (1, 0),
+    ]
+
+
+def test_validate_image_payload_rejects_a_first_channel_beyond_the_channel_step(tmp_path):
+    input_parms = _image_input_parms()
+    input_parms["image_channel_step"] = [[2, 1]]
+    input_parms["image_first_channel"] = [[2, 0]]
+    payload = image_payload_from_inputs(input_parms, tmp_path)
+
+    with pytest.raises(ValueError, match=r"prepare_tasks\[0\] needs a channel_step"):
+        validate_image_payload(payload)
+
+
 def test_prepare_imaging_data_command_strips_wrapping_shell_quotes_from_directions():
     command = normalize_command(
         build_prepare_imaging_data_command(
@@ -1417,6 +1489,8 @@ def test_image_payload_from_inputs_builds_serializable_no_dde_payload(tmp_path):
         "timestep": 2,
         "maxinterval": 8,
         "minchannels": 3,
+        "channel_step": 1,
+        "first_channel": 0,
     }
     assert sector["obs_original_paths"] == ["/data/obs_0.ms", "/data/obs_1.ms"]
 
