@@ -4,7 +4,9 @@ import shlex
 from pathlib import Path
 
 import lsmtool
+import numpy as np
 import pytest
+from losoto.h5parm import h5parm
 
 import rapthor.execution.calibrate.prediction as calibrate_prediction
 from rapthor.execution.config import ExecutionConfig
@@ -431,3 +433,82 @@ def test_facet_region_covers_the_model_image_up_to_its_edges(tmp_path, widths, u
     assert len(facets) == 3
     assert (image.difference(covered).area > 0.01) is uncovered
     assert covered.area < 1.01 * image.area
+
+
+def _normalization_h5parm(path, normalizations):
+    """Write a direction-independent normalization h5parm in the production layout."""
+    with h5parm(str(path), readonly=False) as solutions:
+        solset = solutions.makeSolset("sol000")
+        solset.obj._f_get_child("antenna").append([("CS001HBA0", np.zeros(3))])
+        solset.obj._f_get_child("source").append([("pointing", (0.0, 0.0))])
+        solset.makeSoltab(
+            "amplitude",
+            "amplitude000",
+            axesNames=["freq"],
+            axesVals=[np.array([1.2e8, 1.4e8])],
+            vals=np.sqrt(normalizations),
+            weights=np.ones(len(normalizations)),
+        )
+    return str(path)
+
+
+def _patch_sky_model(path, patch_names):
+    """Write a sky model with one point source in each named patch."""
+    lines = ["FORMAT = Name, Type, Patch, Ra, Dec, I\n"]
+    for index, name in enumerate(patch_names):
+        ra, dec = lsmtool.utils.format_coordinates(150.0 + index, 60.0)
+        lines.append(f" , , {name}, {ra}, {dec}\n{name}_src, POINT, {name}, {ra}, {dec}, 1.0\n")
+    path.write_text("".join(lines))
+    return str(path)
+
+
+def _read_normalization(path):
+    """Return the direction names (None without a direction axis) and amplitudes."""
+    with h5parm(path) as solutions:
+        soltab = solutions.getSolset("sol000").getSoltab("amplitude000")
+        directions = list(soltab.dir) if "dir" in soltab.getAxesNames() else None
+        return directions, soltab.getValues(retAxesVals=False)
+
+
+def test_prediction_normalization_is_given_the_patch_directions_in_a_copy(tmp_path):
+    workdir = tmp_path / "calibrate_1"
+    workdir.mkdir()
+    source = _normalization_h5parm(tmp_path / "normalize.h5", np.array([4.0, 9.0]))
+    payload = {
+        "normalize_h5parm": source,
+        "sourcedb": _patch_sky_model(tmp_path / "patches.txt", ["a", "b", "c"]),
+        "pipeline_working_dir": str(workdir),
+    }
+
+    adjusted = calibrate_prediction.adjust_prediction_normalization_h5parm(payload)
+
+    assert adjusted == str(workdir / calibrate_prediction.PREDICT_NORMALIZATION_H5PARM)
+    directions, values = _read_normalization(adjusted)
+    assert directions == ["[a]", "[b]", "[c]"]
+    assert values == pytest.approx(np.array([[2.0, 2.0, 2.0], [3.0, 3.0, 3.0]]))
+    # The h5parm is shared with imaging and may be a user input, so it keeps its
+    # single direction
+    directions, values = _read_normalization(source)
+    assert directions is None
+    assert values == pytest.approx([2.0, 3.0])
+
+
+def test_prediction_normalization_is_adjusted_again_for_other_patches(tmp_path):
+    """A rerun, or the next cycle with fewer patches, adjusts a fresh copy."""
+    workdir = tmp_path / "calibrate_1"
+    workdir.mkdir()
+    source = _normalization_h5parm(tmp_path / "normalize.h5", np.array([4.0, 9.0]))
+    payload = {
+        "normalize_h5parm": source,
+        "sourcedb": _patch_sky_model(tmp_path / "three_patches.txt", ["a", "b", "c"]),
+        "pipeline_working_dir": str(workdir),
+    }
+    calibrate_prediction.adjust_prediction_normalization_h5parm(payload)
+    payload["sourcedb"] = _patch_sky_model(tmp_path / "two_patches.txt", ["a", "d"])
+
+    adjusted = calibrate_prediction.adjust_prediction_normalization_h5parm(payload)
+
+    directions, values = _read_normalization(adjusted)
+    assert directions == ["[a]", "[d]"]
+    assert values == pytest.approx(np.array([[2.0, 2.0], [3.0, 3.0]]))
+    assert _read_normalization(source)[0] is None

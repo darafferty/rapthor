@@ -3632,7 +3632,7 @@ def test_run_calibrate_flow_fails_when_image_predict_region_is_missing(
 
 
 def test_run_calibrate_flow_supports_dd_image_predict_preapply(
-    prefect_server, tmp_path, fake_calibrate_shell_operation_cls
+    prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_direct_calibrate_helpers
 ):
     normalization = tmp_path / "normalize_solutions.h5"
     normalization.write_text("normalization input")
@@ -3652,7 +3652,16 @@ def test_run_calibrate_flow_supports_dd_image_predict_preapply(
     assert outputs["combined_solutions"] == file_record(
         tmp_path / "combined_fast_medium1_phases.h5parm"
     )
-    assert normalization.read_text() == "adjusted"
+    # Only a copy in the operation directory is given the patch directions
+    adjusted = tmp_path / "predict_normalization.h5parm"
+    adjusted_files = [
+        call["h5parm_file"] for call in fake_direct_calibrate_helpers["adjust_h5parm_sources"]
+    ]
+    assert str(adjusted) in adjusted_files
+    assert str(normalization) not in adjusted_files
+    assert normalization.read_text() == "normalization input"
+    # The copy is an intermediate product, removed once the flow succeeds
+    assert not adjusted.exists()
     commands = [
         shlex.split(instance.kwargs["commands"][-1])
         for instance in fake_calibrate_shell_operation_cls.instances
@@ -3664,7 +3673,7 @@ def test_run_calibrate_flow_supports_dd_image_predict_preapply(
     assert "steps=[predict,applybeam,applycal,solve1,solve2]" in commands[1]
     assert "applycal.steps=[fastphase,normalization]" in commands[1]
     assert "applycal.parmdb=/solutions/di_solutions.h5" in commands[1]
-    assert f"applycal.normalization.parmdb={tmp_path / 'normalize_solutions.h5'}" in commands[1]
+    assert f"applycal.normalization.parmdb={adjusted}" in commands[1]
     assert "solve1.reusemodel=[predict.*]" in commands[1]
     assert "solve2.reusemodel=[predict.*]" in commands[1]
 

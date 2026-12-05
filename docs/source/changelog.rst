@@ -104,6 +104,15 @@ This release includes the following changes:
       the solutions weights the channels slightly differently. Earlier
       development versions left the normalization out, so the slow-gain
       amplitudes absorbed it.
+    - With :term:`use_image_based_predict`, the calibration no longer changes
+      the flux-scale normalization h5parm, which may be the
+      :term:`input_normalization_h5parm`. Earlier versions gave the file itself
+      one direction per calibration patch, so a later cycle with a different
+      number of patches failed, and imaging and prediction, which expect a
+      single direction, received one per patch. The calibration now adjusts a
+      copy instead. An :term:`input_normalization_h5parm` that earlier
+      development versions rewrote in this way should be replaced by the
+      original file.
 
 
 Version 3.0 (unreleased)
