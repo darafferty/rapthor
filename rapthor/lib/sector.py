@@ -295,6 +295,7 @@ class Sector(object):
                 min_solve_freqstep,
                 min_solve_freqstep_short_baselines,
                 preapply_dd_solutions,
+                average_visibilities=self.field.average_visibilities,
             )
 
         # Set BL-dependent averaging parameters
