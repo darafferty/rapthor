@@ -251,12 +251,24 @@ The available options are described below under their respective sections.
         Baseline-dependent averaging is not used in the calibration with this
         option (see :term:`bda_timebase <bda_timebase (calibration)>`).
 
+        DP3 evaluates the beam once for each calibration patch, at the patch
+        position, whereas prediction from the sky model evaluates it for each source
+        unless :term:`onebeamperpatch` is enabled. The spectrum of each source is
+        represented by a polynomial across the band of the data: an ordinary
+        polynomial spectrum exactly, and a logarithmic spectrum with enough terms
+        (up to 8) to follow a spectral index of -0.8 to within 0.1% across up to two
+        octaves; steeper spectra are followed less closely, to about 0.9% for an
+        index of -2 at 30-80 MHz and 1.6% across two octaves. Each term is one more
+        model image, which WSClean keeps in memory for each thread that draws it and
+        DP3 predicts from, so more terms need more memory and time.
+
         .. note::
 
-            Currently, correction for time and frequency smearing cannot be done
-            when image-based prediction is used. If the averaging of the input data
-            is such that time or frequency smearing is significant within the field
-            of view of interest, then the use of image-based prediction is not
+            Time and frequency smearing cannot be included in the model when this
+            option is used (see :term:`correct_time_frequency_smearing
+            <correct_time_frequency_smearing (calibration)>`). If the averaging of
+            the input data is such that time or frequency smearing is significant
+            within the field of view of interest, then the use of this option is not
             recommended.
 
     use_wsclean_predict
@@ -264,10 +276,14 @@ The available options are described below under their respective sections.
         (default = ``False``)? This is an alternative image-based prediction path for
         large sky models. It is mutually exclusive with :term:`use_image_based_predict`;
         if both are enabled, Rapthor keeps ``use_wsclean_predict`` and disables
-        ``use_image_based_predict``. The model images are made as for
-        :term:`use_image_based_predict`. Direction-independent solutions are still applied
-        to the data before the solves. DP3 cannot scale the model columns by the
-        flux-scale normalization, so the data are divided by it instead, and their
+        ``use_image_based_predict``. The model images have the same pixels and extent
+        as for :term:`use_image_based_predict`, but one is drawn for each band of
+        :term:`wsclean_predict_bw`, with one spectral term. Both paths draw from a copy
+        of the calibration sky model that gives each source an explicit
+        ``LogarithmicSI`` value, as DP3 reads it. Direction-independent solutions are
+        still applied to the data before the solves. DP3 cannot scale the model
+        columns by the flux-scale normalization, so the data are divided by it
+        instead, and their
         weights are multiplied by its square. Since the normalization is the same for
         all stations and polarizations, the solves fit the same weighted residuals as
         when the model is scaled, as with the other prediction methods. The frequency
@@ -279,6 +295,19 @@ The available options are described below under their respective sections.
         the flux scale of the data.
         Baseline-dependent averaging is not used in the calibration with this
         option (see :term:`bda_timebase <bda_timebase (calibration)>`).
+        WSClean applies the full beam, whatever the setting of :term:`use_array_beam`,
+        divided by the beam already applied to the data. It evaluates the beam once for
+        each calibration patch, at the patch position, whereas prediction from the sky
+        model evaluates it for each source unless :term:`onebeamperpatch` is enabled. If
+        :term:`correct_time_frequency_smearing
+        <correct_time_frequency_smearing (calibration)>` is enabled, WSClean includes
+        the time and frequency smearing of the data in the model, also evaluated at
+        the patch position.
+        WSClean predicts each band of :term:`wsclean_predict_bw` from the model at
+        its centre frequency, so the model spectrum is flat within each band: for a
+        spectral index of -0.8 and the default 2 MHz bands, the model is wrong by up
+        to about 0.5% at the band edges at 150 MHz and about 2.7% at 30 MHz, and
+        smaller bands reduce this error.
 
         The solves do not start from the solutions of the previous cycle, as they
         do with the other prediction methods. DP3 starts each direction from the
@@ -296,14 +325,15 @@ The available options are described below under their respective sections.
         Bandwidth in Hz for each model image drawn during WSClean-based prediction
         (default = ``2e6``). Wide-band data are split into channel groups no wider
         than this value, and a model image is drawn for each group. WSClean predicts
-        the model of each calibration patch for all groups at once.
+        the model of each calibration patch for all groups at once. The model
+        spectrum is flat within each group (see :term:`use_wsclean_predict`), so
+        smaller groups follow the source spectra more closely, at the cost of more
+        model images.
 
     wsclean_predict_beam_interval
         Time interval in seconds at which WSClean updates the beam that it applies to
         the model during WSClean-based prediction (default = ``120``; ``0`` updates it
-        at every time sample). WSClean always applies the full beam in the direction of
-        each calibration patch, divided by the beam already applied to the data, whatever
-        the setting of :term:`use_array_beam`.
+        at every time sample; see :term:`use_wsclean_predict`).
 
     llssolver
         The linear least-squares solver to use (one of ``qr``, ``svd``, or ``lsmr``;
@@ -576,7 +606,8 @@ The available options are described below under their respective sections.
         data. If :term:`correct_time_frequency_smearing
         <correct_time_frequency_smearing (calibration)>` is enabled, the model
         visibilities predicted from the sky model include the smearing caused by
-        the averaging. Image-based prediction does not correct for smearing.
+        the averaging. Prediction from model images with
+        :term:`use_image_based_predict` does not include the smearing.
 
         .. note::
 
