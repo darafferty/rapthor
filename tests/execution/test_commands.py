@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from rapthor.execution.commands import (
     append_flag,
     append_key_value,
@@ -12,6 +14,7 @@ from rapthor.execution.commands import (
     build_fpack_command,
     comma_join,
     command_to_string,
+    dp3_channel_step_options,
     normalize_command,
     python_module_command,
 )
@@ -151,3 +154,42 @@ def test_concatenate_command_matches_initial_reference_fixture():
             "msout.storagemanager=Dysco",
         ]
     ) == normalize_command(expected)
+
+
+@pytest.mark.parametrize(
+    "steps, average_freqstep, channel_step, expected_steps, expected_options",
+    [
+        pytest.param("[solve1,null]", 1, 1, "[solve1,null]", [], id="all-channels"),
+        pytest.param(
+            "[solve1,null]",
+            1,
+            4,
+            "[solve1,null]",
+            [("msin.startchan", 1), ("msin.chanstep", 4)],
+            id="reader-without-averaging",
+        ),
+        pytest.param(
+            "[avg,solve1,null]",
+            1,
+            4,
+            "[avg,solve1,null]",
+            [("msin.startchan", 1), ("msin.chanstep", 4)],
+            id="reader-with-time-averaging-only",
+        ),
+        pytest.param(
+            "[avg,applycal,solve1,null]",
+            2,
+            4,
+            "[avg,thin,applycal,solve1,null]",
+            [("thin.type", "filter"), ("thin.startchan", 1), ("thin.chanstep", 4)],
+            id="filter-after-frequency-averaging",
+        ),
+    ],
+)
+def test_dp3_channel_step_options_thin_after_frequency_averaging(
+    steps, average_freqstep, channel_step, expected_steps, expected_options
+):
+    """Averaged thinned channels would smear, so the channels are thinned after averaging."""
+    assert dp3_channel_step_options(
+        steps, average_freqstep=average_freqstep, channel_step=channel_step, first_channel=1
+    ) == (expected_steps, expected_options)
