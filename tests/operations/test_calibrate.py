@@ -231,6 +231,7 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
             self.use_image_based_predict = False
             self.apply_normalizations = False
             self.generate_screens = False
+            self.channel_step = 1
             self.calibration_strategy = {"dd": ["fast_phase", "medium_phase"], "di": ["full_jones"]}
             self._calibration_strategy_defaulted = False
             self.use_wsclean_predict = False
@@ -1172,6 +1173,64 @@ class TestCalibrate:
 
         assert "avg" not in parse_dp3(calibrate.input_parms["dp3_steps"])
 
+    @pytest.mark.parametrize(
+        "requested_step, channel_steps, setting, expected_level, expected_message",
+        [
+            pytest.param(2, [2, 2], None, "INFO", "use one of every 2 channels", id="as-requested"),
+            pytest.param(
+                4,
+                [2, 4],
+                None,
+                "WARNING",
+                "use one of every 2 or 4 channels instead of one of every 4",
+                id="fewer-than-requested",
+            ),
+            pytest.param(
+                2, [1, 1], "use_wsclean_predict", "WARNING", "use all channels", id="wsclean"
+            ),
+            pytest.param(
+                2, [1, 1], "generate_screens", "WARNING", "use all channels", id="screens"
+            ),
+        ],
+    )
+    def test_set_input_parameters_dd_passes_the_channel_step(
+        self,
+        calibrate_field,
+        caplog,
+        requested_step,
+        channel_steps,
+        setting,
+        expected_level,
+        expected_message,
+    ):
+        """The DD solves get the channel step chosen by the field, which is logged once."""
+        obs_parameters = {
+            "calibration_channel_step": channel_steps,
+            "calibration_first_channel": [(step - 1) // 2 for step in channel_steps],
+            "calibration_channel_spacing": [1e5 for _ in channel_steps],
+        }
+        calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
+        calibrate_field.channel_step = requested_step
+        if setting is not None:
+            setattr(calibrate_field, setting, True)
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=1)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        assert calibrate.input_parms["calibration_channel_step"] == channel_steps
+        assert calibrate.input_parms["calibration_first_channel"] == [
+            (step - 1) // 2 for step in channel_steps
+        ]
+        messages = [
+            record
+            for record in caplog.records
+            if "direction-dependent solves use" in record.message
+        ]
+        assert len(messages) == 1
+        assert messages[0].levelname == expected_level
+        assert expected_message in messages[0].message
+
     def test_set_input_parameters_di_does_not_average(self, calibrate_field):
         """DI solves use predicted model data, which DP3 cannot average."""
         self.set_averaging_steps(calibrate_field, [2, 2], [1, 1])
@@ -2019,6 +2078,9 @@ class TestCalibrate:
                 "bda_minchannels": [1, 1],
                 "calibration_timestep": [1, 1],
                 "calibration_freqstep": [1, 1],
+                "calibration_channel_step": [1, 1],
+                "calibration_first_channel": [0, 0],
+                "calibration_channel_spacing": [1e5, 1e5],
             }
             return values[name]
 
