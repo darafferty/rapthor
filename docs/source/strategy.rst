@@ -29,9 +29,10 @@ Rapthor parset. The options for this parameter are described below:
         fallback used when a custom cycle omits the parameter.
 
 ``strategy = image``
-    This strategy performs imaging only; no calibration is done. As such, a file
-    containing the direction-dependent corrections must be supplied via the
-    :term:`input_h5parm` option in the parset. This strategy should be selected
+    This strategy performs imaging only; no calibration is done. As such, the
+    calibration solutions must be supplied via the :term:`input_h5parm` option,
+    the :term:`input_fulljones_h5parm` option or both. With :term:`dde_mode` =
+    ``hybrid``, :term:`input_h5parm` is required. This strategy should be selected
     only when a full self-calibration has already been done. It is useful, for
     example, for reimaging the data at a different resolution. It can also be
     used to generate calibrated visibilities for a given source or sources (see

@@ -200,11 +200,18 @@ def _run_locked_pipeline(
                 field.cycle_number += 1
             else:
                 if not final_step["do_calibrate"]:
-                    if not parset["input_h5parm"]:
+                    if not (parset["input_h5parm"] or parset["input_fulljones_h5parm"]):
                         raise ValueError(
                             "The strategy indicates that no calibration is to be done "
                             "but no calibration solutions were provided. Please provide "
-                            "the solutions with the input_h5parm parameter"
+                            "the solutions with the input_h5parm or "
+                            "input_fulljones_h5parm parameter"
+                        )
+                    if field.dde_mode == "hybrid" and not parset["input_h5parm"]:
+                        raise ValueError(
+                            "The strategy indicates that no calibration is to be done "
+                            "and dde_mode = hybrid, but no screen solutions were "
+                            "provided. Please provide them with the input_h5parm parameter"
                         )
                     if (
                         final_step["peel_outliers"] or final_step["peel_bright_sources"]

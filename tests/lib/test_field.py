@@ -337,6 +337,27 @@ def test_set_obs_parameters_fits_the_fulljones_solutions_applied_in_the_cycle(
     assert calls == [(expected_solution_intervals, expected_spacings)] * len(field.observations)
 
 
+def test_set_obs_parameters_fits_a_supplied_fulljones_file_from_an_earlier_run(field, monkeypatch):
+    """The path of a supplied file names a cycle of the run that made it, not of this run."""
+    fulljones_h5parm = "/old_run/solutions/calibrate_di_3/fulljones-solutions.h5"
+    field.calibration_strategy = {"dd": ["fast_phase"], "di": []}
+    field.parset["input_fulljones_h5parm"] = fulljones_h5parm
+    field.fulljones_h5parm_filename = fulljones_h5parm
+    field.fulljones_solution_spacing = (600.0, 48828.125)
+    calls = []
+    monkeypatch.setattr(
+        Observation,
+        "set_calibration_averaging_parameters",
+        lambda obs, parset, radius, solution_intervals, **kwargs: calls.append(
+            (solution_intervals, kwargs["applied_solution_spacings"])
+        ),
+    )
+
+    field.set_obs_parameters(cycle_number=1)
+
+    assert calls == [(["fast", "fulljones"], [(600.0, 48828.125)])] * len(field.observations)
+
+
 def test_set_obs_parameters_does_not_average_by_default(field):
     assert field.get_obs_parameters("calibration_timestep") == [1]
     assert field.get_obs_parameters("calibration_freqstep") == [1]

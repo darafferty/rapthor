@@ -47,6 +47,17 @@ This release includes the following changes:
       first cycle, so the outlier sources were left out of the model. The
       model images also keep a pixel beyond the farthest source, which could
       otherwise be left out, also in the first cycle.
+    - The full-Jones solutions supplied through
+      :term:`input_fulljones_h5parm` are now also applied before imaging when
+      the calibration strategy has no ``full_jones`` solve, in the same order as
+      before the direction-dependent solves: after any direction-independent
+      solutions and before the direction-dependent ones. Earlier versions left
+      them out of the imaging, including in runs that only image. A run that
+      only images can now be given just :term:`input_fulljones_h5parm`, without
+      :term:`input_h5parm` (unless :term:`dde_mode` is ``hybrid``). A supplied
+      file is now also applied when it is stored in the solutions directory of
+      an earlier run, such as ``solutions/calibrate_di_3``: earlier versions took
+      it for a product of that cycle of the current run and skipped it.
 
 
 Version 3.0 (unreleased)

@@ -155,6 +155,7 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
 
     class Field:
         solution_cycle_number = RapthorField.solution_cycle_number
+        fulljones_h5parm_is_supplied = RapthorField.fulljones_h5parm_is_supplied
 
         def __init__(self, parset):
             self.parset = parset
@@ -1784,6 +1785,22 @@ class TestCalibrate:
         # DI corrections go to the data only; nothing is applied to the solve model.
         assert calibrate.input_parms["calibration_applycal_steps"] is None
         assert calibrate.input_parms["applycal_h5parm"]["path"] == str(di_h5parm)
+        assert calibrate.input_parms["fulljones_h5parm"]["path"] == str(fulljones_h5parm)
+
+    def test_set_input_parameters_dd_preapplies_supplied_fulljones_from_earlier_run(
+        self, calibrate_field, tmp_path
+    ):
+        """A supplied file stored under an earlier run's calibrate_di_<n> is still applied."""
+        fulljones_h5parm = tmp_path / "old_run" / "calibrate_di_3" / "fulljones-solutions.h5"
+        fulljones_h5parm.parent.mkdir(parents=True)
+        fulljones_h5parm.touch()
+        calibrate_field.parset["input_fulljones_h5parm"] = str(fulljones_h5parm)
+        calibrate_field.fulljones_h5parm_filename = str(fulljones_h5parm)
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=1)
+        calibrate.set_input_parameters()
+
+        assert calibrate.input_parms["applycal_steps"] == "[fulljones]"
         assert calibrate.input_parms["fulljones_h5parm"]["path"] == str(fulljones_h5parm)
 
     def test_set_input_parameters_dd_skips_previous_cycle_preapply_solutions(

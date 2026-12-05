@@ -322,6 +322,7 @@ def _pipeline_parset(**updates):
         "final_data_fraction": 1.0,
         "ntimes_to_repeat_final_cycle": 0,
         "input_h5parm": "input-solutions.h5",
+        "input_fulljones_h5parm": None,
         "input_skymodel": None,
         "imaging_specific": {"skip_final_major_iteration": True},
     }
@@ -1051,8 +1052,16 @@ def test_run_pipeline_skips_initial_skymodel_generation_without_calibration_step
     ] == ["image", "mosaic"]
 
 
-def test_pipeline_flow_runs_no_selfcal_image_only_strategy(prefect_server):
-    parset = _pipeline_parset(input_h5parm="input-solutions.h5")
+@pytest.mark.parametrize(
+    "solution_inputs",
+    [
+        {"input_h5parm": "input-solutions.h5"},
+        {"input_h5parm": None, "input_fulljones_h5parm": "fulljones-solutions.h5"},
+    ],
+    ids=["input-h5parm", "input-fulljones-h5parm-only"],
+)
+def test_pipeline_flow_runs_no_selfcal_image_only_strategy(prefect_server, solution_inputs):
+    parset = _pipeline_parset(**solution_inputs)
     lifecycle = RecordingPipelineLifecycle(
         parset=parset,
         strategy_steps=[_image_step()],
@@ -1094,6 +1103,22 @@ def test_run_pipeline_rejects_image_only_final_without_input_h5parm():
     )
 
     with pytest.raises(ValueError, match="no calibration solutions were provided"):
+        run_pipeline(
+            "input.parset",
+            operation_factories=RECORDING_FACTORIES,
+            lifecycle_hooks=lifecycle.hooks(),
+        )
+
+
+def test_run_pipeline_rejects_image_only_hybrid_final_with_only_fulljones_solutions():
+    parset = _pipeline_parset(input_h5parm=None, input_fulljones_h5parm="fulljones-solutions.h5")
+    lifecycle = RecordingPipelineLifecycle(
+        parset=parset,
+        strategy_steps=[_image_step()],
+        field_updates={"dde_mode": "hybrid"},
+    )
+
+    with pytest.raises(ValueError, match="no screen solutions were provided"):
         run_pipeline(
             "input.parset",
             operation_factories=RECORDING_FACTORIES,

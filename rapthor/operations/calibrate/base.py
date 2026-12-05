@@ -717,10 +717,14 @@ class Calibrate(FlowOperation):
             "DI non-full-Jones",
         )
         applycal_h5parm = self._to_file_record_if_exists(di_h5parm)
-        fulljones_path = self._current_cycle_solution_path(
-            field.fulljones_h5parm_filename,
-            "fulljones_h5parm_cycle_number",
-            "DI full-Jones",
+        fulljones_path = (
+            field.fulljones_h5parm_filename
+            if field.fulljones_h5parm_is_supplied()
+            else self._current_cycle_solution_path(
+                field.fulljones_h5parm_filename,
+                "fulljones_h5parm_cycle_number",
+                "DI full-Jones",
+            )
         )
         fulljones_h5parm = self._to_file_record_if_exists(fulljones_path)
 
