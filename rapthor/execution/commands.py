@@ -1,7 +1,7 @@
 """Command construction helpers shared by Prefect tasks."""
 
 import shlex
-from typing import Sequence, Union
+from typing import Optional, Sequence, Union
 
 CommandInput = Union[str, Sequence[object]]
 
@@ -91,6 +91,19 @@ def dp3_channel_step_options(
             ("thin.chanstep", channel_step),
         ]
     return steps, [("msin.startchan", first_channel), ("msin.chanstep", channel_step)]
+
+
+def thinned_bda_frequencybase(frequencybase: object, channel_step: int) -> Optional[float]:
+    """
+    Return the BDA frequency base for one of every channel_step channels.
+
+    BDA averages a number of channels set by the frequency base, not a bandwidth.
+    Thinned channels are channel_step apart, so dividing the base by the step
+    averages them over about the same bandwidth as adjacent channels.
+    """
+    if frequencybase is None:
+        return None
+    return float(frequencybase) / channel_step
 
 
 def build_fpack_command(image: str, output: str, *, lossless: bool = False) -> list[str]:

@@ -10,7 +10,9 @@ from rapthor.execution.commands import (
     append_prefixed_value,
     bool_token,
     comma_join,
+    dp3_channel_step_options,
     python_module_command,
+    thinned_bda_frequencybase,
 )
 
 ATERM_CONFIG_FILENAME = "aterm_plus_beam.cfg"
@@ -34,6 +36,9 @@ class PrepareImagingDataOptions:
     num_threads: int
     steps: str
     minchannels: int = 1
+    # One of every channel_step channels after averaging is kept, from first_channel
+    channel_step: int = 1
+    first_channel: int = 0
     maxinterval: Optional[float] = None
     timebase: Optional[float] = None
     h5parm: Optional[str] = None
@@ -125,6 +130,13 @@ def build_aterm_config_content(h5parm: str) -> str:
 
 def build_prepare_imaging_data_command(options: PrepareImagingDataOptions) -> list[str]:
     """Build the DP3 command that prepares one observation for imaging."""
+    steps, channel_step_options = dp3_channel_step_options(
+        options.steps,
+        average_freqstep=options.freqstep,
+        channel_step=options.channel_step,
+        first_channel=options.first_channel,
+    )
+    frequencybase = thinned_bda_frequencybase(options.frequencybase, options.channel_step)
     command = [
         "DP3",
         "msout.overwrite=True",
@@ -149,12 +161,13 @@ def build_prepare_imaging_data_command(options: PrepareImagingDataOptions) -> li
         f"msout={options.msout}",
         f"msin.starttime={options.starttime}",
         f"msin.ntimes={options.ntimes}",
+        *(f"{key}={value}" for key, value in channel_step_options),
         f"shift.phasecenter={_strip_wrapping_shell_quotes(options.phasecenter)}",
         f"avg.freqstep={options.freqstep}",
         f"avg.timestep={options.timestep}",
     ]
     append_prefixed_value(command, "bdaavg.timebase=", options.timebase)
-    append_prefixed_value(command, "bdaavg.frequencybase=", options.frequencybase)
+    append_prefixed_value(command, "bdaavg.frequencybase=", frequencybase)
     append_prefixed_value(command, "bdaavg.maxinterval=", options.maxinterval)
     command.append(f"applybeam.direction={_strip_wrapping_shell_quotes(options.beamdir)}")
     append_prefixed_value(command, "applycal.parmdb=", options.h5parm)
@@ -162,7 +175,7 @@ def build_prepare_imaging_data_command(options: PrepareImagingDataOptions) -> li
     append_prefixed_value(command, "applycal.normalization.parmdb=", options.normalize_h5parm)
     if options.central_patch_name is not None:
         command.append(f"applycal.direction=[{options.central_patch_name}]")
-    command.extend([f"numthreads={options.num_threads}", f"steps={options.steps}"])
+    command.extend([f"numthreads={options.num_threads}", f"steps={steps}"])
     append_prefixed_value(command, "applycal.steps=", options.applycal_steps)
     return command
 

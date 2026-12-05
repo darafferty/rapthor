@@ -67,6 +67,8 @@ def image_payload_from_inputs(
         "image_timebase",
         "image_minchannels",
         "image_frequencybase",
+        "image_channel_step",
+        "image_first_channel",
         "phasecenter",
         "channels_out",
         "deconvolution_channels",
@@ -121,6 +123,11 @@ def image_payload_from_inputs(
     if "image_frequencybase" not in input_parms:
         input_parms = dict(input_parms)
         input_parms["image_frequencybase"] = [0.0] * sector_count
+    if "image_channel_step" not in input_parms:
+        # Inputs without a channel step use all channels
+        input_parms = dict(input_parms)
+        input_parms["image_channel_step"] = [[1] * len(obs) for obs in input_parms["obs_filename"]]
+        input_parms["image_first_channel"] = [[0] * len(obs) for obs in input_parms["obs_filename"]]
 
     for key in per_sector_keys:
         value = input_parms.get(key, [])
@@ -168,6 +175,8 @@ def image_payload_from_inputs(
         timesteps = input_parms["image_timestep"][sector_index]
         maxintervals = input_parms["image_maxinterval"][sector_index]
         minchannels = input_parms["image_minchannels"][sector_index]
+        channel_steps = input_parms["image_channel_step"][sector_index]
+        first_channels = input_parms["image_first_channel"][sector_index]
         obs_inputs = [
             obs_records,
             prepare_filenames,
@@ -177,6 +186,8 @@ def image_payload_from_inputs(
             timesteps,
             maxintervals,
             minchannels,
+            channel_steps,
+            first_channels,
         ]
         if not all(isinstance(value, list) for value in [obs_original_records, *obs_inputs]):
             raise ValueError(f"sector {sector_index} observation inputs must be lists")
@@ -206,6 +217,8 @@ def image_payload_from_inputs(
                         None if maxintervals[obs_index] is None else float(maxintervals[obs_index])
                     ),
                     "minchannels": int(minchannels[obs_index]),
+                    "channel_step": int(channel_steps[obs_index]),
+                    "first_channel": int(first_channels[obs_index]),
                 }
             )
 

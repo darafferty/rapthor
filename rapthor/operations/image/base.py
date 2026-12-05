@@ -414,6 +414,8 @@ class Image(FlowOperation):
             "image_timebase": [],
             "image_minchannels": [],
             "image_frequencybase": [],
+            "image_channel_step": [],
+            "image_first_channel": [],
             "phasecenter": [],
             "image_name": [],
             "image_I_cube_name": [],
@@ -452,6 +454,8 @@ class Image(FlowOperation):
             values["image_timebase"].append(self.field.image_bda_timebase)
             values["image_minchannels"].append(sector.get_obs_parameters("image_bda_minchannels"))
             values["image_frequencybase"].append(self.field.image_bda_frequencybase)
+            values["image_channel_step"].append(sector.get_obs_parameters("image_channel_step"))
+            values["image_first_channel"].append(sector.get_obs_parameters("image_first_channel"))
             values["starttime"].append(
                 [misc.convert_mjd2mvt(obs.starttime) for obs in self.field.observations]
             )
@@ -575,6 +579,8 @@ class Image(FlowOperation):
             "image_timebase": sector_inputs["image_timebase"],
             "image_minchannels": sector_inputs["image_minchannels"],
             "image_frequencybase": sector_inputs["image_frequencybase"],
+            "image_channel_step": sector_inputs["image_channel_step"],
+            "image_first_channel": sector_inputs["image_first_channel"],
             "phasecenter": sector_inputs["phasecenter"],
             "image_name": sector_inputs["image_name"],
             "pol": self.image_pol,
