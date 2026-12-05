@@ -1,9 +1,13 @@
+import subprocess
+
 import pytest
 
 from rapthor.execution.capabilities import (
     PreflightError,
+    build_dp3_channel_step_probe_command,
     collect_preflight_issues,
     preflight_execution,
+    probe_dp3_channel_step,
 )
 from rapthor.execution.config import DASK_SCHEDULER_ENV, ExecutionConfig
 from rapthor.execution.resources import ResourceRequest
@@ -155,3 +159,48 @@ def test_preflight_reports_slurm_process_oversubscription():
 
     assert [issue.code for issue in exc.value.issues] == ["slurm_processes_oversubscribed"]
     assert exc.value.issues[0].option == "resources"
+
+
+def _fake_dp3(returncode, output=""):
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, returncode, stdout=output, stderr="")
+
+    return run, calls
+
+
+def test_dp3_channel_step_probe_passes_when_dp3_uses_every_key():
+    runner, calls = _fake_dp3(0)
+
+    assert probe_dp3_channel_step("obs.ms", runner=runner) is None
+    assert calls == [build_dp3_channel_step_probe_command("obs.ms")]
+    assert "checkparset=1" in calls[0]
+    assert "msin.chanstep=2" in calls[0]
+    assert "thin.chanstep=1" in calls[0]
+
+
+def test_dp3_channel_step_probe_reports_the_end_of_the_dp3_output():
+    output = "\n".join(f"line {index}" for index in range(20)) + "\n    - msin.chanstep\n"
+    runner, _ = _fake_dp3(1, output)
+
+    reason = probe_dp3_channel_step("obs.ms", runner=runner)
+
+    assert reason.startswith("DP3 failed the check for the channel step options")
+    assert reason.endswith("- msin.chanstep")
+    assert "line 0" not in reason
+
+
+def test_dp3_channel_step_probe_reports_a_dp3_that_does_not_finish():
+    def runner(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    assert "did not finish the check" in probe_dp3_channel_step("obs.ms", runner=runner)
+
+
+def test_dp3_channel_step_probe_reports_a_missing_dp3():
+    def runner(command, **kwargs):
+        raise FileNotFoundError("No such file or directory: 'DP3'")
+
+    assert "DP3 could not be run" in probe_dp3_channel_step("obs.ms", runner=runner)
