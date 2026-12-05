@@ -23,8 +23,8 @@ from lsmtool.operations_lib import make_wcs
 from shapely.geometry import MultiPolygon, Point, Polygon
 
 from rapthor.lib import miscellaneous as misc
-from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA
-from rapthor.lib.observation import Observation
+from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA, calibration_channel_step
+from rapthor.lib.observation import Observation, common_channel_step
 from rapthor.lib.sector import Sector
 from rapthor.lib.strategy import default_calibration_strategy
 
@@ -179,6 +179,10 @@ class Field(object):
             "correct_time_frequency_smearing"
         ]
         self.cycle_number = 1
+        # The channel step of the data chosen for the current cycle: its
+        # direction-dependent solves and imaging use one of every channel_step
+        # channels (set by the pipeline when it chooses the data)
+        self.channel_step = 1
         self.apply_amplitudes = False
         self.di_apply_amplitudes = False
         self.generate_screens = False
@@ -495,6 +499,28 @@ class Field(object):
                 solution_intervals,
                 applied_solution_spacings=applied_solution_spacings,
             )
+
+        # Only the DD solves are thinned, so only their intervals limit the channel step
+        channel_step = calibration_channel_step(
+            self.channel_step,
+            generate_screens=self.generate_screens,
+            use_image_based_predict=self.use_image_based_predict,
+            use_wsclean_predict=self.use_wsclean_predict,
+        )
+        if channel_step > 1:
+            dd_solution_intervals = {
+                CALIBRATION_SOLVE_METADATA[solve].solution_interval_family
+                for solve in strategy.get("dd", [])
+            }
+            channel_step = common_channel_step(
+                channel_step,
+                [
+                    obs.get_calibration_channel_step_multiple(dd_solution_intervals)
+                    for obs in self.observations
+                ],
+            )
+        for obs in self.observations:
+            obs.set_calibration_channel_step(channel_step)
         # Each observation is calibrated as one time chunk
         self.ntimechunks = len(self.observations)
 
