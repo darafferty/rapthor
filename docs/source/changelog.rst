@@ -87,9 +87,8 @@ This release includes the following changes:
       :term:`solveralgorithm` is kept.
     - The full-Jones solutions supplied through
       :term:`input_fulljones_h5parm` are now also applied before imaging when
-      the calibration strategy has no ``full_jones`` solve, in the same order as
-      before the direction-dependent solves: after any direction-independent
-      solutions and before the direction-dependent ones. Earlier versions left
+      the calibration strategy has no ``full_jones`` solve, before any other
+      solutions, as before the calibration solves. Earlier versions left
       them out of the imaging, including in runs that only image. A run that
       only images can now be given just :term:`input_fulljones_h5parm`, without
       :term:`input_h5parm` (unless :term:`dde_mode` is ``hybrid``). The image
@@ -105,6 +104,13 @@ This release includes the following changes:
       direction-dependent solves first. Earlier versions applied them last
       in that case, which gives wrong corrections when slow-gain solutions
       are applied, as these do not commute with full-Jones solutions.
+    - The full-Jones solutions supplied through
+      :term:`input_fulljones_h5parm` are now also applied to the data before
+      the direction-independent solves, and before the direction-independent
+      solutions when these are applied before the direction-dependent solves.
+      Earlier versions did the direction-independent solves on data not
+      corrected by them, so their gains could absorb part of the full-Jones
+      solutions, which were then removed a second time.
 
 
 Version 3.0 (unreleased)

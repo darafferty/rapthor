@@ -2103,6 +2103,31 @@ def test_calibrate_payload_from_inputs_builds_dd_preapply_payload(tmp_path):
     assert payload["normalize_h5parm"] == "/solutions/normalize_solutions.h5"
 
 
+def _di_slow_preapply_input_parms():
+    """DI slow-gain solve on data corrected by a supplied full-Jones file."""
+    input_parms = _di_slow_input_parms()
+    input_parms.update(
+        {
+            "dp3_steps": "[applycal,solve1,null]",
+            "applycal_steps": "[fulljones]",
+            "fulljones_h5parm": file_record("/solutions/fulljones_solutions.h5"),
+        }
+    )
+    return _add_explicit_solve_metadata(input_parms)
+
+
+def test_calibrate_commands_preapply_fulljones_before_di_solve(tmp_path):
+    payload = calibrate_payload_from_inputs("di", _di_slow_preapply_input_parms(), tmp_path)
+
+    command = build_calibrate_chunk_command(payload, payload["chunks"][0])
+
+    assert payload["calibration_kind"] == "di_slow"
+    assert "steps=[applycal,solve1,null]" in command
+    assert "applycal.steps=[fulljones]" in command
+    assert "applycal.fulljones.parmdb=/solutions/fulljones_solutions.h5" in command
+    assert "null.type=null" in command
+
+
 def _dd_with_slow_preapply_input_parms():
     """Default fast/medium/slow/medium chain with DI pre-application and normalization."""
     input_parms = _dd_with_slow_input_parms()
@@ -2385,6 +2410,22 @@ def test_calibrate_payload_from_inputs_builds_dd_screen_slow_payload(tmp_path):
                 "applycal_steps": "[fulljones]",
             },
             "DD pre-application requires fulljones_h5parm",
+        ),
+        (
+            "di",
+            _di_slow_input_parms,
+            {
+                "dp3_steps": "[applycal,solve1,null]",
+                "applycal_steps": "[fastphase]",
+                "applycal_h5parm": file_record("/solutions/di_solutions.h5"),
+            },
+            "Unsupported DI pre-apply step",
+        ),
+        (
+            "di",
+            _di_slow_input_parms,
+            {"dp3_steps": "[applycal,solve1,null]", "applycal_steps": "[fulljones]"},
+            "DI pre-application requires fulljones_h5parm",
         ),
         (
             "di",
@@ -3882,7 +3923,7 @@ def test_calibrate_dd_preapply_operation_run_uses_prefect_flow(
     commands = _command_tokens(fake_calibrate_shell_operation_cls)
     assert _command_names(commands) == _calibration_command_names_after_collect_split(1, 1)
     assert "steps=[applycal,solve1,solve2,null]" in commands[0]
-    assert "applycal.steps=[fastphase,slowgain,fulljones,normalization]" in commands[0]
+    assert "applycal.steps=[fulljones,fastphase,slowgain,normalization]" in commands[0]
     assert f"applycal.parmdb={di_h5parm}" in commands[0]
     assert f"applycal.fulljones.parmdb={fulljones_h5parm}" in commands[0]
     assert f"applycal.normalization.parmdb={normalize_h5parm}" in commands[0]

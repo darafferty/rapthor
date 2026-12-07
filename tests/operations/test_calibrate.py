@@ -1135,9 +1135,9 @@ class TestCalibrate:
     @pytest.mark.parametrize(
         "strategy, apply_amplitudes, expected_steps",
         [
-            (None, True, ["fastphase", "slowgain", "fulljones", "normalization"]),
-            ({"di": ["fast_phase"]}, True, ["fastphase", "fulljones", "normalization"]),
-            (None, False, ["fastphase", "fulljones", "normalization"]),
+            (None, True, ["fulljones", "fastphase", "slowgain", "normalization"]),
+            ({"di": ["fast_phase"]}, True, ["fulljones", "fastphase", "normalization"]),
+            (None, False, ["fulljones", "fastphase", "normalization"]),
         ],
     )
     def test_build_calibration_preapply_steps(self, strategy, apply_amplitudes, expected_steps):
@@ -1149,6 +1149,32 @@ class TestCalibrate:
                 apply_amplitudes=apply_amplitudes,
                 apply_normalizations=True,
                 calibration_strategy=strategy,
+            )
+            == expected_steps
+        )
+
+    @pytest.mark.parametrize(
+        "di_solves, expected_steps",
+        [
+            (["slow_gains"], ["fulljones"]),
+            (["fast_phase", "medium_phase"], ["fulljones"]),
+            (["full_jones"], []),
+        ],
+        ids=["slow-gains", "phases", "full-jones-solve"],
+    )
+    def test_build_calibration_preapply_steps_for_di_solves(self, di_solves, expected_steps):
+        """A DI solve is done on data corrected by the full-Jones solutions.
+
+        A full_jones solve is not: it replaces them.
+        """
+        assert (
+            build_calibration_preapply_steps(
+                "di",
+                has_di_h5parm=False,
+                has_fulljones_h5parm=True,
+                apply_amplitudes=False,
+                apply_normalizations=False,
+                calibration_strategy={"di": di_solves},
             )
             == expected_steps
         )
@@ -1765,9 +1791,43 @@ class TestCalibrate:
         calibrate.set_input_parameters()
 
         assert parse_dp3(calibrate.input_parms["dp3_steps"])[0] == "applycal"
-        assert calibrate.input_parms["applycal_steps"] == "[fastphase,slowgain,fulljones]"
+        assert calibrate.input_parms["applycal_steps"] == "[fulljones,fastphase,slowgain]"
         assert calibrate.input_parms["applycal_h5parm"]["path"] == str(di_h5parm)
         assert calibrate.input_parms["fulljones_h5parm"]["path"] == str(fulljones_h5parm)
+
+    @pytest.mark.parametrize(
+        "di_solves, preapplied",
+        [(["slow_gains"], True), (["full_jones"], False)],
+        ids=["slow-gains", "full-jones-solve"],
+    )
+    def test_set_input_parameters_di_preapplies_supplied_fulljones(
+        self, calibrate_field, tmp_path, di_solves, preapplied
+    ):
+        """A DI solve is done on data corrected by a supplied full-Jones file.
+
+        Otherwise its gains absorb part of the full-Jones solutions, which the
+        imaging then removes a second time. A full_jones solve replaces the file.
+        """
+        fulljones_h5parm = tmp_path / "fulljones-solutions.h5"
+        fulljones_h5parm.touch()
+        calibrate_field.parset["input_fulljones_h5parm"] = str(fulljones_h5parm)
+        calibrate_field.fulljones_h5parm_filename = str(fulljones_h5parm)
+        calibrate_field.calibration_strategy = {"di": di_solves}
+        calibrate_field._calibration_strategy_defaulted = False
+
+        calibrate = Calibrate("di", field=calibrate_field, index=1)
+        calibrate.set_input_parameters()
+
+        steps = parse_dp3(calibrate.input_parms["dp3_steps"])
+        if preapplied:
+            assert steps == ["applycal", "solve1", "null"]
+            assert calibrate.input_parms["applycal_steps"] == "[fulljones]"
+            assert calibrate.input_parms["fulljones_h5parm"]["path"] == str(fulljones_h5parm)
+        else:
+            assert steps == ["solve1"]
+            assert calibrate.input_parms["applycal_steps"] is None
+            assert calibrate.input_parms["fulljones_h5parm"] is None
+        assert calibrate.input_parms["applycal_h5parm"] is None
 
     def test_set_input_parameters_dd_preapplies_supplied_fulljones_from_earlier_run(
         self, calibrate_field, tmp_path

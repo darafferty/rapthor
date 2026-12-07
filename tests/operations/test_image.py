@@ -1045,14 +1045,14 @@ class TestImage:
                 False,
                 True,
                 True,
-                "[slowgain,fulljones,normalization]",
+                "[fulljones,slowgain,normalization]",
             ),
             (
                 {"di": ["slow_gains", "full_jones"]},
                 False,
                 False,
                 True,
-                "[slowgain,fulljones]",
+                "[fulljones,slowgain]",
             ),
             # Edge case: slow_gains in strategy but no amplitude solutions present
             # (e.g. the slow-gain solve failed). slowgain must be omitted to prevent
@@ -1183,7 +1183,7 @@ class TestImage:
                 None,
                 "di-solutions.h5",
                 False,
-                ["slowgain", "fulljones", "normalization"],
+                ["fulljones", "slowgain", "normalization"],
             ),
             (
                 {"dd": ["fast_phase", "slow_gains"]},
@@ -1200,15 +1200,15 @@ class TestImage:
                 ["fulljones", "fastphase", "slowgain", "normalization"],
             ),
         ],
-        ids=["before-dd-steps", "after-di-steps", "facets", "with-full-jones-solve"],
+        ids=["before-dd-steps", "before-di-steps", "facets", "with-full-jones-solve"],
     )
     def test_build_image_applycal_steps_places_supplied_fulljones(
         self, calibration_strategy, dd_h5parm, di_h5parm, use_facets, expected_steps
     ):
-        """A supplied full-Jones file goes where calibration pre-applies it.
+        """A supplied full-Jones file is applied first, as calibration pre-applies it.
 
-        Calibration pre-applies it after the DI solutions and solves the DD ones on
-        the result. A full_jones solve in the strategy does not move the step.
+        Calibration removes it from the data before the DI and DD solves. A
+        full_jones solve in the strategy does not move the step.
         """
         steps, selected_h5parm = build_image_applycal_steps(
             calibration_strategy,

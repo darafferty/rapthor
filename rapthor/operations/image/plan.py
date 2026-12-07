@@ -238,8 +238,8 @@ def build_image_applycal_steps(
     share.
 
     A full-Jones h5parm, from a ``full_jones`` solve or supplied
-    (``apply_supplied_fulljones``), is applied after any DI steps and before
-    any DD steps, whatever the order of the strategy.
+    (``apply_supplied_fulljones``), is applied first, whatever the order of the
+    strategy.
     """
     if apply_none:
         return [], None
@@ -258,7 +258,6 @@ def build_image_applycal_steps(
     )
 
     steps = []
-    first_dd_step = None
     selected_applycal_h5parm = None
     apply_fulljones = apply_supplied_fulljones
     for mode, solves in strategy.items():
@@ -289,20 +288,15 @@ def build_image_applycal_steps(
             if candidate_h5parm == selected_applycal_h5parm:
                 step = SOLVE_TYPE_TO_APPLYCAL_STEP[solve]
                 if step not in steps:
-                    if mode == "dd" and first_dd_step is None:
-                        first_dd_step = len(steps)
                     steps.append(step)
 
     if apply_fulljones:
-        # The full-Jones solutions sit outside the DD solutions: the DD solves
-        # pre-apply them, and a full_jones solve done after the DD solves fits
-        # them against a model corrupted by the DD solutions. They must
-        # therefore be removed first, as full-Jones and diagonal gains do not
-        # commute
-        steps.insert(
-            len(steps) if first_dd_step is None else first_dd_step,
-            SOLVE_TYPE_TO_APPLYCAL_STEP["full_jones"],
-        )
+        # The full-Jones solutions sit outside the other solutions: the DI and
+        # DD solves pre-apply them, and a full_jones solve done after the DD
+        # solves fits them against a model corrupted by the DD solutions. They
+        # must therefore be removed first, as full-Jones and diagonal gains do
+        # not commute
+        steps.insert(0, SOLVE_TYPE_TO_APPLYCAL_STEP["full_jones"])
 
     if apply_normalizations:
         steps.append("normalization")
