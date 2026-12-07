@@ -79,7 +79,12 @@ class Field(object):
         self.working_dir = self.parset["dir_working"]
         self.ms_filenames = self.parset["mss"]
         self.numMS = len(self.ms_filenames)
-        self.data_colname = self.parset["data_colname"]
+        # The column of the input data, that of the data the observations point at, and
+        # that of the data imaged after a prediction (the DD predict writes the data it
+        # peels or subtracts to DATA)
+        self.input_data_colname = self.parset["data_colname"]
+        self.data_colname = self.input_data_colname
+        self.imaging_data_colname = self.input_data_colname
         self.use_image_based_predict = self.parset["calibration_specific"][
             "use_image_based_predict"
         ]
@@ -241,6 +246,19 @@ class Field(object):
         for ms_filename in self.ms_filenames:
             self.full_observations.append(Observation(ms_filename))
         self.observations = self.full_observations[:]  # make copy so we don't alter originals
+
+        # Calibration, prediction and imaging read the input data from this column, so
+        # check it before any of them runs
+        missing_column = [
+            obs.ms_filename
+            for obs in self.full_observations
+            if self.input_data_colname not in obs.column_names
+        ]
+        if missing_column:
+            raise ValueError(
+                f"The data column {self.input_data_colname} (set by data_colname) is "
+                f"missing from MS file(s): {', '.join(missing_column)}"
+            )
 
         # Define a reference observation for the comparisons below
         obs0 = self.full_observations[0]
@@ -418,6 +436,8 @@ class Field(object):
         # Predict points them at the peeled data) and unchunked observations
         # would otherwise be the original objects
         self.observations = [obs.copy() for obs in new_observations]
+        # The new observations read the input data, not data written by earlier operations
+        self.data_colname = self.input_data_colname
 
         # Update the copies stored in the imaging sectors (including the full-field
         # sector, used to make the initial sky model). The copies in other (non-

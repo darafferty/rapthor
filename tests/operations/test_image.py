@@ -307,6 +307,28 @@ class TestImage:
             == field.imaging_sectors[0].observations[0].ms_filename
         )
 
+    @pytest.mark.parametrize(
+        "do_predict, expected_colname", [(True, "DATA"), (False, "CORRECTED_DATA")]
+    )
+    def test_set_input_parameters_reads_the_column_of_the_imaged_data(
+        self, field, do_predict, expected_colname
+    ):
+        """With a prediction, imaging reads the data the prediction chose for it (here
+        subtracted data, in DATA), and otherwise the observations' data."""
+        _prepare_field_for_image(field)
+        field.data_colname = "CORRECTED_DATA"
+        field.imaging_data_colname = "DATA"
+        field.do_predict = do_predict
+        for sector in field.imaging_sectors:
+            for obs in sector.observations:
+                obs.ms_imaging_filename = f"{obs.ms_filename}.subtracted"
+
+        image = Image(field=field, index=1)
+        image.set_parset_parameters()
+        image.set_input_parameters()
+
+        assert image.input_parms["data_colname"] == expected_colname
+
     def test_finalize(self, image):
         image.run()
         image.finalize()

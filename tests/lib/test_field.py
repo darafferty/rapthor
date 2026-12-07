@@ -35,6 +35,27 @@ def calibration_strategy_field():
     return field
 
 
+@pytest.fixture
+def corrected_data_ms(test_ms, tmp_path):
+    """A copy of the test MS with a CORRECTED_DATA column, which the test MS lacks."""
+    target_ms = tmp_path / "corrected_data.ms"
+    shutil.copytree(test_ms, target_ms)
+    with pt.table(str(target_ms), readonly=False, ack=False) as table:
+        table.addcols(pt.makecoldesc("CORRECTED_DATA", table.getcoldesc("DATA")))
+        table.putcol("CORRECTED_DATA", table.getcol("DATA"))
+    return target_ms
+
+
+@pytest.fixture
+def corrected_data_parset(parset_for_field_test, corrected_data_ms):
+    """A parset that reads the input data from CORRECTED_DATA in corrected_data_ms."""
+    return {
+        **parset_for_field_test,
+        "data_colname": "CORRECTED_DATA",
+        "mss": [str(corrected_data_ms)],
+    }
+
+
 def test_scan_observations(field):
     assert field.fwhm_ra_deg == 4.500843683229519
 
@@ -76,6 +97,22 @@ def _station_names(ms_file):
 def _set_station_names(ms_file, names):
     with pt.table(f"{ms_file}::ANTENNA", readonly=False, ack=False) as table:
         table.putcol("NAME", names)
+
+
+def test_scan_observations_rejects_a_missing_data_column(
+    corrected_data_parset, corrected_data_ms, test_ms
+):
+    with pytest.raises(ValueError, match=r"CORRECTED_DATA.*test\.ms") as error:
+        _field_for(corrected_data_parset, corrected_data_ms, test_ms)
+
+    # Only the MS without the column is listed
+    assert corrected_data_ms.name not in str(error.value)
+
+
+def test_scan_observations_accepts_a_data_column_in_every_ms(corrected_data_parset):
+    field = Field(corrected_data_parset, minimal=True)
+
+    assert field.input_data_colname == "CORRECTED_DATA"
 
 
 def test_scan_observations_with_the_same_stations(parset_for_field_test, test_ms, tmp_path):
@@ -477,19 +514,26 @@ def _finish_cycle(field, cycle, tmp_path):
         sector.image_skymodel_file_apparent_sky = None
 
 
-@pytest.mark.parametrize("peel_outliers", [True, False], ids=["peeled", "not-peeled"])
+@pytest.mark.parametrize(
+    "peel_outliers, nsectors",
+    [(True, 1), (False, 1), (False, 2)],
+    ids=["peeled", "not-peeled", "not-peeled-two-sectors"],
+)
 def test_final_passes_peel_outliers_once_from_the_input_data(
-    parset_for_field_test, tmp_path, peel_outliers
+    corrected_data_parset, tmp_path, peel_outliers, nsectors
 ):
     """The final pass peels the input data again; its repeat reuses the peeled data.
 
-    The full data of a single node are used, so observations are not chunked.
+    The full data of a single node are used, so observations are not chunked. The
+    input data are read from the column set in the parset, and the peeled data from
+    DATA, in calibration and imaging.
     """
-    parset = parset_for_field_test
+    parset = corrected_data_parset
     parset["cluster_specific"]["max_nodes"] = 1
     # A small imaging sector leaves sources of the input sky model outside it
     parset["imaging_specific"]["grid_width_ra_deg"] = 1.5
     parset["imaging_specific"]["grid_width_dec_deg"] = 1.5
+    parset["imaging_specific"]["grid_nsectors_ra"] = nsectors
     field = Field(parset)
     input_ms = [obs.ms_filename for obs in field.full_observations]
     step = _cycle_step(peel_outliers)
@@ -503,25 +547,38 @@ def test_final_passes_peel_outliers_once_from_the_input_data(
         passes.append(
             {
                 "calibrated_ms": [obs.ms_filename for obs in field.observations],
+                "data_colname": field.data_colname,
                 "peels_outliers": bool(field.outlier_sectors and field.peel_outliers),
                 "calibration_sources": len(calibration_skymodel),
             }
         )
         _finish_cycle(field, cycle, tmp_path)
+        # As Image chooses its data: those chosen by a prediction, or the observations'
+        passes[-1]["imaging_data_colname"] = (
+            field.imaging_data_colname if field.do_predict else field.data_colname
+        )
 
     assert [obs.ms_filename for obs in field.full_observations] == input_ms
     selfcal, final_pass, repeat = passes
     assert selfcal["calibrated_ms"] == input_ms
     assert final_pass["calibrated_ms"] == input_ms
+    assert selfcal["data_colname"] == final_pass["data_colname"] == "CORRECTED_DATA"
     if peel_outliers:
+        assert repeat["data_colname"] == "DATA"
         assert [entry["peels_outliers"] for entry in passes] == [True, True, False]
         predict_dir = Path(field.working_dir, "pipelines", "predict_2")
         assert all(Path(ms).parent == predict_dir for ms in repeat["calibrated_ms"])
         # The repeat calibrates only the imaged sources, as the outliers are gone
         assert repeat["calibration_sources"] < final_pass["calibration_sources"]
+        assert [entry["imaging_data_colname"] for entry in passes] == ["DATA"] * 3
     else:
         assert [entry["peels_outliers"] for entry in passes] == [False, False, False]
         assert repeat["calibrated_ms"] == input_ms
+        # Calibration reads the input data, also after a prediction. With two
+        # imaging sectors, imaging reads the data with the other sector subtracted
+        assert repeat["data_colname"] == "CORRECTED_DATA"
+        imaging_colname = "DATA" if nsectors > 1 else "CORRECTED_DATA"
+        assert [entry["imaging_data_colname"] for entry in passes] == [imaging_colname] * 3
 
 
 def test_update_skymodels_allows_target_number_without_target_flux(parset_for_field_test):

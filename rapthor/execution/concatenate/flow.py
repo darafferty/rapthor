@@ -104,13 +104,15 @@ def run_concatenate_epoch(
     """
     config = execution_config or ExecutionConfig(task_runner="sync")
     output_path = epoch["output_path"]
-    # A stopped attempt may have left a partial output, which is replaced
+    # A stopped attempt may have left a partial output, which is replaced. The
+    # operation sends a single MS of an epoch only when its data must be converted
     command = select_concatenation_command(
         epoch["input_filenames"],
         partial_product_path(output_path),
         data_colname,
         overwrite=True,
         use_array_beam=use_array_beam,
+        copy_single=False,
     )
     return make_product(
         output_path,

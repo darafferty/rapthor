@@ -379,6 +379,7 @@ class TestPredict:
         field.observations = [observation]
         field.sectors = [sector]
         field.predict_sectors = [sector]
+        field.data_colname = "CORRECTED_DATA"
 
         # Align the sector's copied observation with the field observation
         # so finalize() can match them by name/starttime
@@ -397,6 +398,11 @@ class TestPredict:
         predict = Predict(mode=mode, field=predict_field, index=1)
         predict.finalize()
 
+        # The observations read DATA only once they point at the peeled data
+        if mode == "dd" and peel_outliers:
+            assert field.data_colname == "DATA"
+        else:
+            assert field.data_colname == "CORRECTED_DATA"
         if mode == "dd":
             assert len(field.sectors) == expected_sectors
             if expect_outlier_removed:
@@ -493,6 +499,7 @@ class TestPredict:
         expect_subtracted,
     ):
         field = predict_field
+        field.data_colname = "CORRECTED_DATA"
         field.reweight = reweight
         field.peel_outliers = peel_outliers
         field.peel_bright_sources = peel_bright
@@ -516,6 +523,9 @@ class TestPredict:
                 assert obs.ms_imaging_filename.endswith(subtracted_name)
             else:
                 assert obs.ms_imaging_filename == obs.ms_filename
+        # The subtracted data are written to DATA; otherwise imaging reads the data
+        # that the observations read
+        assert field.imaging_data_colname == ("DATA" if expect_subtracted else "CORRECTED_DATA")
 
     @pytest.mark.parametrize("n_sectors", [1, 2])
     def test_collect_sector_parameters(self, predict_field, sector, n_sectors):

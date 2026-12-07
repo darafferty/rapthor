@@ -93,6 +93,7 @@ class Observation(object):
         """
         # Get time info
         with pt.table(self.ms_filename, ack=False) as tab:
+            self.column_names = tab.colnames()
             if self.starttime is None:
                 self.starttime = np.min(tab.getcol("TIME"))
             else:

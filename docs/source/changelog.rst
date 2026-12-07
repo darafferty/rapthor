@@ -50,6 +50,22 @@ This release includes the following changes:
       first cycle, so the outlier sources were left out of the model. The
       model images also keep a pixel beyond the farthest source, which could
       otherwise be left out, also in the first cycle.
+    - Calibration, prediction and imaging now always read the input data from
+      the column set by :term:`data_colname`, and read ``DATA`` only from the
+      data that Rapthor wrote. Earlier versions read the ``DATA`` column of the
+      input data after a direction-dependent prediction in the final cycles,
+      and in later selfcal cycles when the outliers were not peeled but the
+      prediction was needed for two or more imaging sectors, reweighting or
+      peeling of bright sources. The full-Jones calibration read the ``DATA``
+      column of the input data whenever the outliers were not peeled. Rapthor
+      now also checks at the start that every input MS file has this column.
+    - When the frequency bands of one epoch are concatenated and another epoch
+      is a single MS file, that file is now also written by the Concatenate
+      operation if the data are read from a column other than ``DATA`` or the
+      full beam is used (see :term:`use_array_beam`). Earlier versions read its
+      ``DATA`` column instead of :term:`data_colname`, and did not undo the
+      array beam in it as in the concatenated data. A run whose concatenation
+      an earlier version finished keeps its files.
 
 
 Version 3.0 (unreleased)
