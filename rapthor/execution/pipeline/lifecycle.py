@@ -145,13 +145,16 @@ def _peeled_ranges(field):
     joined in time into one beside them, from which the new chunks are cut. A range in
     one Measurement Set (a single chunk, or one joined in an earlier cycle) is used as
     it is.
+
+    The chunks are grouped by the times they were planned with, as the scan of a chunk
+    moves its times to those of its first and last samples, which can be missing.
     """
     ranges = []
-    for obs in sorted(field.observations, key=lambda obs: (obs.full_ms_filename, obs.starttime)):
+    for obs in sorted(field.observations, key=lambda obs: (obs.full_ms_filename, _planned(obs))):
         if (
             ranges
             and obs.full_ms_filename == ranges[-1][-1].full_ms_filename
-            and abs(obs.starttime - ranges[-1][-1].endtime - obs.timepersample)
+            and abs(_planned(obs)[0] - _planned(ranges[-1][-1])[1] - obs.timepersample)
             < obs.timepersample / 2
         ):
             ranges[-1].append(obs)
@@ -187,11 +190,19 @@ def _peeled_ranges(field):
             (
                 chunks[0].full_ms_filename,
                 ms_filename,
-                chunks[0].starttime - margin,
-                chunks[-1].endtime + margin,
+                _planned(chunks[0])[0] - margin,
+                _planned(chunks[-1])[1] + margin,
             )
         )
     return peeled_ranges
+
+
+def _planned(obs):
+    """Return the start and end time with which a chunk was planned (see Observation.chunk)."""
+    if obs.planned_times is None:
+        return obs.starttime, obs.endtime
+    _, starttime, endtime = obs.planned_times
+    return starttime, endtime
 
 
 def _chunk_of_ranges(ranges, obs, times):
