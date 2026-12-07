@@ -287,6 +287,10 @@ The order of the "dd" and "di" keys sets which of the two is done first:
 The solutions are then used in the imaging of the same cycle as follows:
 
 - Direction-independent solutions (including full-Jones solutions) are applied to the visibilities before imaging.
+  Full-Jones solutions are always applied after any other direction-independent solutions and before the
+  direction-dependent ones, whatever the order of the "dd" and "di" keys: the direction-dependent solves are
+  done on data corrected by them, and a full-Jones solve done after the direction-dependent solves is done
+  against a model that includes the direction-dependent solutions.
 - Direction-dependent solutions are applied by WSClean during imaging, facet by facet. If :term:`dde_method` = ``single``, the solutions of the direction closest to the center of each sector are applied to the visibilities before imaging instead.
 
 The solutions found in one cycle are not applied to the data in later cycles in which calibration is done again. They are used only as the starting values for the same solves in the next cycle, which speeds up the convergence of the solver.

@@ -96,6 +96,12 @@ This release includes the following changes:
       file is now also applied when it is stored in the solutions directory of
       an earlier run, such as ``solutions/calibrate_di_3``: earlier versions took
       it for a product of that cycle of the current run and skipped it.
+    - When the direction-dependent solutions are applied before imaging
+      (:term:`dde_method` = ``single``), the full-Jones solutions are now
+      applied before them also when the calibration strategy does the
+      direction-dependent solves first. Earlier versions applied them last
+      in that case, which gives wrong corrections when slow-gain solutions
+      are applied, as these do not commute with full-Jones solutions.
 
 
 Version 3.0 (unreleased)

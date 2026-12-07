@@ -237,10 +237,9 @@ def build_image_applycal_steps(
     ordered DP3 step names and which non-full-Jones h5parm the selected steps
     share.
 
-    A full-Jones h5parm from a ``full_jones`` solve is applied where that solve
-    stands in the strategy. A supplied one (``apply_supplied_fulljones``) is
-    not a solve of the strategy, so it is applied where calibration pre-applies
-    it: after any DI steps and before any DD steps.
+    A full-Jones h5parm, from a ``full_jones`` solve or supplied
+    (``apply_supplied_fulljones``), is applied after any DI steps and before
+    any DD steps, whatever the order of the strategy.
     """
     if apply_none:
         return [], None
@@ -261,13 +260,13 @@ def build_image_applycal_steps(
     steps = []
     first_dd_step = None
     selected_applycal_h5parm = None
+    apply_fulljones = apply_supplied_fulljones
     for mode, solves in strategy.items():
         for solve in solves:
             if solve not in SOLVE_TYPE_TO_APPLYCAL_STEP:
                 continue
             if solve == "full_jones":
-                if has_fulljones_h5parm:
-                    steps.append(SOLVE_TYPE_TO_APPLYCAL_STEP[solve])
+                apply_fulljones = apply_fulljones or has_fulljones_h5parm
                 continue
 
             candidate_h5parm = dd_h5parm if mode == "dd" else di_h5parm
@@ -294,12 +293,16 @@ def build_image_applycal_steps(
                         first_dd_step = len(steps)
                     steps.append(step)
 
-    fulljones_step = SOLVE_TYPE_TO_APPLYCAL_STEP["full_jones"]
-    if apply_supplied_fulljones and fulljones_step not in steps:
-        # Calibration applies a supplied full-Jones file after the DI solutions
-        # and solves the DD solutions on the result, so it must come between
-        # them: full-Jones and diagonal gains do not commute
-        steps.insert(len(steps) if first_dd_step is None else first_dd_step, fulljones_step)
+    if apply_fulljones:
+        # The full-Jones solutions sit outside the DD solutions: the DD solves
+        # pre-apply them, and a full_jones solve done after the DD solves fits
+        # them against a model corrupted by the DD solutions. They must
+        # therefore be removed first, as full-Jones and diagonal gains do not
+        # commute
+        steps.insert(
+            len(steps) if first_dd_step is None else first_dd_step,
+            SOLVE_TYPE_TO_APPLYCAL_STEP["full_jones"],
+        )
 
     if apply_normalizations:
         steps.append("normalization")

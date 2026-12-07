@@ -909,7 +909,7 @@ class TestImage:
                 False,
                 False,
                 False,
-                "[fastphase,fulljones]",
+                "[fulljones,fastphase]",
             ),
             (
                 {"dd": ["fast_phase", "medium_phase"]},
@@ -930,7 +930,7 @@ class TestImage:
                 False,
                 True,
                 True,
-                "[fastphase,slowgain,fulljones,normalization]",
+                "[fulljones,fastphase,slowgain,normalization]",
             ),
             (
                 {},
@@ -965,7 +965,7 @@ class TestImage:
                 False,
                 True,
                 True,
-                "[slowgain,fastphase,fulljones,normalization]",
+                "[fulljones,slowgain,fastphase,normalization]",
             ),
             (
                 {"di": ["full_jones"], "dd": ["fast_phase", "slow_gains"]},
@@ -994,7 +994,7 @@ class TestImage:
                 False,
                 False,
                 True,
-                "[fastphase,slowgain,fulljones]",
+                "[fulljones,fastphase,slowgain]",
             ),
             (
                 {"di": ["full_jones"], "dd": ["fast_phase", "slow_gains"]},
@@ -1197,10 +1197,10 @@ class TestImage:
                 "dd-solutions.h5",
                 None,
                 False,
-                ["fastphase", "slowgain", "fulljones", "normalization"],
+                ["fulljones", "fastphase", "slowgain", "normalization"],
             ),
         ],
-        ids=["before-dd-steps", "after-di-steps", "facets", "placed-by-strategy"],
+        ids=["before-dd-steps", "after-di-steps", "facets", "with-full-jones-solve"],
     )
     def test_build_image_applycal_steps_places_supplied_fulljones(
         self, calibration_strategy, dd_h5parm, di_h5parm, use_facets, expected_steps
@@ -1208,7 +1208,7 @@ class TestImage:
         """A supplied full-Jones file goes where calibration pre-applies it.
 
         Calibration pre-applies it after the DI solutions and solves the DD ones on
-        the result. A full_jones solve in the strategy places the step instead.
+        the result. A full_jones solve in the strategy does not move the step.
         """
         steps, selected_h5parm = build_image_applycal_steps(
             calibration_strategy,
