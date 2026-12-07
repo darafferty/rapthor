@@ -1141,7 +1141,6 @@ class TestCalibrate:
             (["fastphase", "fulljones", "normalization"], ["normalization"]),
         ],
     )
-
     @pytest.mark.parametrize(
         "strategy, apply_amplitudes, expected_steps",
         [
