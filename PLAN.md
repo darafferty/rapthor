@@ -1,6 +1,6 @@
 # Post-Merge Development Plan
 
-Updated: 2026-12-04.
+Updated: 2026-12-07.
 
 ## Scope and Review Baseline
 
@@ -215,13 +215,17 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 #### R04. Bound artifact publication and keep monitoring failures non-fatal
 
 - [ ] **High at production scale.**
-- **Verified:** `_run_operation()` republishes the whole `plots/` tree after
-  every operation. `publish_file_artifacts()` reads/encodes every file, sends
-  images/PDFs as data URLs and JSON as Markdown, without deduplication or an
-  error boundary. Two calls published the same unchanged image twice in a
-  probe. Metrics publication also rereads all JSONL records each time.
-- **Change / done when:** publish new/changed products once across task and
-  operation publishers, bound file/API volume, add a plot-publication switch,
+- **Partly done by `6d881452`:** each plot is published once per run unless it
+  changes, as unchanged files reuse their earlier records (keyed by path,
+  modification time and size). FITS previews are published only by the task
+  that makes the image, and solution plots and image diagnostics only from
+  `plots/` when their operation finishes.
+- **Verified:** `_run_operation()` still scans the whole `plots/` tree after
+  every operation. `publish_file_artifacts()` reads/encodes every new or
+  changed file, sends images/PDFs as data URLs and JSON as Markdown, without
+  an error boundary. Metrics publication also rereads all JSONL records each
+  time.
+- **Change / done when:** bound file/API volume, add a plot-publication switch,
   and warn without failing successful processing on publication errors. Test
   API failure and many-cycle publication counts; measure database size/time.
   Review streamed command-log volume before enabling durable history in B2.
@@ -316,13 +320,14 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 
 #### P01. Apply the full beam during WSClean prediction
 
-- [x] **Done by `822e9b30` and `79561278`.** WSClean predicts with
-  `-apply-facet-beam` and its default `preapplied` normalisation, so it always
-  applies the full beam divided by the beam recorded as applied to the data, as
-  master does; master's `wsclean_predict_beam_interval` option is ported.
-  `use_array_beam` affects DP3 only, and DP3's image-based `applybeam` now
-  follows it. DDECal applies no beam to model columns or reused models, so no
-  DP3 beam step is disabled.
+- [x] **Done by GEC-726** ("Apply the full beam to image-based models when
+  requested" and "Apply the beam to the model in WSClean prediction"). WSClean
+  predicts with `-apply-facet-beam` and its default `preapplied`
+  normalisation, so it always applies the full beam divided by the beam
+  recorded as applied to the data, as master does; master's
+  `wsclean_predict_beam_interval` option is ported. `use_array_beam` affects
+  DP3 only, and DP3's image-based `applybeam` now follows it. DDECal applies no
+  beam to model columns or reused models, so no DP3 beam step is disabled.
   `tests/execution/integration/test_calibrate_prediction_beam.py` compares the
   predictions, also for data with the element beam applied. See L02–L04.
 
@@ -615,10 +620,12 @@ fragment alone does not establish a regression in these cases.
 - [ ] **L02 — Full-beam DP3 prediction of single-MS epochs.** With
   `use_array_beam = False`, DP3 predicts the full beam and assumes that no beam
   remains applied to the data, but only `concat_freq_command` undoes the input
-  beam, for epochs with more than one MS. Single-MS epochs keep their applied
-  element beam, so the model is wrong for them. Branch
-  `gec-616-full-beam-input-beam` addresses this. WSClean prediction is not
-  affected, since it divides by the recorded applied beam.
+  beam. Since `18c40e35`, the Concatenate operation also writes a single-MS
+  epoch with it when the full beam is used, but only when another epoch has
+  more than one MS. When every epoch is a single MS, as in a run on one MS,
+  the epochs keep their applied element beam, so the model is wrong for them.
+  Branch `gec-616-full-beam-input-beam` addresses this. WSClean prediction is
+  not affected, since it divides by the recorded applied beam.
 - [ ] **L03 — Beam evaluation times differ.** WSClean evaluates the facet beam
   at the first sample of each `wsclean_predict_beam_interval`, whereas DDECal
   evaluates its beam in the middle of each 120-s `beam_interval`. For the
@@ -758,7 +765,10 @@ before using fallback numbers to justify resource/performance changes.
 Profile representative real-data runs before choosing changes. Re-measure
 `filter_skymodel` after its environment fixes, then inspect WSClean imaging,
 command resource use, I/O and task wait times. Optimize calibration plotting
-only if it remains a meaningful cost on larger runs.
+only if it remains a meaningful cost on larger runs. `logs/data.jsonl`
+(`4f596ad8`) records the time slots, duration and visibilities that each
+calibration, prediction and imaging operation processed; with the run times
+in `logs/commands.jsonl`, it gives the processing time per amount of data.
 
 Cache reference catalogs per run to avoid repeated survey queries across
 sectors and cycles. Key cached data by the query and sky coverage, reuse
