@@ -222,6 +222,12 @@ This release includes the following changes:
       whole number of 4-sample fast-phase intervals. Earlier versions split the
       data into chunks with equal numbers of samples, so the last solution
       interval of most chunks was partial.
+    - The final cycle is now done when :term:`save_image_cube` or
+      :term:`save_residual_visibilities` is set, even if the last selfcal cycle
+      used the same settings and data, as only the final cycle writes these
+      products. Earlier versions skipped it, and so did not write them, when
+      the final strategy step matched the last selfcal step and
+      :term:`final_data_fraction` equalled ``selfcal_data_fraction``.
 
 
 Version 3.0 (unreleased)
