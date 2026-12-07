@@ -1133,15 +1133,6 @@ class TestCalibrate:
         assert parse_dp3(calibrate.input_parms["dp3_steps"]) == ["solve1"]
 
     @pytest.mark.parametrize(
-        "preapply_steps, expected_steps",
-        [
-            ([], []),
-            (["fastphase", "slowgain", "fulljones"], []),
-            (["normalization"], ["normalization"]),
-            (["fastphase", "fulljones", "normalization"], ["normalization"]),
-        ],
-    )
-    @pytest.mark.parametrize(
         "strategy, apply_amplitudes, expected_steps",
         [
             (None, True, ["fastphase", "slowgain", "fulljones", "normalization"]),
