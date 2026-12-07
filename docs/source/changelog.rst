@@ -92,7 +92,10 @@ This release includes the following changes:
       solutions and before the direction-dependent ones. Earlier versions left
       them out of the imaging, including in runs that only image. A run that
       only images can now be given just :term:`input_fulljones_h5parm`, without
-      :term:`input_h5parm` (unless :term:`dde_mode` is ``hybrid``). A supplied
+      :term:`input_h5parm` (unless :term:`dde_mode` is ``hybrid``). The image
+      for the flux-scale normalization also applies them when there are no
+      scalar solutions, so the flux scale is measured on data corrected like
+      the images it normalizes. A supplied
       file is now also applied when it is stored in the solutions directory of
       an earlier run, such as ``solutions/calibrate_di_3``: earlier versions took
       it for a product of that cycle of the current run and skipped it.

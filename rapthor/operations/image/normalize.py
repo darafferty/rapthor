@@ -35,6 +35,7 @@ class ImageNormalize(Image):
             # No calibration has yet been done, so set various flags as needed
             self.use_facets = False
             self.apply_screens = False
+            self.preapply_dd_solutions = False
         if self.normalization_skymodels is None:
             self.normalization_skymodels = self.field.normalization_skymodels
             self.normalization_reference_frequencies = (
@@ -54,7 +55,11 @@ class ImageNormalize(Image):
         """
         # Set the imaging parameters that are optimal for the flux-scale
         # normalization
-        self.apply_none = self.field.h5parm_filename is None
+        # The flux scale must be measured on data corrected like the images it
+        # normalizes, which apply the full-Jones solutions also without scalar ones
+        self.apply_none = (
+            self.field.h5parm_filename is None and self._resolve_fulljones_h5parm() is None
+        )
         self.apply_normalizations = False
         self.disable_clean = False
         self.do_predict = False

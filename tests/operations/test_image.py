@@ -1853,6 +1853,33 @@ class TestImageNormalize:
         assert image_normalize.imaging_parameters["robust"] == -0.5
         assert image_normalize.imaging_parameters["taper_arcsec"] == 24.0
 
+    @pytest.mark.parametrize("supplied", [True, False], ids=["supplied", "none"])
+    def test_supplied_fulljones_is_applied_without_scalar_solutions(
+        self, field, h5parm_file, supplied
+    ):
+        """The normalization image is corrected like the images it normalizes.
+
+        Without scalar solutions, a supplied full-Jones file is still applied to the
+        later images, so the flux scale must be measured on data corrected by it.
+        """
+        _prepare_field_for_normalize_image(field)
+        field.h5parm_filename = None
+        field.dde_method = "single"
+        if supplied:
+            field.parset["input_fulljones_h5parm"] = str(h5parm_file)
+            field.fulljones_h5parm_filename = str(h5parm_file)
+
+        image_norm = _initialize_operation(ImageNormalize(field, index=1), do_predict=False)
+
+        assert image_norm.apply_none is not supplied
+        assert image_norm.preapply_dd_solutions is False
+        assert "central_patch_name" not in image_norm.input_parms
+        if supplied:
+            assert image_norm.input_parms["prepare_data_applycal_steps"] == "[fulljones]"
+            assert image_norm.input_parms["fulljones_h5parm"]["path"] == str(h5parm_file)
+        else:
+            assert image_norm.input_parms["prepare_data_applycal_steps"] is None
+
     def test_finalize(self, image_normalize):
         image_normalize.run()
         image_normalize.finalize()
