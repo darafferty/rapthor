@@ -11,6 +11,7 @@ import casacore.tables as pt
 import numpy as np
 import pytest
 
+from rapthor.execution.pipeline import lifecycle
 from rapthor.execution.pipeline.lifecycle import (
     chunk_observations,
     do_final_pass,
@@ -1666,6 +1667,44 @@ def test_rechunking_cuts_each_observation_from_its_own_peeled_data(
     assert [obs.full_ms_filename for obs in field.observations] == (
         ["first.ms"] * 3 + ["second.ms"] * 3
     )
+
+
+def test_rechunking_joins_peeled_chunks_whose_edge_sample_is_missing(
+    field, make_chunking_observation, monkeypatch
+):
+    """A 2-minute observation is peeled in two 1-minute chunks, and the sample at 60
+    seconds, the first of the second chunk, is missing, so its scan starts at 70
+    seconds. A cycle with 2-minute solves joins both chunks' peeled data, as they are
+    contiguous as planned, into one chunk."""
+    obs, _ = make_chunking_observation(12)
+    field.full_observations = [obs]
+    field.parset["cluster_specific"]["max_nodes"] = 2
+    steps = [_full_jones_step(60), _full_jones_step(120)]
+    chunk_observations(field, steps[:1], data_fraction=1.0)
+    # Stand in for the peeling of the first cycle, which points each chunk at its
+    # peeled data, and for the scans of the chunks, the second without its first sample
+    for chunk in field.observations:
+        chunk.ms_filename = f"{chunk.name}_field"
+        chunk.timepersample = obs.timepersample
+    field.observations[1].starttime = 70
+    joined = []
+    monkeypatch.setattr(
+        lifecycle, "select_concatenation_command", lambda msfiles, *args, **kwargs: msfiles
+    )
+    monkeypatch.setattr(
+        lifecycle,
+        "make_product",
+        lambda ms_filename, command, *args, **kwargs: joined.append((ms_filename, command)),
+    )
+
+    rechunk_observations(field, steps, 1)
+
+    assert joined == [
+        ("test.ms_chunk1_field_range", ["test.ms_chunk1_field", "test.ms_chunk2_field"])
+    ]
+    assert [
+        (chunk.ms_filename, chunk.starttime, chunk.endtime) for chunk in field.observations
+    ] == [("test.ms_chunk1_field_range", 0, 110)]
 
 
 @pytest.mark.parametrize(
