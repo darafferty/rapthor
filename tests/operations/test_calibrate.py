@@ -37,7 +37,6 @@ CALIBRATE_COMMON_INPUT_KEYS = {
     "parallelbaselines",
     "sagecalpredict",
     "normalize_h5parm",
-    "calibration_applycal_steps",
     "applycal_steps",
     "applycal_h5parm",
     "fulljones_h5parm",
@@ -1766,8 +1765,6 @@ class TestCalibrate:
 
         assert parse_dp3(calibrate.input_parms["dp3_steps"])[0] == "applycal"
         assert calibrate.input_parms["applycal_steps"] == "[fastphase,slowgain,fulljones]"
-        # DI corrections go to the data only; nothing is applied to the solve model.
-        assert calibrate.input_parms["calibration_applycal_steps"] is None
         assert calibrate.input_parms["applycal_h5parm"]["path"] == str(di_h5parm)
         assert calibrate.input_parms["fulljones_h5parm"]["path"] == str(fulljones_h5parm)
 
@@ -1789,7 +1786,6 @@ class TestCalibrate:
 
         assert parse_dp3(calibrate.input_parms["dp3_steps"]) == ["solve1", "solve2", "null"]
         assert calibrate.input_parms["applycal_steps"] is None
-        assert calibrate.input_parms["calibration_applycal_steps"] is None
         assert calibrate.input_parms["applycal_h5parm"] is None
         assert calibrate.input_parms["fulljones_h5parm"] is None
 
@@ -1888,7 +1884,6 @@ class TestCalibrate:
         calibrate.set_input_parameters()
 
         assert calibrate.input_parms["applycal_steps"] == "[fastphase]"
-        assert calibrate.input_parms["calibration_applycal_steps"] is None
         assert calibrate.input_parms["applycal_h5parm"]["path"] == str(di_h5parm)
         assert "mediumphase" not in parse_dp3(calibrate.input_parms["applycal_steps"])
 
@@ -1917,10 +1912,7 @@ class TestCalibrate:
 
         assert dp3[: len(expected_prefix)] == expected_prefix
         if expect_applycal:
-            assert params["calibration_applycal_steps"] == "[normalization]"
             assert params["applycal_steps"] == "[normalization]"
-        else:
-            assert params["calibration_applycal_steps"] is None
 
     @pytest.mark.parametrize(
         "diagonal_flag, expected_mode",

@@ -122,7 +122,6 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
             "applycal_h5parm": di_h5parm,
             "fulljones_h5parm": None,
             "normalize_h5parm": normalize_h5parm,
-            "calibration_applycal_steps": None if normalize_h5parm is None else "[normalization]",
         }
         chunk = {
             "msin": predicted_model_ms if msin is None else msin,

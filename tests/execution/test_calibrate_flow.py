@@ -2114,7 +2114,6 @@ def _dd_with_slow_preapply_input_parms():
         {
             "dp3_steps": "[applycal,solve1,solve2,solve3,solve4]",
             "applycal_steps": "[fastphase,normalization]",
-            "calibration_applycal_steps": "[normalization]",
             "applycal_h5parm": file_record("/solutions/di_solutions.h5"),
             "normalize_h5parm": file_record("/solutions/normalize_solutions.h5"),
         }
@@ -2137,7 +2136,6 @@ def test_calibrate_payload_from_inputs_forwards_solve_model_applycal_steps(tmp_p
     payload = calibrate_payload_from_inputs("dd", _dd_with_slow_preapply_input_parms(), tmp_path)
 
     assert payload["applycal_steps"] == "[fastphase,normalization]"
-    assert payload["calibration_applycal_steps"] == "[normalization]"
     assert payload["normalize_h5parm"] == "/solutions/normalize_solutions.h5"
 
 
@@ -2172,7 +2170,6 @@ def test_calibrate_commands_omit_solve_model_applycal_without_normalization(tmp_
 
 def test_calibrate_commands_omit_solve_model_applycal_for_external_prediction(tmp_path):
     input_parms = _dd_image_predict_preapply_input_parms()
-    input_parms["calibration_applycal_steps"] = "[normalization]"
     payload = calibrate_payload_from_inputs(
         "dd", _add_explicit_solve_metadata(input_parms), tmp_path
     )
@@ -2206,26 +2203,6 @@ def test_calibrate_payload_from_inputs_builds_dd_wsclean_predict_preapply_payloa
     assert "applycal.steps=[fastphase]" in command
     assert "applycal.parmdb=/solutions/di_solutions.h5" in command
     assert _solve_applycal_tokens(command) == []
-
-
-@pytest.mark.parametrize(
-    "overrides, message",
-    [
-        ({"calibration_applycal_steps": "[fastphase]"}, "Unsupported DDECal model applycal step"),
-        (
-            {"calibration_applycal_steps": "[normalization]", "normalize_h5parm": None},
-            "requires normalize_h5parm",
-        ),
-    ],
-)
-def test_calibrate_payload_from_inputs_rejects_invalid_solve_model_applycal(
-    tmp_path, overrides, message
-):
-    input_parms = _dd_fast_medium_input_parms()
-    input_parms.update(overrides)
-
-    with pytest.raises(ValueError, match=message):
-        calibrate_payload_from_inputs("dd", _add_explicit_solve_metadata(input_parms), tmp_path)
 
 
 def test_calibrate_payload_from_inputs_builds_dd_image_predict_payload(tmp_path):

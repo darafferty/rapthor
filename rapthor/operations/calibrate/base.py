@@ -118,14 +118,6 @@ class Calibrate(FlowOperation):
             self.solve_plan = solve_plan
             has_slow_gain_solve = self._solve_plan_has_slow_gain(solve_plan)
             applycal_inputs = self._build_applycal(field)
-            if self.use_wsclean_predict and applycal_inputs["calibration_applycal_steps"]:
-                # DP3 cannot apply corrections to model data columns, neither in
-                # the stand-alone applycal step nor inside DDECal, so the WSClean
-                # model keeps the normalized flux scale.
-                self.log.warning(
-                    "Flux-scale normalization is not applied to WSClean-predicted model "
-                    "columns; the slow-gain amplitudes will absorb the normalization"
-                )
 
             # --- DP3 pipeline steps ---
             dp3_steps = self._build_dp3_steps(
@@ -303,7 +295,6 @@ class Calibrate(FlowOperation):
                 "sagecalpredict": field.sagecalpredict,
                 "has_slow_gain_solve": has_slow_gain_solve,
                 "normalize_h5parm": None,
-                "calibration_applycal_steps": None,
                 "applycal_steps": None,
                 "applycal_h5parm": None,
                 "fulljones_h5parm": None,
@@ -707,10 +698,7 @@ class Calibrate(FlowOperation):
         visibilities.
 
         ``applycal_steps`` drives the stand-alone applycal step that corrects the
-        data. ``calibration_applycal_steps`` holds the subset that a DDECal solve
-        applies to the model it predicts (the flux-scale normalization), so that
-        the slow-gain amplitudes are solved against a model on the flux scale of
-        the data.
+        data.
         """
         di_h5parm = self._current_cycle_solution_path(
             getattr(field, "di_h5parm_filename", None),

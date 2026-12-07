@@ -90,8 +90,6 @@ class CalibratePayload(TypedDict, total=False):
     applycal_h5parm: Optional[str]
     fulljones_h5parm: Optional[str]
     normalize_h5parm: Optional[str]
-    # DDECal-internal applycal steps for the solve that predicts the model.
-    calibration_applycal_steps: Optional[str]
     image_based_predict: bool
     wsclean_predict: bool
     image_predict: Optional[CalibrateImagePredictPayload]

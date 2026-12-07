@@ -273,7 +273,6 @@ def calibrate_payload_from_inputs(
     payload.update(
         {
             "applycal_steps": input_parms.get("applycal_steps"),
-            "calibration_applycal_steps": input_parms.get("calibration_applycal_steps"),
             "applycal_h5parm": optional_file_path(
                 input_parms.get("applycal_h5parm"), "applycal_h5parm"
             ),

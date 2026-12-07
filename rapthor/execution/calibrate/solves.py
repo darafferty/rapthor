@@ -137,7 +137,6 @@ def _solve_slots_for_chunk(
     wsclean_model_columns = (
         payload.get("modeldatacolumn") if payload.get("wsclean_predict") else None
     )
-    model_applycal_steps = payload.get("calibration_applycal_steps")
     for slot in chunk["solve_slots"]:
         solve_type = str(slot["solve_type"])
         smoothnessconstraint = slot["smoothnessconstraint"]
@@ -180,12 +179,6 @@ def _solve_slots_for_chunk(
         }
         if wsclean_model_columns and int(slot["slot"]) > 1:
             slot_options["modeldatacolumns"] = str(wsclean_model_columns)
-        if model_applycal_steps and _slot_predicts_model(payload, slot_options):
-            # DDECal applies these sub-steps only to the model it predicts
-            # itself. Later solves reuse that kept model, corrections included,
-            # so the steps are attached to the predicting solve and nowhere else.
-            slot_options["applycal_steps"] = model_applycal_steps
-            slot_options["normalize_h5parm"] = payload.get("normalize_h5parm")
         solve_slots.append(slot_options)
     solve_slots[0]["correctfreqsmearing"] = payload["correctfreqsmearing"]
     solve_slots[0]["correcttimesmearing"] = payload["correcttimesmearing"]
