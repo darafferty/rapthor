@@ -343,6 +343,18 @@ class FailingShellOperation:
 
 class CalibrateObservationStub:
     channels_are_regular = True
+    numsamples = 10
+    timepersample = 1.0
+
+    def data_summary(self):
+        return {
+            "name": "obs.ms",
+            "time_slots": self.numsamples,
+            "duration_seconds": self.numsamples * self.timepersample,
+            "channels": 1,
+            "baselines": 1,
+            "visibilities": self.numsamples,
+        }
 
 
 class CalibrateFieldStub:
@@ -368,6 +380,7 @@ class CalibrateFieldStub:
             },
         }
         self.observations = [CalibrateObservationStub(), CalibrateObservationStub()]
+        self.full_observations = self.observations
         self.ntimechunks = 2
         self.use_array_beam = True
         self.calibration_diagnostics = []
@@ -3795,6 +3808,13 @@ def test_calibrate_dd_fast_medium_operation_run_uses_prefect_flow(
     assert field.calibration_diagnostics == [{"cycle_number": 1, "solution_flagged_fraction": 0.0}]
     assert field.scan_h5parms_calls == 1
     assert len(fake_calibrate_shell_operation_cls.instances) == 6
+    data_log = Path(field.parset["dir_working"]) / "logs" / "data.jsonl"
+    (data_record,) = [json.loads(line) for line in data_log.read_text().splitlines()]
+    assert (data_record["operation"], data_record["num_chunks"]) == ("calibrate_1", 2)
+
+    # A resumed run skips the operation, so it is recorded once
+    Calibrate("dd", field, index=1).run()
+    assert len(data_log.read_text().splitlines()) == 1
 
 
 def test_calibrate_dd_operation_run_passes_only_current_cycle_initial_solutions_to_dp3(

@@ -39,7 +39,7 @@ OPERATION_ORDER = (
 # and the strategy is not read, so selecting any of them resets all of them.
 CALIBRATION_OPERATIONS = {"predict_nc", "calibrate", "predict_di", "calibrate_di"}
 # Logs with one JSON record per line, each naming its operation
-OPERATION_RECORD_LOGS = ("commands.jsonl", "tasks.jsonl")
+OPERATION_RECORD_LOGS = ("commands.jsonl", "tasks.jsonl", "data.jsonl")
 MAIN_LOG = "rapthor.log"
 # The sky-model processing of a cycle runs after these operations of the first
 # cycle and before all the others of its cycle
@@ -142,7 +142,7 @@ def archive_reset_logs(logs_dir, operations, now=None):
     """
     Move the log records of reset operations to files named after the reset.
 
-    commands.jsonl and tasks.jsonl hold one record per line for the whole run,
+    commands.jsonl, tasks.jsonl and data.jsonl hold one record per line for the whole run,
     each naming its operation. The records of the reset operations are moved to,
     for example, commands.reset-20250102T030405Z.jsonl and the others stay, so
     that the logs only describe the work whose products are kept. rapthor.log has

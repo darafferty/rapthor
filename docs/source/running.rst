@@ -68,14 +68,28 @@ is in progress:
     operation and task it belongs to, its start and end times, its exit status
     and the CPU time and memory it used.
 
+``logs/data.jsonl``
+    One line for each calibration, prediction and imaging operation that was
+    run, with the amount of data it processed: the number of chunks, and the
+    time slots, duration and number of visibilities of each chunk and in total,
+    with the fraction of the observations they make up. The visibilities are
+    counted over the baselines with data in each chunk, so stations removed from
+    the data but not from its ``ANTENNA`` table are not counted. Together with
+    the run times in ``logs/commands.jsonl``, it gives the processing time per
+    amount of data, for example to compare runs on different numbers of nodes. The same
+    amount is also given in the main log at the end of each of these operations.
+
 ``logs/diagnostics.txt``
     A summary of the selfcal, calibration and image diagnostics, written when
     the run finishes.
 
 These files do not depend on the dashboards described below. They are written
 when :term:`prefect_log_commands` is set, which is the default. A resumed run
-adds to them; a reset moves the entries of the reset operations to separate
-files (see :ref:`resetting_rapthor`).
+adds to them. It also records in ``logs/data.jsonl`` any operation it skips that
+is not recorded there yet, as when a run stopped just after the operation
+finished, with the data the operation processed (saved with it), even if the
+settings of the resumed run differ. A reset moves the entries of the reset operations to separate files
+(see :ref:`resetting_rapthor`).
 
 
 Environment of commands
@@ -493,8 +507,8 @@ while using :term:`global_scratch_dir`, together with its link and recovery
 record (``.<operation>.scratch``) in ``dir_working/pipelines``. Files behind a
 link that does not point to such a workspace are left alone.
 
-The entries of the reset operations in ``logs/commands.jsonl`` and
-``logs/tasks.jsonl`` are moved to ``*.reset-<time>.jsonl`` files, named after
+The entries of the reset operations in ``logs/commands.jsonl``,
+``logs/tasks.jsonl`` and ``logs/data.jsonl`` are moved to ``*.reset-<time>.jsonl`` files, named after
 the UTC time of the reset, and ``logs/rapthor.log`` is renamed in the same way.
 The entries of the sky-model processing at the start of each cycle
 (``skymodels_X``) are normally moved together with the entries of the reset

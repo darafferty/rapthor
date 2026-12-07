@@ -98,6 +98,41 @@ class TestObservation:
         assert np.isclose(observation.high_el_starttime, observation.starttime)
         assert np.isclose(observation.high_el_endtime, observation.endtime)
 
+    def test_data_summary_counts_the_data_of_a_chunk(self, observation):
+        """A chunk holds the visibilities of its time slots, channels and baselines."""
+        timepersample = observation.timepersample
+        # The third to fifth of the six time slots
+        chunk = Observation(
+            observation.ms_filename,
+            starttime=observation.starttime + 2 * timepersample,
+            endtime=observation.endtime - timepersample,
+            name="test.ms_chunk2",
+        )
+
+        summary = chunk.data_summary()
+
+        assert summary == {
+            "name": "test.ms_chunk2",
+            "time_slots": 3,
+            "duration_seconds": pytest.approx(3 * timepersample),
+            "channels": 8,
+            "baselines": 28,
+            "visibilities": 3 * 8 * 28,
+        }
+
+    def test_data_summary_counts_only_the_baselines_with_data(self, test_ms, tmp_path):
+        """The baselines of a station removed from the data, but not from the ANTENNA
+        table, are not counted."""
+        filtered_ms = str(tmp_path / "filtered.ms")
+        with pt.table(test_ms, ack=False) as tab:
+            with tab.query("ANTENNA1 != 0 && ANTENNA2 != 0") as selection:
+                selection.copy(filtered_ms, deep=True, valuecopy=True)
+
+        summary = Observation(filtered_ms).data_summary()
+
+        assert summary["baselines"] == 21
+        assert summary["visibilities"] == 6 * 8 * 21
+
     def check_single_timechunk(self, observation, test_ms):
         """Check that the whole observation is calibrated as one time chunk."""
         params = observation.parameters

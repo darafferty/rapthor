@@ -13,16 +13,17 @@ Rapthor produces the following output inside the working directory:
 
     * ``commands.jsonl`` - a list of every DP3, WSClean, or other command that was run, with its command line, run time, and resource use.
     * ``tasks.jsonl`` - a list of every step that was run, with its run time.
+    * ``data.jsonl`` - a list of every calibration, prediction, and imaging operation that was run, with the amount of data it processed.
     * ``diagnostics.txt`` - a summary of the selfcal, calibration, and image diagnostics of the run, written when the run finishes.
 
-    When operations are reset (see :ref:`resetting_rapthor`), their entries in ``commands.jsonl`` and ``tasks.jsonl`` are moved to ``*.reset-<time>.jsonl`` files and ``rapthor.log`` is renamed in the same way.
+    When operations are reset (see :ref:`resetting_rapthor`), their entries in ``commands.jsonl``, ``tasks.jsonl``, and ``data.jsonl`` are moved to ``*.reset-<time>.jsonl`` files and ``rapthor.log`` is renamed in the same way.
 
     See :ref:`monitoring_rapthor` for details.
 
 ``pipelines/``
     Directory containing intermediate files of each operation. Once a run has finished successfully, this directory can be removed.
 
-    Each operation has its own subdirectory, which also holds the files that Rapthor uses to resume a run: ``pipeline_inputs.json`` and ``pipeline_outputs.json`` list the inputs and outputs of the operation, and ``.done`` and ``.outputs.json`` are written once the operation has finished. An operation with a ``.done`` file is skipped when the run is resumed (see :ref:`resuming_rapthor`). A product named ``.<name>.partial`` was still being made, or removed, when the run stopped.
+    Each operation has its own subdirectory, which also holds the files that Rapthor uses to resume a run: ``pipeline_inputs.json`` and ``pipeline_outputs.json`` list the inputs and outputs of the operation, and ``.done`` and ``.outputs.json`` are written once the operation has finished, with ``.data_record.json``, the amount of data that a calibration, prediction or imaging operation processed (see ``logs/data.jsonl``). An operation with a ``.done`` file is skipped when the run is resumed (see :ref:`resuming_rapthor`). A product named ``.<name>.partial`` was still being made, or removed, when the run stopped.
 
     A calibration operation writes the plots of each solve to its own subdirectory, for example ``pipelines/calibrate_1/plots/solve1_phase/``. Only the plots listed in the operation's outputs are copied to ``plots/``; a resumed run replaces the plots of an interrupted attempt.
 

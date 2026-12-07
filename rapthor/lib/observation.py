@@ -3,6 +3,7 @@ Definition of the Observation class that holds parameters for each measurement s
 """
 
 import copy
+import functools
 import logging
 import math
 import os
@@ -856,6 +857,40 @@ class Observation(object):
                 high = middle
 
         return low
+
+    @functools.cached_property
+    def num_baselines(self):
+        """
+        The number of baselines with data in the time range of the observation.
+
+        Autocorrelations are not counted. The baselines are counted in the data, as
+        stations removed from the data (by a DP3 filter step, for example) can stay
+        in the ANTENNA table.
+        """
+        query = (
+            f"SELECT DISTINCT ANTENNA1, ANTENNA2 FROM {self.ms_filename} "
+            f"WHERE ANTENNA1 != ANTENNA2 AND TIME >= {self.starttime} "
+            f"AND TIME <= {self.endtime}"
+        )
+        with pt.taql(query) as baselines:
+            return baselines.nrows()
+
+    def data_summary(self):
+        """
+        Return the amount of data in the observation, as plain values.
+
+        The visibilities are counted for each correlation, over the baselines
+        with data in the time range of the observation (without autocorrelations).
+        """
+        num_baselines = self.num_baselines
+        return {
+            "name": self.name,
+            "time_slots": int(self.numsamples),
+            "duration_seconds": float(self.numsamples * self.timepersample),
+            "channels": int(self.numchannels),
+            "baselines": num_baselines,
+            "visibilities": int(self.numsamples * self.numchannels * num_baselines),
+        }
 
     def chunk_observation(self, mintime, prefer_high_el_periods=True, max_chunks=None):
         """

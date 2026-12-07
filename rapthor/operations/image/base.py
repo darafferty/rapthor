@@ -36,6 +36,8 @@ class Image(FlowOperation):
     Operation to image a field sector
     """
 
+    records_data = True
+
     def __init__(self, field, index, name="image"):
         super().__init__(field, index=index, name=name)
 

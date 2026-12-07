@@ -63,6 +63,12 @@ class RecordingOperation(Operation):
             raise RuntimeError("finalizer failed")
         super().finalize()
 
+    def save_completed_run(self):
+        self.calls.append("save_completed_run")
+
+    def record_completed_run(self):
+        self.calls.append("record_completed_run")
+
 
 def _operation(tmp_path, **kwargs):
     return RecordingOperation(FieldStub(_operation_parset(tmp_path)), **kwargs)
@@ -153,7 +159,9 @@ def test_run_executes_workflow_stores_outputs_and_marks_done(tmp_path):
         "set_parset_parameters",
         "set_input_parameters",
         "execute_workflow",
+        "save_completed_run",
         "finalize",
+        "record_completed_run",
     ]
     assert Path(operation.done_file).is_file()
     assert Path(operation.pipeline_outputs_file) == (
@@ -204,10 +212,13 @@ def test_run_reuses_outputs_when_done(tmp_path, has_pipeline_outputs):
 
     operation.run()
 
+    # A done operation is recorded again, in case a stopped run did not record it
+    # (recording is safe to repeat)
     assert operation.calls == [
         "set_parset_parameters",
         "set_input_parameters",
         "finalize",
+        "record_completed_run",
     ]
     assert operation.outputs == persisted_outputs
     assert json.loads(Path(operation.outputs_file).read_text()) == persisted_outputs
@@ -282,6 +293,7 @@ def test_finalizer_failure_does_not_mark_operation_done_or_store_outputs(tmp_pat
         "set_parset_parameters",
         "set_input_parameters",
         "execute_workflow",
+        "save_completed_run",
         "finalize",
     ]
     assert not Path(operation.done_file).exists()
