@@ -194,12 +194,14 @@ Chunking of the data
 
     The chunks also hold whole numbers of the longest solution interval of the
     cycle, counted in samples as DP3 counts them, so that only the end of an
-    observation holds a partial longest interval. When a node would otherwise
-    be idle, a partial interval gets a chunk of its own. Shorter solution
-    intervals can still be cut at the chunk edges. Version 2 split the data
-    into chunks with equal numbers of samples, so the last solution interval
-    of most chunks was partial, with fewer samples. Solutions near the chunk
-    boundaries therefore differ from version 2 in runs on several nodes.
+    observation, or of each time range chosen with a longer interval of
+    another selfcal cycle, holds a partial longest interval. When a node
+    would otherwise be idle, a partial interval gets a chunk of its own.
+    Shorter solution intervals can still be cut at the chunk edges. Version 2
+    split the data into chunks with equal numbers of samples, so the last
+    solution interval of most chunks was partial, with fewer samples.
+    Solutions near the chunk boundaries therefore differ from version 2 in
+    runs on several nodes.
 
     Related documentation: :term:`selfcal_data_minutes` and :term:`max_nodes`.
 

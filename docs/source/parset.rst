@@ -1011,13 +1011,19 @@ for how these options are used.
         When all of an observation is used, it is split into up to this many
         balanced chunks; when only part of it is used, each of its time ranges
         is a chunk, or is split into several when there are fewer ranges than
-        nodes (see :term:`selfcal_data_minutes`). Each chunk holds a whole number of the longest calibration solution intervals of the
-        cycle (only the chunk at the end of the observation may also hold part of
-        one) and at least two samples, so cycles that solve only for phases can
-        use more chunks than cycles that also solve for slow gains. All selfcal
-        cycles use the same data, chosen with the longest solution interval of
-        any of them, and cycles that split them into the same chunks share
-        them, so that the data are not chunked again between them.
+        nodes (see :term:`selfcal_data_minutes`). Each chunk holds a whole
+        number of the longest calibration solution intervals of the cycle and
+        at least two samples, so cycles that solve only for phases can use more
+        chunks than cycles that also solve for slow gains. All selfcal cycles
+        use the same data, chosen with the longest solution interval of any of
+        them, and cycles that split them into the same chunks share them, so
+        that the data are not chunked again between them. Only the last chunk
+        of the observation, or of each time range when only part of the
+        observation is used, may also hold part of an interval: the ranges are
+        whole numbers of the longest interval of any selfcal cycle, which need
+        not be a whole number of the cycle's own. With 4-minute solves in one
+        cycle and 10-minute solves in a later one, for example, each 10-minute
+        range ends with half a 4-minute interval in the first cycle.
 
     local_dask_workers
         Number of Dask workers to start when Rapthor uses the ``single_machine``

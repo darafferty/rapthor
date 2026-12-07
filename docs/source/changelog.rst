@@ -214,14 +214,15 @@ This release includes the following changes:
       again, and every number of nodes calibrates the same peeled data.
     - Chunks now hold whole numbers of the longest solution interval of the
       cycle, counted in samples as DP3 counts them, so that only the end of an
-      observation holds a partial longest interval with fewer samples. When a
-      node would otherwise be idle, a partial interval gets a chunk of its own,
-      which gives the same solutions, as DP3 solves it on its own either way.
-      Shorter solution intervals can still be cut at the chunk edges: with
-      8-second samples, for example, a 15-sample medium-phase interval is not a
-      whole number of 4-sample fast-phase intervals. Earlier versions split the
-      data into chunks with equal numbers of samples, so the last solution
-      interval of most chunks was partial.
+      observation, or of each time range chosen with a longer interval of
+      another selfcal cycle, holds a partial longest interval with fewer
+      samples. When a node would otherwise be idle, a partial interval gets a
+      chunk of its own, which gives the same solutions, as DP3 solves it on its
+      own either way. Shorter solution intervals can still be cut at the chunk
+      edges: with 8-second samples, for example, a 15-sample medium-phase
+      interval is not a whole number of 4-sample fast-phase intervals. Earlier
+      versions split the data into chunks with equal numbers of samples, so the
+      last solution interval of most chunks was partial.
     - The final cycle is now done when :term:`save_image_cube` or
       :term:`save_residual_visibilities` is set, even if the last selfcal cycle
       used the same settings and data, as only the final cycle writes these
