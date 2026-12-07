@@ -1708,27 +1708,39 @@ def test_rechunking_joins_peeled_chunks_whose_edge_sample_is_missing(
 
 
 @pytest.mark.parametrize(
-    "num_samples, final_data_fraction, dde_mode, expected",
+    "num_samples, final_settings, expected",
     [
-        pytest.param(15, 1.0, "faceting", False, id="same_data"),
-        pytest.param(480, 1.0, "faceting", True, id="more_data"),
-        pytest.param(15, 1.0, "hybrid", True, id="same_data_with_screens"),
+        pytest.param(15, {}, False, id="same_data"),
+        pytest.param(480, {}, True, id="more_data"),
+        pytest.param(15, {"dde_mode": "hybrid"}, True, id="same_data_with_screens"),
+        pytest.param(15, {"save_image_cube": True}, True, id="same_data_with_image_cube"),
+        pytest.param(
+            15,
+            {"save_residual_visibilities": True},
+            True,
+            id="same_data_with_residual_visibilities",
+        ),
     ],
 )
 def test_final_pass_is_needed_for_different_data(
-    field, make_chunking_observation, num_samples, final_data_fraction, dde_mode, expected
+    field, make_chunking_observation, num_samples, final_settings, expected
 ):
     """A final step like the last selfcal step needs a final pass only if it uses other
     data: all 8 hours rather than 96 minutes (20%), but not a 15-minute observation,
-    unless the final cycle switches to screens (in hybrid mode)."""
+    unless the final cycle switches to screens (in hybrid mode) or writes products that
+    only a final pass writes."""
     obs, _ = make_chunking_observation(num_samples, timepersample=60)
     field.full_observations = [obs]
     field.parset["cluster_specific"]["max_nodes"] = 1
-    field.parset["final_data_fraction"] = final_data_fraction
+    field.parset["final_data_fraction"] = 1.0
     field.cycle_number = 1
     field.do_check = False
     field.make_quv_images = False
-    field.dde_mode = dde_mode
+    field.dde_mode = "faceting"
+    field.save_image_cube = False
+    field.save_residual_visibilities = False
+    for name, value in final_settings.items():
+        setattr(field, name, value)
     steps = [_full_jones_step(600)]
     chunk_observations(field, steps)
 
