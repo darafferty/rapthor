@@ -991,8 +991,9 @@ def _expected_normalize_image_operation_outputs(operation):
     pipeline_dir = Path(operation.pipeline_working_dir)
     outputs = _expected_image_cube_operation_outputs(operation)
     outputs.pop("sector_skymodels")
-    # The normalize operation does not save the image diagnostics.
-    outputs.update(_diagnostics_outputs(pipeline_dir))
+    # ImageNormalize.finalize() moves the image diagnostics to plots/normalize_<index>
+    plots_dir = Path(operation.parset["dir_working"]) / "plots" / operation.name
+    outputs.update(_diagnostics_outputs(plots_dir))
     outputs["sector_source_catalog"] = [file_record(pipeline_dir / "sector_1_source_catalog.fits")]
     outputs["sector_normalize_h5parm"] = [file_record(pipeline_dir / "sector_1_normalize.h5parm")]
     return outputs
@@ -1810,7 +1811,6 @@ def test_run_image_flow_executes_no_dde_commands_and_returns_records(
     fake_image_shell_operation_cls,
     fake_direct_image_helpers,
 ):
-    published = []
     fits_published = []
     postage_published = []
     for name in ("sector_1-MFS-I-psf.fits", "sector_1-sources-fpb.txt"):
@@ -1824,10 +1824,6 @@ def test_run_image_flow_executes_no_dde_commands_and_returns_records(
     for path in protected_paths:
         path.parent.mkdir(exist_ok=True)
         path.write_text("retain")
-
-    def fake_publish_plot_file_records(records, root_dir):
-        published.append(([Path(record["path"]).name for record in records], root_dir))
-        return []
 
     def fake_publish_fits_image_artifacts(records, root_dir, *, clip_percentile):
         fits_published.append(
@@ -1856,11 +1852,6 @@ def test_run_image_flow_executes_no_dde_commands_and_returns_records(
         )
         return []
 
-    monkeypatch.setattr(
-        image_diagnostics_module,
-        "publish_plot_file_records",
-        fake_publish_plot_file_records,
-    )
     monkeypatch.setattr(
         image_sector_module,
         "publish_fits_image_artifacts",
@@ -1918,11 +1909,6 @@ def test_run_image_flow_executes_no_dde_commands_and_returns_records(
     assert outputs["sector_diagnostics"] == [
         file_record(tmp_path / "sector_1.image_diagnostics.json")
     ]
-    assert (
-        ["sector_1.image_diagnostics.json"],
-        str(tmp_path),
-    ) in published
-    assert (["sector_1.photometry.pdf"], str(tmp_path)) in published
     assert len(fits_published) == 1
     assert fits_published[0][1] == str(tmp_path)
     assert fits_published[0][2] == 99.8

@@ -41,13 +41,17 @@ def publish_file_artifacts(
     file_paths: list[Path],
     root_dir: Path,
     *,
-    include_root_name: bool = False,
     artifact_writers: Optional[ArtifactWriters] = None,
     in_run_context: Callable[[], bool] = in_prefect_run_context,
     publish_index: bool = False,
-    root_name: Optional[str] = None,
+    published: Optional[dict] = None,
 ) -> list[dict]:
-    """Publish plot files as Prefect artifacts."""
+    """Publish plot files as Prefect artifacts.
+
+    ``published`` maps (path, mtime, size) to the records of earlier calls. An
+    unchanged file reuses its record instead of being published again, and new
+    records are added to it.
+    """
     files = sorted(Path(path) for path in file_paths if Path(path).is_file())
     if not files:
         return []
@@ -55,10 +59,19 @@ def publish_file_artifacts(
         return []
 
     writers = artifact_writers or _prefect_artifact_writers()
+    published = {} if published is None else published
     records = []
+    skipped = 0
     root_dir = Path(root_dir)
     for plot_file in files:
-        relative_path = _relative_artifact_path(plot_file, root_dir, include_root_name, root_name)
+        stat = plot_file.stat()
+        published_key = (plot_file, stat.st_mtime_ns, stat.st_size)
+        if published_key in published:
+            records.append(published[published_key])
+            skipped += 1
+            continue
+
+        relative_path = _relative_artifact_path(plot_file, root_dir, include_root_name=False)
         artifact_key = _plot_artifact_key(relative_path)
         description = f"Rapthor plot output: {relative_path}"
         artifact_url = _data_url(plot_file)
@@ -87,16 +100,16 @@ def publish_file_artifacts(
             )
             artifact_type = "link"
 
-        records.append(
-            {
-                "artifact_id": artifact_id,
-                "artifact_key": artifact_key,
-                "artifact_type": artifact_type,
-                "file_url": file_url,
-                "path": str(plot_file),
-                "relative_path": relative_path,
-            }
-        )
+        record = {
+            "artifact_id": artifact_id,
+            "artifact_key": artifact_key,
+            "artifact_type": artifact_type,
+            "file_url": file_url,
+            "path": str(plot_file),
+            "relative_path": relative_path,
+        }
+        records.append(record)
+        published[published_key] = record
 
     if publish_index:
         writers.markdown(
@@ -104,7 +117,12 @@ def publish_file_artifacts(
             key="rapthor-plot-index",
             description="Index of Rapthor plot artifacts for this run.",
         )
-    log.info("Published %d Rapthor plot artifacts from %s", len(records), root_dir)
+    log.info(
+        "Published %d Rapthor plot artifacts from %s; skipped %d unchanged",
+        len(records) - skipped,
+        root_dir,
+        skipped,
+    )
     return records
 
 
@@ -255,6 +273,7 @@ def publish_plot_artifacts(
     artifact_writers: Optional[ArtifactWriters] = None,
     in_run_context: Callable[[], bool] = in_prefect_run_context,
     publish_index: bool = True,
+    published: Optional[dict] = None,
 ) -> list[dict]:
     """Publish every file below a Rapthor ``plots`` directory as a Prefect artifact."""
     plots_dir = Path(plots_dir)
@@ -264,28 +283,7 @@ def publish_plot_artifacts(
         artifact_writers=artifact_writers,
         in_run_context=in_run_context,
         publish_index=publish_index,
-    )
-
-
-def publish_plot_file_records(
-    file_records: list[Mapping[str, object]],
-    root_dir: Path,
-    artifact_writers: Optional[ArtifactWriters] = None,
-    in_run_context: Callable[[], bool] = in_prefect_run_context,
-    root_name: Optional[str] = None,
-) -> list[dict]:
-    """Publish newly produced plot file records immediately.
-
-    Artifact paths start with ``root_name`` (default: the name of ``root_dir``).
-    """
-    paths = _file_record_paths(file_records)
-    return publish_file_artifacts(
-        paths,
-        Path(root_dir),
-        include_root_name=True,
-        artifact_writers=artifact_writers,
-        in_run_context=in_run_context,
-        root_name=root_name,
+        published=published,
     )
 
 
@@ -299,38 +297,14 @@ def publish_plot_artifacts_for_field(field: object, publish_index: bool = True) 
     if not working_dir:
         return []
 
-    return publish_plot_artifacts(Path(working_dir) / "plots", publish_index=publish_index)
-
-
-def publish_fits_image_artifacts_for_field(field: object) -> list[dict]:
-    """Publish FITS preview artifacts for finalized image products, if possible."""
-    parset = getattr(field, "parset", {})
-    if not isinstance(parset, dict):
-        return []
-
-    cluster = parset.get("cluster_specific", parset.get("cluster", {}))
-    if not isinstance(cluster, Mapping) or not _bool_setting_is_enabled(
-        cluster.get("prefect_publish_fits_previews")
-    ):
-        return []
-
-    working_dir = parset.get("dir_working")
-    if not working_dir:
-        return []
-
-    images_dir = Path(working_dir) / "images"
-    if not images_dir.is_dir():
-        return []
-
-    records = [
-        {"class": "File", "path": str(path)}
-        for path in sorted(images_dir.rglob("*"))
-        if path.is_file() and _is_fits_artifact(path)
-    ]
-    return publish_fits_image_artifacts(
-        records,
-        images_dir,
-        clip_percentile=float(cluster.get("prefect_fits_preview_clip_percentile", 99.9)),
+    # Called after every operation; keep records on the field so each plot is
+    # published once per run.
+    if not hasattr(field, "published_plot_records"):
+        field.published_plot_records = {}
+    return publish_plot_artifacts(
+        Path(working_dir) / "plots",
+        publish_index=publish_index,
+        published=field.published_plot_records,
     )
 
 
@@ -865,17 +839,14 @@ def _json_markdown(path: Path, relative_path: str) -> str:
     return f"# `{relative_path}`\n\n```json\n{content}\n```"
 
 
-def _relative_artifact_path(
-    path: Path, root_dir: Path, include_root_name: bool, root_name: Optional[str] = None
-) -> str:
+def _relative_artifact_path(path: Path, root_dir: Path, include_root_name: bool) -> str:
     try:
         relative_path = path.relative_to(root_dir).as_posix()
     except ValueError:
         relative_path = path.name
 
-    root_name = root_name or root_dir.name
-    if include_root_name and root_name:
-        return f"{root_name}/{relative_path}"
+    if include_root_name and root_dir.name:
+        return f"{root_dir.name}/{relative_path}"
     return relative_path
 
 
@@ -1198,16 +1169,6 @@ def _file_record_paths(file_records: list[Mapping[str, object]]) -> list[Path]:
         for record in file_records
         if record.get("class") == "File" and record.get("path")
     ]
-
-
-def _bool_setting_is_enabled(value: object, *, default: bool = False) -> bool:
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() in {"true", "yes", "1", "on"}
-    return bool(value)
 
 
 def _slug(value: str, max_length: int = 80) -> str:

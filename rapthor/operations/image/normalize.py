@@ -5,7 +5,7 @@ Flux-scale normalization image operation adapter.
 import os
 
 from rapthor.lib.records import FileRecord
-from rapthor.operations.image.base import Image
+from rapthor.operations.image.base import SECTOR_DIAGNOSTICS_KEYS, Image
 
 
 class ImageNormalize(Image):
@@ -103,8 +103,14 @@ class ImageNormalize(Image):
         dest_dir = os.path.join(self.parset["dir_working"], "images", self.name)
         self.copy_outputs_to(dest_dir, include=image_cube_keys, move=True)
 
+        # Save the astrometry and photometry plots, image diagnostics file, and astrometry
+        # offsets file (made only when offsets were found)
+        self._save_sector_diagnostics(
+            os.path.join(self.parset["dir_working"], "plots", self.name), 0
+        )
+
         # Clean up other files
-        self.clean_outputs()
+        self.clean_outputs(exclude=SECTOR_DIAGNOSTICS_KEYS)
 
         # Set the flags for subsequent processing
         self.field.normalize_flux_scale = False

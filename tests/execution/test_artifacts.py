@@ -5,10 +5,9 @@ from rapthor.execution.artifacts import (
     _local_file_path,
     publish_command_metrics_artifact,
     publish_fits_image_artifacts,
-    publish_fits_image_artifacts_for_field,
     publish_fits_postage_stamp_artifacts,
     publish_plot_artifacts,
-    publish_plot_file_records,
+    publish_plot_artifacts_for_field,
     render_command_profile_chart,
     render_fits_png,
     render_fits_postage_stamp_pngs,
@@ -52,11 +51,11 @@ def test_plot_links_keep_durable_paths_while_workspace_uses_scratch(tmp_path, mo
     with shared_scratch_workspace(str(workdir), str(tmp_path / "scratch")):
         plot_file = workdir / "solutions.png"
         plot_file.write_bytes(b"plot")
-        records = publish_plot_file_records(
-            [{"class": "File", "path": str(plot_file)}],
+        records = publish_plot_artifacts(
             workdir,
             artifact_writers=recorder.writers,
             in_run_context=lambda: True,
+            publish_index=False,
         )
 
     expected_path = host_root / "working" / "pipelines" / "calibrate_1" / "solutions.png"
@@ -169,49 +168,89 @@ def test_publish_plot_artifacts_is_noop_without_prefect_context(tmp_path):
     assert recorder.calls == []
 
 
-def test_publish_plot_file_records_uses_operation_directory_in_artifact_key(tmp_path):
-    pipeline_dir = tmp_path / "pipelines" / "calibrate_1"
-    pipeline_dir.mkdir(parents=True)
-    plot_file = pipeline_dir / "phase_solutions.png"
+def test_publish_plot_artifacts_skips_plots_already_published(tmp_path):
+    plots_dir = tmp_path / "plots"
+    plots_dir.mkdir()
+    (plots_dir / "first.png").write_bytes(b"png-data")
+    recorder = RecordingArtifactWriters()
+    published = {}
+
+    first_records = publish_plot_artifacts(
+        plots_dir,
+        artifact_writers=recorder.writers,
+        in_run_context=lambda: True,
+        publish_index=False,
+        published=published,
+    )
+    (plots_dir / "second.png").write_bytes(b"png-data")
+    records = publish_plot_artifacts(
+        plots_dir,
+        artifact_writers=recorder.writers,
+        in_run_context=lambda: True,
+        published=published,
+    )
+
+    image_calls = [kwargs["description"] for name, kwargs in recorder.calls if name == "image"]
+    assert image_calls == [
+        "Rapthor plot output: first.png",
+        "Rapthor plot output: second.png",
+    ]
+    assert records[0] is first_records[0]
+    assert [record["relative_path"] for record in records] == ["first.png", "second.png"]
+    # The index lists every plot, including those published by the earlier call
+    index_call = recorder.calls[-1][1]
+    assert index_call["key"] == "rapthor-plot-index"
+    assert "first.png" in index_call["markdown"]
+    assert "second.png" in index_call["markdown"]
+
+
+def test_publish_plot_artifacts_republishes_changed_plots(tmp_path):
+    plots_dir = tmp_path / "plots"
+    plots_dir.mkdir()
+    plot_file = plots_dir / "plot.png"
     plot_file.write_bytes(b"png-data")
     recorder = RecordingArtifactWriters()
+    published = {}
 
-    records = publish_plot_file_records(
-        [{"class": "File", "path": str(plot_file)}],
-        pipeline_dir,
+    first_records = publish_plot_artifacts(
+        plots_dir,
         artifact_writers=recorder.writers,
         in_run_context=lambda: True,
+        publish_index=False,
+        published=published,
     )
-
-    assert [record["relative_path"] for record in records] == ["calibrate_1/phase_solutions.png"]
-    assert records[0]["artifact_key"].startswith("rapthor-plot-calibrate-1-phase-solutions-png-")
-    assert [call[0] for call in recorder.calls] == ["image"]
-
-
-def test_publish_plot_file_records_renders_json_as_markdown(tmp_path):
-    pipeline_dir = tmp_path / "pipelines" / "image_1"
-    pipeline_dir.mkdir(parents=True)
-    diagnostics = pipeline_dir / "sector_1.image_diagnostics.json"
-    diagnostics.write_text('{"noise": 0.2, "sources": 12}')
-    recorder = RecordingArtifactWriters()
-
-    records = publish_plot_file_records(
-        [{"class": "File", "path": str(diagnostics)}],
-        pipeline_dir,
+    # A different size, so the change is detected whatever the mtime resolution
+    plot_file.write_bytes(b"new-png-data")
+    records = publish_plot_artifacts(
+        plots_dir,
         artifact_writers=recorder.writers,
         in_run_context=lambda: True,
+        publish_index=False,
+        published=published,
     )
 
-    assert [record["relative_path"] for record in records] == [
-        "image_1/sector_1.image_diagnostics.json"
-    ]
-    assert records[0]["artifact_type"] == "markdown"
-    assert [call[0] for call in recorder.calls] == ["markdown"]
-    markdown_call = recorder.calls[0][1]
-    assert markdown_call["key"].startswith("rapthor-plot-image-1-sector-1-image-diagnostics-json-")
-    assert "# `image_1/sector_1.image_diagnostics.json`" in markdown_call["markdown"]
-    assert '"noise": 0.2' in markdown_call["markdown"]
-    assert '"sources": 12' in markdown_call["markdown"]
+    assert [name for name, _ in recorder.calls] == ["image", "image"]
+    assert records[0]["artifact_id"] != first_records[0]["artifact_id"]
+
+
+def test_publish_plot_artifacts_for_field_keeps_published_plots_for_the_run(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_publish_plot_artifacts(plots_dir, publish_index, published):
+        calls.append((plots_dir, published))
+        return []
+
+    monkeypatch.setattr(
+        "rapthor.execution.artifacts.publish_plot_artifacts",
+        fake_publish_plot_artifacts,
+    )
+    field = type("Field", (), {"parset": {"dir_working": str(tmp_path)}})()
+
+    publish_plot_artifacts_for_field(field, publish_index=False)
+    publish_plot_artifacts_for_field(field)
+
+    assert [plots_dir for plots_dir, _ in calls] == [tmp_path / "plots"] * 2
+    assert calls[0][1] is calls[1][1] is field.published_plot_records
 
 
 def test_render_fits_png_handles_wsclean_like_axes(tmp_path):
@@ -433,34 +472,6 @@ def test_publish_fits_postage_stamp_artifacts_saves_files_without_prefect_contex
     assert "artifact_id" not in records[0]
     assert Path(records[0]["path"]).is_file()
     assert recorder.calls == []
-
-
-def test_publish_fits_image_artifacts_for_field_requires_explicit_opt_in(tmp_path, monkeypatch):
-    images_dir = tmp_path / "images"
-    images_dir.mkdir()
-    image_path = images_dir / "field-image.fits"
-    image_path.write_bytes(b"fits-data")
-    calls = []
-
-    def fake_publish_fits_image_artifacts(records, root_dir, *, clip_percentile):
-        calls.append((records, root_dir, clip_percentile))
-        return [{"path": str(image_path)}]
-
-    monkeypatch.setattr(
-        "rapthor.execution.artifacts.publish_fits_image_artifacts",
-        fake_publish_fits_image_artifacts,
-    )
-
-    field = type("Field", (), {"parset": {"dir_working": str(tmp_path)}})()
-    assert publish_fits_image_artifacts_for_field(field) == []
-    assert calls == []
-
-    field.parset["cluster_specific"] = {
-        "prefect_publish_fits_previews": "True",
-        "prefect_fits_preview_clip_percentile": "99.8",
-    }
-    assert publish_fits_image_artifacts_for_field(field) == [{"path": str(image_path)}]
-    assert calls == [([{"class": "File", "path": str(image_path)}], images_dir, 99.8)]
 
 
 def test_publish_plot_artifacts_is_noop_without_plots_directory(tmp_path):
