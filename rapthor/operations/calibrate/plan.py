@@ -5,7 +5,7 @@ from typing import Mapping, Optional
 
 import numpy as np
 
-from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA, DDECAL_MODEL_APPLYCAL_STEPS
+from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA
 from rapthor.lib.strategy import default_calibration_strategy
 
 
@@ -257,20 +257,6 @@ def build_calibration_preapply_steps(
         steps.append("normalization")
 
     return steps
-
-
-def build_calibration_solve_applycal_steps(preapply_steps: list[str]) -> list[str]:
-    """
-    Return the DDECal-internal applycal steps implied by the pre-apply steps.
-
-    The stand-alone applycal step corrects the data before the solves. A DDECal
-    solve that predicts its own model additionally corrupts that model with the
-    steps returned here (the flux-scale normalization), so the model matches the
-    flux scale of the data. DP3 applies these only to a model the solve predicts
-    itself: later solves that reuse the kept model inherit the corruption, and
-    externally predicted models (DP3 image-based or WSClean) are not affected.
-    """
-    return [step for step in preapply_steps if step in DDECAL_MODEL_APPLYCAL_STEPS]
 
 
 def build_calibration_solve_slot(

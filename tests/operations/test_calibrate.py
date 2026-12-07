@@ -15,7 +15,6 @@ from rapthor.operations.calibrate.plan import (
     build_calibration_core_stations,
     build_calibration_dp3_steps,
     build_calibration_preapply_steps,
-    build_calibration_solve_applycal_steps,
     build_calibration_solve_plan,
     build_calibration_solve_slot_inputs,
     requested_calibration_solves,
@@ -1142,10 +1141,6 @@ class TestCalibrate:
             (["fastphase", "fulljones", "normalization"], ["normalization"]),
         ],
     )
-    def test_build_calibration_solve_applycal_steps_keeps_only_model_corrections(
-        self, preapply_steps, expected_steps
-    ):
-        assert build_calibration_solve_applycal_steps(preapply_steps) == expected_steps
 
     @pytest.mark.parametrize(
         "strategy, apply_amplitudes, expected_steps",

@@ -17,7 +17,6 @@ from rapthor.operations.calibrate.plan import (
     build_calibration_core_stations,
     build_calibration_dp3_steps,
     build_calibration_preapply_steps,
-    build_calibration_solve_applycal_steps,
     build_calibration_solve_plan,
     build_calibration_solve_slot_inputs,
     requested_calibration_solves,
@@ -735,11 +734,8 @@ class Calibrate(FlowOperation):
             calibration_strategy=getattr(field, "calibration_strategy", None),
         )
         applycal_steps = f"[{','.join(steps)}]" if steps else None
-        solve_steps = build_calibration_solve_applycal_steps(steps)
-        calibration_applycal_steps = f"[{','.join(solve_steps)}]" if solve_steps else None
         return {
             "normalize_h5parm": self._to_file_record_if_exists(field.normalize_h5parm),
-            "calibration_applycal_steps": calibration_applycal_steps,
             "applycal_steps": applycal_steps,
             "applycal_h5parm": applycal_h5parm,
             "fulljones_h5parm": fulljones_h5parm,
