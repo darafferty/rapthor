@@ -180,7 +180,6 @@ def run_pipeline(
         "-v",
         str(parset_file),
     ]
-    print(command)
 
     # Run the command
     try:
@@ -198,9 +197,7 @@ def run_pipeline(
 
     primary_output_data = []
     primary_outputs = {
-        "images": working_dir / "images" / f"image_{final_cycle}",
-        "solutions": working_dir / "solutions" / f"calibrate_{final_cycle}",
-        "skymodels": working_dir / "skymodels" / f"calibrate_{final_cycle}",
+        "pb_image": working_dir / "images" / f"image_{final_cycle}" / "field-MFS-image-pb.fits",
     }
     ancillary_output_data = []
     ancillary_outputs = {
@@ -209,8 +206,8 @@ def run_pipeline(
     }
 
     for output_type, output_path in primary_outputs.items():
-        # Tar the directory
-        tar_path = output_path.parent.with_suffix(".tar")
+        # Tar the file
+        tar_path = output_path.with_suffix(".fits.tar")
         with tarfile.open(tar_path, "w") as tar:
             tar.add(output_path, arcname=output_type)
 
@@ -231,42 +228,68 @@ def run_pipeline(
     return primary_output_data, ancillary_output_data
 
 
-def create_dataproduct_structure(key, location):
+def create_image_dataproduct_structure(key, location):
     """Create the required json output structure for a single dataproduct (filename)"""
-
     filename = location.name
+
+    # Add pipeline metadata
     structure = {
         "path": key,
         "metadata": {
             "project": {"projectCode": "DDT2_001"},
+            "pipelineRun": {
+                "_type": "ImagingPipeline",
+                "pipelineName": "imaging_pipeline",
+                "strategyName": "POC-5 python pipeline",
+                "pipelineVersion": "v1.0",
+                "strategyDescription": "POC-5 python",
+                "frequencyIntegrationStep": "1",
+                "timeIntegrationStep": "1",
+                "skyModelDatabase": "",
+                "demixing": "false",
+                "imagerStrategy": "default",
+                "calibrationStrategy": "default",
+                "imagerIntegrationTime": "8",
+                "numberOfMajorCycles": "12",
+                "numberOfInstrumentModels": "0",
+                "numberOfCorrelatedDataProducts": "0",
+                "numberOfSkyImages": "1"
+            },
             "dataProduct": {
                 "size": os.path.getsize(location),
                 "_type": "SkyImageDataProduct",
+                "numberofaxes": "4",
+                "numberCoordinates": "1",
                 "locationFrame": "LSRK",
-                "observationPointing": "Pointing",
-                "restoringBeamMajor": "Angle",
-                "restoringBeamMinor": "Angle",
-                "rmsNoise": {"_attrs": {"units": "Jy/beam"}, "_value": 100.0},
+                "observationPointing": {
+                    "equinox": "J2000",
+                    "rightAscension": "-101.15",
+                    "declination": "57.41"
+                },
+                "restoringBeamMajor": "0.00167",
+                "restoringBeamMinor": "0.00167",
+                "DirectionCoordinate": {
+                    "equinox": "J2000",
+                    "raDecSystem": "FK5",
+                    "projection": "SIN",
+                    "raAxis": {
+                        "increment": "-0.000416",
+                        "referencePixel": "8000.0",
+                        "referenceValue": "-101.15",
+                    },
+                    "decAxis": {
+                        "increment": "0.000416",
+                        "referencePixel": "8000.0",
+                        "referenceValue": "57.41",
+                    }
+                },
+                "rmsNoise": "100.0",
+                "imagerIntegrationTime": "8",
                 "dataProductType": "Sky Image",
                 "fileName": filename,
                 "md5checksum": "0",
-            },
-            "pipelineRun": {
-                "_type": "CalibrationPipeline",
-                "demixing": "false",
-                "pipelineName": "calibration_pipeline",
-                "strategyName": "POC-5 python pipeline",
-                "pipelineVersion": "v1.0",
-                "skyModelDatabase": "",
-                "strategyDescription": "POC-5 python",
-                "timeIntegrationStep": "8",
-                "flagAutoCorrelations": "true",
-                "frequencyIntegrationStep": "8",
-                "numberOfInstrumentModels": "1",
-                "numberOfCorrelatedDataProducts": "1",
-            },
-        },
-        "file_name": filename,
+            }
+        }
     }
     return structure
 
@@ -308,12 +331,12 @@ def create_outputs_metadata(
     """Creates the required outputs json for Poppy, based on the tarred files."""
     outputs = {}
 
-    key = "compressed"
+    key = "images"
 
     # Construct the 'ingest' section (primary dataproducts to be ingested)
     ingest = []
     for location in primary_output_data:
-        primary_dataproduct = create_dataproduct_structure(key, location)
+        primary_dataproduct = create_image_dataproduct_structure(key, location)
         ingest.append(primary_dataproduct)
     outputs["ingest"] = ingest
 
