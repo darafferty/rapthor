@@ -198,10 +198,7 @@ class Calibrate(FlowOperation):
                 "dp3_steps": f"[{','.join(dp3_steps)}]",
                 # --- Applycal + H5parm inputs ---
                 # Set the DP3 applycal steps and input H5parm files depending on what
-                # solutions need to be applied. Note: applycal steps are needed for
-                # both the case in which applycal is part of the calibration solve step and
-                # the case in which it is a separate step that precedes the calibration step.
-                # The latter is used when image-based predict is done
+                # solutions need to be applied
                 **applycal_inputs,
                 # Get the averaging steps, used if the DP3 steps include averaging
                 "average_timestep": field.get_obs_parameters("calibration_timestep"),
