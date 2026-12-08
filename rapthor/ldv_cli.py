@@ -253,7 +253,7 @@ def create_image_dataproduct_structure(key, location):
                 "numberOfMajorCycles": "12",
                 "numberOfInstrumentModels": "0",
                 "numberOfCorrelatedDataProducts": "0",
-                "numberOfSkyImages": "1"
+                "numberOfSkyImages": "1",
             },
             "dataProduct": {
                 "size": os.path.getsize(location),
@@ -264,7 +264,7 @@ def create_image_dataproduct_structure(key, location):
                 "observationPointing": {
                     "equinox": "J2000",
                     "rightAscension": "-101.15",
-                    "declination": "57.41"
+                    "declination": "57.41",
                 },
                 "restoringBeamMajor": "0.00167",
                 "restoringBeamMinor": "0.00167",
@@ -281,15 +281,15 @@ def create_image_dataproduct_structure(key, location):
                         "increment": "0.000416",
                         "referencePixel": "8000.0",
                         "referenceValue": "57.41",
-                    }
+                    },
                 },
                 "rmsNoise": "100.0",
                 "imagerIntegrationTime": "8",
                 "dataProductType": "Sky Image",
                 "fileName": filename,
                 "md5checksum": "0",
-            }
-        }
+            },
+        },
     }
     return structure
 
