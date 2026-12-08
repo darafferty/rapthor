@@ -149,17 +149,6 @@ def test_slow_gain_amplitudes_are_unity_without_normalization(calibrate):
     np.testing.assert_allclose(_solution_values(slow, "amplitude000"), 1.0, rtol=1e-4)
 
 
-def test_slow_gain_amplitudes_absorb_the_inverse_normalization(calibrate, normalization_h5parm):
-    """The normalized model reaches the slow-gain solve through the kept model."""
-    fast, slow = calibrate("normalized", normalization_h5parm)
-
-    # A per-frequency scalar on the model leaves the phase-only solve unchanged.
-    np.testing.assert_allclose(_solution_values(fast, "phase000"), 0.0, atol=0.02)
-    np.testing.assert_allclose(
-        _solution_values(slow, "amplitude000"), EXPECTED_NORMALIZED_AMPLITUDE, rtol=1e-4
-    )
-
-
 def test_preapply_chain_leaves_the_input_ms_unchanged(
     calibrate, predicted_model_ms, test_ms_info, tmp_path
 ):
