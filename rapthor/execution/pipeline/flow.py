@@ -8,7 +8,6 @@ from prefect import flow
 
 from rapthor.execution.artifacts import (
     publish_command_metrics_artifact_for_field,
-    publish_fits_image_artifacts_for_field,
     publish_plot_artifacts_for_field,
 )
 from rapthor.execution.capabilities import preflight_execution
@@ -244,7 +243,6 @@ def _run_locked_pipeline(
 
     hooks.make_report(field)
     publish_plot_artifacts_for_field(field)
-    publish_fits_image_artifacts_for_field(field)
     publish_command_metrics_artifact_for_field(field)
     log.info("Rapthor has finished :)")
     return field
@@ -472,7 +470,6 @@ def _run_operation(factory: Callable, *args) -> object:
     operation = factory(*args)
     operation.run()
     publish_plot_artifacts_for_field(getattr(operation, "field", None), publish_index=False)
-    publish_fits_image_artifacts_for_field(getattr(operation, "field", None))
     publish_command_metrics_artifact_for_field(getattr(operation, "field", None))
     return operation
 
