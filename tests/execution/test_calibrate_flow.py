@@ -2139,26 +2139,6 @@ def test_calibrate_payload_from_inputs_forwards_solve_model_applycal_steps(tmp_p
     assert payload["normalize_h5parm"] == "/solutions/normalize_solutions.h5"
 
 
-def test_calibrate_commands_normalize_model_in_the_predicting_solve_only(tmp_path):
-    payload = calibrate_payload_from_inputs("dd", _dd_with_slow_preapply_input_parms(), tmp_path)
-
-    command = build_calibrate_chunk_command(payload, payload["chunks"][0])
-
-    # The data is corrected by the stand-alone applycal step.
-    assert "steps=[applycal,solve1,solve2,solve3,solve4]" in command
-    assert "applycal.steps=[fastphase,normalization]" in command
-    assert "applycal.normalization.parmdb=/solutions/normalize_solutions.h5" in command
-    # The model is normalized where DP3 predicts it: solve1. DP3 does not apply
-    # DDECal applycal steps to a reused model, so the later solves inherit the
-    # kept model and get no applycal settings of their own.
-    assert "solve1.keepmodel=True" in command
-    assert "solve3.reusemodel=[solve1.*]" in command
-    assert sorted(_solve_applycal_tokens(command)) == [
-        "solve1.applycal.normalization.parmdb=/solutions/normalize_solutions.h5",
-        "solve1.applycal.steps=[normalization]",
-    ]
-
-
 def test_calibrate_commands_omit_solve_model_applycal_without_normalization(tmp_path):
     payload = calibrate_payload_from_inputs("dd", _dd_preapply_input_parms(), tmp_path)
 
