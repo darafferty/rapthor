@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import optparse
 import os
@@ -110,6 +111,8 @@ def make_rapthor_parset(inputs: dict[str, Any], tmp_dir: Path, error_file: Path)
     for k, v in inputs.items():
         if k not in ALLOWED_RAPTHOR_SECTIONS:
             rapthor_inputs.pop(k)
+        elif isinstance(v, str) and v.startswith("{") and v.endswith("}"):
+            rapthor_inputs[k] = ast.literal_eval(v)
         elif not isinstance(v, dict):
             # Log error to the error file
             error_msg = "Rapthor entries must be dictionaries, one per parset section."
