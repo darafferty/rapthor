@@ -87,9 +87,20 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
             all_channels_regular=True,
             use_image_based_predict=False,
             solve_steps=["solve1", "solve2"],
-            preapply_solutions=di_h5parm is not None,
+            preapply_solutions=(di_h5parm is not None or normalize_h5parm is not None),
             average_visibilities=averaging_steps is not None,
         )
+        if di_h5parm is None:
+            if normalize_h5parm is None:
+                applycal_steps = None
+            else:
+                applycal_steps = "[normalization]"
+        else:
+            if normalize_h5parm is None:
+                applycal_steps = "[slowgain]"
+            else:
+                applycal_steps = "[normalization, slowgain]"
+
         payload = {
             "mode": "dd",
             "calibration_kind": "dd_phase_slow",
@@ -118,11 +129,10 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
             "onebeamperpatch": True,
             "parallelbaselines": False,
             "sagecalpredict": False,
-            "applycal_steps": None if di_h5parm is None else "[slowgain]",
+            "applycal_steps": applycal_steps,
             "applycal_h5parm": di_h5parm,
             "fulljones_h5parm": None,
             "normalize_h5parm": normalize_h5parm,
-            "calibration_applycal_steps": None if normalize_h5parm is None else "[normalization]",
         }
         chunk = {
             "msin": predicted_model_ms if msin is None else msin,
@@ -151,10 +161,10 @@ def test_slow_gain_amplitudes_are_unity_without_normalization(calibrate):
 
 
 def test_slow_gain_amplitudes_absorb_the_inverse_normalization(calibrate, normalization_h5parm):
-    """The normalized model reaches the slow-gain solve through the kept model."""
+    """The normalized model reaches the slow-gain solve through the data."""
     fast, slow = calibrate("normalized", normalization_h5parm)
 
-    # A per-frequency scalar on the model leaves the phase-only solve unchanged.
+    # A per-frequency scalar on the data leaves the phase-only solve unchanged.
     np.testing.assert_allclose(_solution_values(fast, "phase000"), 0.0, atol=0.02)
     np.testing.assert_allclose(
         _solution_values(slow, "amplitude000"), EXPECTED_NORMALIZED_AMPLITUDE, rtol=1e-4

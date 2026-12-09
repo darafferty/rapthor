@@ -17,7 +17,6 @@ from rapthor.operations.calibrate.plan import (
     build_calibration_core_stations,
     build_calibration_dp3_steps,
     build_calibration_preapply_steps,
-    build_calibration_solve_applycal_steps,
     build_calibration_solve_plan,
     build_calibration_solve_slot_inputs,
     requested_calibration_solves,
@@ -119,14 +118,6 @@ class Calibrate(FlowOperation):
             self.solve_plan = solve_plan
             has_slow_gain_solve = self._solve_plan_has_slow_gain(solve_plan)
             applycal_inputs = self._build_applycal(field)
-            if self.use_wsclean_predict and applycal_inputs["calibration_applycal_steps"]:
-                # DP3 cannot apply corrections to model data columns, neither in
-                # the stand-alone applycal step nor inside DDECal, so the WSClean
-                # model keeps the normalized flux scale.
-                self.log.warning(
-                    "Flux-scale normalization is not applied to WSClean-predicted model "
-                    "columns; the slow-gain amplitudes will absorb the normalization"
-                )
 
             # --- DP3 pipeline steps ---
             dp3_steps = self._build_dp3_steps(
@@ -207,10 +198,7 @@ class Calibrate(FlowOperation):
                 "dp3_steps": f"[{','.join(dp3_steps)}]",
                 # --- Applycal + H5parm inputs ---
                 # Set the DP3 applycal steps and input H5parm files depending on what
-                # solutions need to be applied. Note: applycal steps are needed for
-                # both the case in which applycal is part of the calibration solve step and
-                # the case in which it is a separate step that precedes the calibration step.
-                # The latter is used when image-based predict is done
+                # solutions need to be applied
                 **applycal_inputs,
                 # Get the averaging steps, used if the DP3 steps include averaging
                 "average_timestep": field.get_obs_parameters("calibration_timestep"),
@@ -304,7 +292,6 @@ class Calibrate(FlowOperation):
                 "sagecalpredict": field.sagecalpredict,
                 "has_slow_gain_solve": has_slow_gain_solve,
                 "normalize_h5parm": None,
-                "calibration_applycal_steps": None,
                 "applycal_steps": None,
                 "applycal_h5parm": None,
                 "fulljones_h5parm": None,
@@ -708,10 +695,7 @@ class Calibrate(FlowOperation):
         visibilities.
 
         ``applycal_steps`` drives the stand-alone applycal step that corrects the
-        data. ``calibration_applycal_steps`` holds the subset that a DDECal solve
-        applies to the model it predicts (the flux-scale normalization), so that
-        the slow-gain amplitudes are solved against a model on the flux scale of
-        the data.
+        data.
         """
         di_h5parm = self._current_cycle_solution_path(
             getattr(field, "di_h5parm_filename", None),
@@ -735,11 +719,8 @@ class Calibrate(FlowOperation):
             calibration_strategy=getattr(field, "calibration_strategy", None),
         )
         applycal_steps = f"[{','.join(steps)}]" if steps else None
-        solve_steps = build_calibration_solve_applycal_steps(steps)
-        calibration_applycal_steps = f"[{','.join(solve_steps)}]" if solve_steps else None
         return {
             "normalize_h5parm": self._to_file_record_if_exists(field.normalize_h5parm),
-            "calibration_applycal_steps": calibration_applycal_steps,
             "applycal_steps": applycal_steps,
             "applycal_h5parm": applycal_h5parm,
             "fulljones_h5parm": fulljones_h5parm,

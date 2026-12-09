@@ -31,8 +31,6 @@ CALIBRATION_SOLVE_ARGUMENTS = [
     "applycal.fulljones.soltab=[amplitude000,phase000]",
     "applycal.normalization.correction=amplitude000",
     "applycal.normalization.solset=sol000",
-    "applycal.normalization.usemodeldata=True",
-    "applycal.normalization.invert=False",
     "avg.type=averager",
     "bdaavg.type=bdaaverager",
     "predict.type=wgridderpredict",
@@ -40,20 +38,12 @@ CALIBRATION_SOLVE_ARGUMENTS = [
     "solve1.usebeammodel=True",
     "solve1.beam_interval=120",
     "solve1.initialsolutions.missingantennabehavior=unit",
-    "solve1.applycal.normalization.correction=amplitude000",
-    "solve1.applycal.normalization.solset=sol000",
     "solve2.type=ddecal",
     "solve2.initialsolutions.missingantennabehavior=unit",
-    "solve2.applycal.normalization.correction=amplitude000",
-    "solve2.applycal.normalization.solset=sol000",
     "solve3.type=ddecal",
     "solve3.initialsolutions.missingantennabehavior=unit",
-    "solve3.applycal.normalization.correction=amplitude000",
-    "solve3.applycal.normalization.solset=sol000",
     "solve4.type=ddecal",
     "solve4.initialsolutions.missingantennabehavior=unit",
-    "solve4.applycal.normalization.correction=amplitude000",
-    "solve4.applycal.normalization.solset=sol000",
 ]
 
 IDGCAL_PHASE_ARGUMENTS = [
@@ -116,8 +106,6 @@ SOLVE_SLOT_ARGUMENTS = [
     ("keepmodel", "keepmodel"),
     ("reusemodel", "reusemodel"),
     ("modeldatacolumns", "modeldatacolumns"),
-    ("normalize_h5parm", "applycal.normalization.parmdb"),
-    ("applycal_steps", "applycal.steps"),
 ]
 
 

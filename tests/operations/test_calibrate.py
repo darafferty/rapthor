@@ -15,7 +15,6 @@ from rapthor.operations.calibrate.plan import (
     build_calibration_core_stations,
     build_calibration_dp3_steps,
     build_calibration_preapply_steps,
-    build_calibration_solve_applycal_steps,
     build_calibration_solve_plan,
     build_calibration_solve_slot_inputs,
     requested_calibration_solves,
@@ -38,7 +37,6 @@ CALIBRATE_COMMON_INPUT_KEYS = {
     "parallelbaselines",
     "sagecalpredict",
     "normalize_h5parm",
-    "calibration_applycal_steps",
     "applycal_steps",
     "applycal_h5parm",
     "fulljones_h5parm",
@@ -1134,20 +1132,6 @@ class TestCalibrate:
         assert parse_dp3(calibrate.input_parms["dp3_steps"]) == ["solve1"]
 
     @pytest.mark.parametrize(
-        "preapply_steps, expected_steps",
-        [
-            ([], []),
-            (["fastphase", "slowgain", "fulljones"], []),
-            (["normalization"], ["normalization"]),
-            (["fastphase", "fulljones", "normalization"], ["normalization"]),
-        ],
-    )
-    def test_build_calibration_solve_applycal_steps_keeps_only_model_corrections(
-        self, preapply_steps, expected_steps
-    ):
-        assert build_calibration_solve_applycal_steps(preapply_steps) == expected_steps
-
-    @pytest.mark.parametrize(
         "strategy, apply_amplitudes, expected_steps",
         [
             (None, True, ["fastphase", "slowgain", "fulljones", "normalization"]),
@@ -1781,8 +1765,6 @@ class TestCalibrate:
 
         assert parse_dp3(calibrate.input_parms["dp3_steps"])[0] == "applycal"
         assert calibrate.input_parms["applycal_steps"] == "[fastphase,slowgain,fulljones]"
-        # DI corrections go to the data only; nothing is applied to the solve model.
-        assert calibrate.input_parms["calibration_applycal_steps"] is None
         assert calibrate.input_parms["applycal_h5parm"]["path"] == str(di_h5parm)
         assert calibrate.input_parms["fulljones_h5parm"]["path"] == str(fulljones_h5parm)
 
@@ -1804,7 +1786,6 @@ class TestCalibrate:
 
         assert parse_dp3(calibrate.input_parms["dp3_steps"]) == ["solve1", "solve2", "null"]
         assert calibrate.input_parms["applycal_steps"] is None
-        assert calibrate.input_parms["calibration_applycal_steps"] is None
         assert calibrate.input_parms["applycal_h5parm"] is None
         assert calibrate.input_parms["fulljones_h5parm"] is None
 
@@ -1903,7 +1884,6 @@ class TestCalibrate:
         calibrate.set_input_parameters()
 
         assert calibrate.input_parms["applycal_steps"] == "[fastphase]"
-        assert calibrate.input_parms["calibration_applycal_steps"] is None
         assert calibrate.input_parms["applycal_h5parm"]["path"] == str(di_h5parm)
         assert "mediumphase" not in parse_dp3(calibrate.input_parms["applycal_steps"])
 
@@ -1932,10 +1912,7 @@ class TestCalibrate:
 
         assert dp3[: len(expected_prefix)] == expected_prefix
         if expect_applycal:
-            assert params["calibration_applycal_steps"] == "[normalization]"
             assert params["applycal_steps"] == "[normalization]"
-        else:
-            assert params["calibration_applycal_steps"] is None
 
     @pytest.mark.parametrize(
         "diagonal_flag, expected_mode",
