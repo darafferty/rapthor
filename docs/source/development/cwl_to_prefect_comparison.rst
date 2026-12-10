@@ -4,8 +4,9 @@ Mapping the migration from CWL to Prefect
 =========================================
 
 This page is a high level overview of what changed in the Prefect/Dask branch
-(``gec-468-ai-migrate-to-prefect``) compared to ``master``. It explains what
-moved, what was rewritten, what stayed the same, what was added
+(``gec-468-ai-migrate-to-prefect``) compared to the CWL version on
+``rapthor-cwl``, which was called ``master`` when these numbers were taken. It
+explains what moved, what was rewritten, what stayed the same, what was added
 or removed, and how large each change is. It does not repeat the reasons for
 the change (see :doc:`adr_replace_cwl_toil_with_prefect_dask`) or describe
 the new design (see :ref:`architecture`). The :ref:`last section
@@ -24,13 +25,13 @@ The numbers on this page were taken from three revisions:
      - Role on this page
    * - ``2e21be62``, the common ancestor
      - 2026-05-11
-     - The last commit shared by ``master`` and the branch. The merge request
-       diff, and every line count below, compare the branch with this revision
+     - The last commit shared by ``rapthor-cwl`` and the branch. The merge
+       request diff, and every line count below, compare the branch with this revision
        (``git diff -M 2e21be62 b5884ade``, 380 files).
-   * - ``ff1f29d9``, ``master``
+   * - ``ff1f29d9``, ``rapthor-cwl``
      - 2026-10-08
-     - ``master`` today, 64 commits after the ancestor. The file maps use the
-       file names of this revision; see :ref:`master_moved` for what those
+     - ``rapthor-cwl`` on that date, 64 commits after the ancestor. The file
+       maps use the file names of this revision; see :ref:`master_moved` for what those
        commits changed.
    * - ``b5884ade``, the branch
      - 2026-10-06
@@ -51,7 +52,7 @@ turned into work, and how that work is run.
    :widths: 16 42 42
 
    * -
-     - CWL version (``master``)
+     - CWL version (``rapthor-cwl``)
      - Prefect version (branch)
    * - Start
      - The ``bin/rapthor`` script calls ``rapthor.process.run``.
@@ -123,7 +124,7 @@ What stayed the same
   with few changes.
 * The run state: ``Field``, ``Observation``, ``Sector``, ``Parset`` and the
   strategy code in ``rapthor/lib``. The table below counts the functions and
-  methods of the modules that exist on both ``master`` and the branch. A
+  methods of the modules that exist on both ``rapthor-cwl`` and the branch. A
   function is *modified* when its body differs by at least one line
   (docstrings are ignored).
 * The products in the working directory and the ``.done`` marker used to
@@ -137,12 +138,12 @@ What stayed the same
 
 .. rst-class:: wrap-code
 
-.. list-table:: Functions of the shared modules, branch compared with ``master`` today
+.. list-table:: Functions of the shared modules, branch compared with ``rapthor-cwl`` today
    :header-rows: 1
    :widths: 40 12 12 12 12 12
 
    * - Module
-     - On master
+     - On rapthor-cwl
      - Unchanged
      - Modified
      - Added
@@ -244,21 +245,21 @@ What stayed the same
      - **24**
      - **9**
 
-Two thirds of the functions of these modules are identical to ``master``
+Two thirds of the functions of these modules are identical to ``rapthor-cwl``
 today. Compared with the common ancestor the figures are 34 unchanged and
 112 modified, because the branch has carried over most of the changes made
-on ``master`` since May (see :ref:`master_moved`).
+on ``rapthor-cwl`` since May (see :ref:`master_moved`).
 
 
 Where the code went
 -------------------
 
-The diagram shows where the lines of ``master`` ended up. The widths are the
-numbers of lines on ``master`` today; the destinations are rewritten, so the
+The diagram shows where the lines of ``rapthor-cwl`` ended up. The widths are the
+numbers of lines on ``rapthor-cwl`` today; the destinations are rewritten, so the
 branch's modules are not the same size as their sources.
 
 .. mermaid::
-   :caption: Destination of the code on ``master``, weighted by its number of lines
+   :caption: Destination of the code on ``rapthor-cwl``, weighted by its number of lines
 
    ---
    config:
@@ -270,20 +271,20 @@ branch's modules are not the same size as their sources.
    ---
    sankey-beta
 
-   master: CWL workflows,branch: flows and payloads,5694
-   master: CWL steps,branch: command builders and tasks,6103
-   master: top-level CWL,removed,571
-   master: scripts,branch: step modules,6771
-   master: scripts,removed,347
-   master: CWL runner and Toil,branch: runtime,742
-   master: CWL runner and Toil,branch: run state (lib),215
-   master: run state (lib),branch: run state (lib),7020
-   master: operations,branch: operations,3137
-   master: run loop and bin,branch: cli and pipeline flow,888
-   master: run loop and bin,removed,561
-   master: testing helpers,branch: tests/conftest,339
-   master: settings,branch: settings,607
-   master: settings,removed,309
+   rapthor-cwl: CWL workflows,branch: flows and payloads,5694
+   rapthor-cwl: CWL steps,branch: command builders and tasks,6103
+   rapthor-cwl: top-level CWL,removed,571
+   rapthor-cwl: scripts,branch: step modules,6771
+   rapthor-cwl: scripts,removed,347
+   rapthor-cwl: CWL runner and Toil,branch: runtime,742
+   rapthor-cwl: CWL runner and Toil,branch: run state (lib),215
+   rapthor-cwl: run state (lib),branch: run state (lib),7020
+   rapthor-cwl: operations,branch: operations,3137
+   rapthor-cwl: run loop and bin,branch: cli and pipeline flow,888
+   rapthor-cwl: run loop and bin,removed,561
+   rapthor-cwl: testing helpers,branch: tests/conftest,339
+   rapthor-cwl: settings,branch: settings,607
+   rapthor-cwl: settings,removed,309
 
 Packages and modules
 ~~~~~~~~~~~~~~~~~~~~
@@ -294,7 +295,7 @@ Packages and modules
    :header-rows: 1
    :widths: 30 8 34 28
 
-   * - On ``master``
+   * - On ``rapthor-cwl``
      - Lines
      - On the branch
      - What happened
@@ -386,7 +387,7 @@ Packages and modules
    * - ``rapthor/settings/defaults_skalow.parset``
      - 309
      - —
-     - Removed. Nothing on ``master`` refers to it.
+     - Removed. Nothing on ``rapthor-cwl`` refers to it.
    * - —
      -
      - ``rapthor/execution/*.py`` (20 modules, 4,061 lines)
@@ -407,7 +408,7 @@ Four scripts were similar enough to be recorded as renames by ``git``
 (``process_gains`` 74 %, ``combine_h5parms`` 74 %,
 ``calculate_image_diagnostics`` 82 %, ``normalize_flux_scale`` 88 %). The
 others were rewritten around the same functions and share fewer lines with
-their origin. Scripts marked † were added to ``master`` after the common
+their origin. Scripts marked † were added to ``rapthor-cwl`` after the common
 ancestor.
 
 .. rst-class:: wrap-code
@@ -511,10 +512,10 @@ ancestor.
 CWL steps
 ~~~~~~~~~
 
-Each CWL step on ``master`` ran one command. On the branch the same command
+Each CWL step on ``rapthor-cwl`` ran one command. On the branch the same command
 is built by a function (all named ``build_*_command``) and run by a task. The
 task names are those shown in the Prefect dashboard (see
-:ref:`architecture_tasks`). Steps marked † were added to ``master`` after the
+:ref:`architecture_tasks`). Steps marked † were added to ``rapthor-cwl`` after the
 common ancestor.
 
 .. rst-class:: wrap-code
@@ -667,14 +668,14 @@ common ancestor.
 
 .. _master_moved:
 
-Master has moved since the branch was made
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+rapthor-cwl has moved since the branch was made
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Since the common ancestor, ``master`` has gained 64 commits that change 176
+Since the common ancestor, ``rapthor-cwl`` has gained 64 commits that change 176
 files (+15,605 / −4,808 lines). Nearly all of those files are also changed by
-the branch, so expect conflicts when ``master`` is merged in. Most of the
+the branch, so expect conflicts when ``rapthor-cwl`` is merged in. Most of the
 changes have already been carried over; the port audit in ``PLAN.md`` tracks
-the rest. The files below were *added* to ``master`` and are unknown to the
+the rest. The files below were *added* to ``rapthor-cwl`` and are unknown to the
 branch, so a plain merge keeps them. Each row names the branch's counterpart.
 
 .. rst-class:: wrap-code
@@ -683,7 +684,7 @@ branch, so a plain merge keeps them. Each row names the branch's counterpart.
    :header-rows: 1
    :widths: 44 56
 
-   * - Added on ``master``
+   * - Added on ``rapthor-cwl``
      - On the branch
    * - ``rapthor/scripts/wsclean_predict.py``, ``steps/wsclean_predict.cwl``,
        ``steps/wsclean_predict_readpatches.cwl``
@@ -724,8 +725,8 @@ branch, so a plain merge keeps them. Each row names the branch's counterpart.
    * - ``CALIBRATION_STRATEGY.md``
      - ``.agents/scientific_glossary.md`` and :ref:`calibration_strategy_details`
 
-The option :term:`wsclean_predict_beam_interval` was also added to ``master``
-and has since been ported.
+The option :term:`wsclean_predict_beam_interval` was also added to
+``rapthor-cwl`` after the common ancestor and has since been ported.
 
 
 Size of the change
@@ -905,7 +906,7 @@ CWL, parset and RST files are counted whole.
 
    * - Area
      - Ancestor
-     - ``master``
+     - ``rapthor-cwl``
      - Branch
    * - ``rapthor/lib``
      - 3,812
@@ -964,7 +965,7 @@ Tests
 ~~~~~
 
 The number of test functions, by directory. The branch has twice the tests
-of ``master``; most of the new ones are in ``tests/execution``, which tests
+of ``rapthor-cwl``; most of the new ones are in ``tests/execution``, which tests
 the flows, payloads, command builders and runtime without running DP3 or
 WSClean.
 
@@ -976,7 +977,7 @@ WSClean.
 
    * - Directory
      - Ancestor
-     - ``master``
+     - ``rapthor-cwl``
      - Branch
      - What it covers on the branch
    * - ``tests/lib``
@@ -1076,7 +1077,7 @@ Parset options
        ``prefect_fits_preview_clip_percentile``, ``filter_skymodel_ncores``
    * - Added to ``[imaging]``
      - ``model_mosaic_method``
-   * - Ported from ``master``
+   * - Ported from ``rapthor-cwl``
      - ``wsclean_predict_beam_interval`` (added after the ancestor)
 
 See :ref:`rapthor_parset` for the descriptions and :ref:`upgrading` for the
@@ -1120,7 +1121,7 @@ Dependencies and packaging
 Architecture of the CWL version
 -------------------------------
 
-The diagrams below describe ``master`` in the same way as :ref:`architecture`
+The diagrams below describe ``rapthor-cwl`` in the same way as :ref:`architecture`
 describes the branch, so that each level can be compared with its
 counterpart. The system context (the astronomer, LINC, DP3, WSClean and the
 survey catalogues) is the same in both versions and is not repeated.
@@ -1317,7 +1318,7 @@ Compared with the Prefect version: Rapthor no longer talks to Slurm. You
 start a Dask scheduler and one worker per node inside your allocation, and
 Rapthor connects to the scheduler; the steps run in those workers instead of
 in separate Slurm jobs. The containers are the other way round: on
-``master`` the login-node process ran outside the image and each job inside
+``rapthor-cwl`` the login-node process ran outside the image and each job inside
 it; on the branch the whole run, workers included, is started inside the
 image.
 
@@ -1330,7 +1331,7 @@ Suggested reading order
 #. ``rapthor/lib``: mostly edits to known code. Start with ``operation.py``,
    ``records.py`` and ``parset_paths.py``, which are new or rewritten.
 #. ``rapthor/operations``: compare ``calibrate/base.py`` and
-   ``image/base.py`` with ``master``'s ``calibrate.py`` and ``image.py``.
+   ``image/base.py`` with ``rapthor-cwl``'s ``calibrate.py`` and ``image.py``.
    The ``set_input_parameters`` and ``finalize`` methods keep their shape;
    ``execute_workflow`` replaces the CWL runner call.
 #. ``rapthor/execution/<operation>``: read ``flow.py`` from the top, then
