@@ -35,7 +35,6 @@ class ImageNormalize(Image):
             # No calibration has yet been done, so set various flags as needed
             self.use_facets = False
             self.apply_screens = False
-            self.preapply_dd_solutions = False
         if self.normalization_skymodels is None:
             self.normalization_skymodels = self.field.normalization_skymodels
             self.normalization_reference_frequencies = (

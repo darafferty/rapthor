@@ -1487,6 +1487,36 @@ class TestImage:
         assert fulljones_h5parm is not None
         assert fulljones_h5parm["path"] == str(h5parm_file)
 
+    def test_image_only_run_with_only_supplied_fulljones_and_single_dde_method(
+        self, field, h5parm_file
+    ):
+        """An image-only run with only full-Jones solutions selects no DD direction.
+
+        Without a sky model the sectors have no central patch. The full-Jones
+        solutions are still applied before averaging, so the data are averaged
+        as when the DD solutions are pre-applied.
+        """
+        field.parset["regroup_input_skymodel"] = False
+        field.h5parm_filename = None
+        field.parset["input_fulljones_h5parm"] = str(h5parm_file)
+        field.fulljones_h5parm_filename = str(h5parm_file)
+        field.scan_observations()
+        steps = set_image_strategy(field)
+        field.update(steps[0], index=1, final_cycle_number=0)
+        field.image_pol = "I"
+        field.skip_final_major_iteration = True
+        field.dde_method = "single"
+        for sector in field.imaging_sectors:
+            # As without a sky model
+            del sector.central_patch
+
+        image = _initialize_operation(Image(field=field, index=1), do_predict=False)
+
+        assert image.preapply_dd_solutions is True
+        assert "central_patch_name" not in image.input_parms
+        assert image.input_parms["prepare_data_applycal_steps"] == "[fulljones]"
+        assert image.input_parms["fulljones_h5parm"]["path"] == str(h5parm_file)
+
     @pytest.mark.parametrize(
         "do_calibrate, use_facets, solution_dir, supplied, expected_steps",
         [
@@ -1872,7 +1902,8 @@ class TestImageNormalize:
         image_norm = _initialize_operation(ImageNormalize(field, index=1), do_predict=False)
 
         assert image_norm.apply_none is not supplied
-        assert image_norm.preapply_dd_solutions is False
+        # No solutions are applied after the averaging
+        assert image_norm.preapply_dd_solutions is True
         assert "central_patch_name" not in image_norm.input_parms
         if supplied:
             assert image_norm.input_parms["prepare_data_applycal_steps"] == "[fulljones]"
