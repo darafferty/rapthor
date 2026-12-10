@@ -171,26 +171,28 @@ Phase-only direction-dependent cycles
     solution products.
 
 Chunking of the data
-    Self calibration uses the time set by :term:`selfcal_data_minutes` of
-    each observation (30 minutes by default), or 20% if that is more, or all of
-    a shorter one, rather than the fraction set by ``selfcal_data_fraction``
-    (20% by default). The data of each cycle are chunked in time using the
-    longest solution interval of the solves done in that cycle: when only part
-    of an observation is used, time ranges of at least 10 minutes, the number
-    nearest to the requested time, but at least one, whatever the number of
-    nodes. All selfcal cycles use the same data, chosen with the longest
-    solution interval of any of them. When there are fewer ranges than nodes,
-    each cycle splits each range into as many chunks of whole solution
-    intervals of its own solves as fit on the nodes at once. Version 2 chunked
-    the data once for all selfcal cycles, using the longest fast-phase,
-    slow-gain or full-Jones interval of any of them, in ranges of that interval
-    that summed to the requested fraction, and did not split them further on
-    more nodes. For observations of a few hours or less, self calibration can
-    therefore use more data than in version 2, and short observations are used
-    whole. A :term:`final_data_fraction` below 1 is rounded in the same way. A
-    cycle whose chunks differ from those of the cycle before it cuts them from
-    the data of that cycle, so outliers that an earlier cycle peeled are not
-    peeled again.
+    Self calibration uses the time set by :term:`selfcal_data_minutes` of each
+    observation (30 minutes by default), or 20% if that is more, or all of a
+    shorter one, rather than the fraction set by ``selfcal_data_fraction`` (20%
+    by default). When only part of an observation is used, the time is taken in
+    ranges, the number nearest to the requested time, but at least one,
+    whatever the number of nodes. Each range is the fewest whole solution
+    intervals that last at least 10 minutes, so that short solves do not cut
+    the data into many short pieces. All selfcal cycles use the same data,
+    chosen with the longest solution interval of any of them. Each cycle chunks
+    the data in time using the longest solution interval of its own solves:
+    when there are fewer ranges than nodes, it splits each range into as many
+    chunks of whole solution intervals as fit on the nodes at once, which can
+    be shorter than 10 minutes. Version 2 chunked the data once for all selfcal
+    cycles, using the longest fast-phase, slow-gain or full-Jones interval of
+    any of them, in ranges of that interval that summed to the requested
+    fraction, and did not split them further on more nodes. For observations of
+    a few hours or less, self calibration can therefore use more data than in
+    version 2, and short observations are used whole. A
+    :term:`final_data_fraction` below 1 is rounded in the same way. A cycle
+    whose chunks differ from those of the cycle before it cuts them from the
+    data of that cycle, so outliers that an earlier cycle peeled are not peeled
+    again.
 
     The chunks also hold whole numbers of the longest solution interval of the
     cycle, counted in samples as DP3 counts them, so that only the end of an
