@@ -3561,7 +3561,9 @@ def test_run_calibrate_flow_supports_dd_image_predict_preapply(
     assert outputs["combined_solutions"] == file_record(
         tmp_path / "combined_fast_medium1_phases.h5parm"
     )
-    assert normalization.read_text() == "adjusted"
+    # The applycal step divides the data by the normalization, which DP3 can do
+    # only with its single direction, so it is not given one per patch
+    assert normalization.read_text() == "normalization input"
     commands = [
         shlex.split(instance.kwargs["commands"][-1])
         for instance in fake_calibrate_shell_operation_cls.instances

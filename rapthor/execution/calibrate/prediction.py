@@ -9,7 +9,6 @@ from typing import Mapping
 
 import numpy as np
 
-from rapthor.execution.calibrate.collection import adjust_h5parm_sources
 from rapthor.execution.calibrate.commands import (
     WSCLEAN_SINC_WINDOW_PIXELS,
     CopyChunkOptions,
@@ -25,7 +24,6 @@ from rapthor.execution.outputs import require_directory, require_file
 from rapthor.execution.regions import make_ds9_region_from_skymodel
 from rapthor.execution.scratch import task_temporary_directory, temporary_environment
 from rapthor.execution.shell import run_external_command
-from rapthor.lib.records import file_record
 
 log = logging.getLogger("rapthor:calibrate")
 
@@ -238,19 +236,6 @@ def prepare_wsclean_predict_chunk(
                 environment=temporary_environment(temp_dir),
             )
     return dict(chunk)
-
-
-def adjust_prediction_normalization_h5parm(payload: CalibratePayload) -> str:
-    """Adjust a normalization h5parm to the prediction source coordinates."""
-    normalize_h5parm = payload.get("normalize_h5parm")
-    if not normalize_h5parm:
-        raise ValueError("normalize_h5parm is required for normalization adjustment")
-    normalize_record = adjust_h5parm_sources(
-        file_record(str(normalize_h5parm)),
-        payload,
-        "Adjusted normalization h5parm",
-    )
-    return str(normalize_record["path"])
 
 
 def model_image_geometry(
