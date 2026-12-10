@@ -49,20 +49,25 @@ def parse_inputs(input_file: Path, error_file: Path) -> (Path, dict[str, Any]):
         raise
 
 
-def untar_input_dataproducts(input_data: Sequence[str], tmp_dir: Path) -> None:
+def untar_input_dataproducts(input_data: Sequence[str], tmp_dir: Path) -> Sequence[Path]:
     """Untar input data products"""
     os.makedirs(tmp_dir, exist_ok=True)
 
     # Iterate over each item in input_data
+    output_data = []
     for item in input_data:
         # Check if the item is a tar file
         if item.endswith(".tar"):
             # Open the tar file and extract its contents
             with tarfile.open(item, "r") as tar:
+                output_data.extend([tmp_dir / Path(filename) for filename in tar.getnames()])
                 tar.extractall(path=tmp_dir)
         else:
             # Copy the file to the temp directory
+            output_data.append(tmp_dir / Path(item))
             shutil.copy2(item, tmp_dir)
+
+    return output_data
 
 
 def copy_prefetched_skymodels(inputs: dict[str, Any], tmp_dir: Path) -> dict[str, Any]:
@@ -100,7 +105,9 @@ def copy_prefetched_skymodels(inputs: dict[str, Any], tmp_dir: Path) -> dict[str
     return skymodel_inputs
 
 
-def make_rapthor_parset(inputs: dict[str, Any], tmp_dir: Path, error_file: Path) -> Path:
+def make_rapthor_parset(
+    inputs: dict[str, Any], input_data: Sequence[Path], tmp_dir: Path, error_file: Path
+) -> Path:
     """Make a Rapthor-compatible JSON parset file from the inputs"""
     if "settings" in inputs:
         rapthor_inputs = inputs["settings"].copy()
@@ -127,7 +134,9 @@ def make_rapthor_parset(inputs: dict[str, Any], tmp_dir: Path, error_file: Path)
             rapthor_inputs[section] = {}
 
     # Add path to untarred input data
-    rapthor_inputs["global"]["input_ms"] = str(tmp_dir / "*.MS")
+    rapthor_inputs["global"]["input_ms"] = (
+        f"[{', '.join([str(filename) for filename in input_data])}]"
+    )
 
     # Add path to working directory
     rapthor_inputs["global"]["dir_working"] = str(tmp_dir)
@@ -364,10 +373,10 @@ def main(input_file: Path, output_file: Path, error_file: Path, singularity_file
 
     # Copy the input dataproducts from a shared location and update inputs
     # so that Rapthor can find the untarred files
-    untar_input_dataproducts(inputs["data"], tmp_dir)
+    input_data = untar_input_dataproducts(inputs["data"], tmp_dir)
 
     # Make the Rapthor parset
-    rapthor_parset = make_rapthor_parset(inputs, tmp_dir, error_file)
+    rapthor_parset = make_rapthor_parset(inputs, input_data, tmp_dir, error_file)
 
     # Run the pipeline
     output_sas_id = inputs.get("output_sas_id")
