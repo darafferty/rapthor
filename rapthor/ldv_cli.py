@@ -127,7 +127,7 @@ def make_rapthor_parset(inputs: dict[str, Any], tmp_dir: Path, error_file: Path)
             rapthor_inputs[section] = {}
 
     # Add path to untarred input data
-    rapthor_inputs["global"]["input_ms"] = str(tmp_dir / "*.ms")
+    rapthor_inputs["global"]["input_ms"] = str(tmp_dir / "*.MS")
 
     # Add path to working directory
     rapthor_inputs["global"]["dir_working"] = str(tmp_dir)
