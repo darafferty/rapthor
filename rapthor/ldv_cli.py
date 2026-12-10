@@ -176,6 +176,8 @@ def run_pipeline(
     command = [
         "singularity",
         "run",
+        "--env",
+        'SSL_CERT_FILE=""',
         "--bind",
         str(working_dir),
         str(singularity_file),
