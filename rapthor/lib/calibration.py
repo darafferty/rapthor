@@ -50,17 +50,18 @@ CALIBRATION_SOLVE_METADATA = {
 def wsclean_predict_beam_interval(value) -> float:
     """Return the interval in seconds at which WSClean updates the beam of the model.
 
-    WSClean updates the beam at every time sample for an interval of 0.
+    The interval is meant to be at least the integration time of the data; WSClean
+    updates the beam at every time sample for any shorter interval.
 
     Raises
     ------
     ValueError
-        If the interval is negative, NaN or infinite
+        If the interval is not positive, or is NaN or infinite
     """
     interval = float(value)
-    if not math.isfinite(interval) or interval < 0:
+    if not math.isfinite(interval) or interval <= 0:
         raise ValueError(
             f"The wsclean_predict_beam_interval parameter is {value}; it must be a finite "
-            "number of seconds >= 0"
+            "number of seconds > 0"
         )
     return interval

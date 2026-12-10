@@ -2285,6 +2285,7 @@ def test_calibrate_payload_from_inputs_uses_configured_wsclean_predict_bandwidth
     ("option", "value"),
     [
         ("wsclean_predict_bw", 0.0),
+        ("wsclean_predict_beam_interval", 0.0),
         ("wsclean_predict_beam_interval", -1.0),
         ("wsclean_predict_beam_interval", float("nan")),
         ("wsclean_predict_beam_interval", float("inf")),
@@ -2298,15 +2299,6 @@ def test_calibrate_payload_from_inputs_rejects_invalid_wsclean_predict_option(
 
     with pytest.raises(ValueError, match=option):
         calibrate_payload_from_inputs("dd", input_parms, tmp_path)
-
-
-def test_calibrate_payload_from_inputs_accepts_wsclean_beam_update_at_every_sample(tmp_path):
-    input_parms = _dd_wsclean_predict_input_parms()
-    input_parms["wsclean_predict_beam_interval"] = 0.0
-
-    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
-
-    assert payload["image_predict"]["predict_beam_interval_s"] == 0.0
 
 
 def test_calibrate_payload_from_inputs_ignores_wsclean_beam_interval_for_dp3_prediction(

@@ -259,8 +259,9 @@ The available options are described below under their respective sections.
 
     wsclean_predict_beam_interval
         Time interval in seconds at which WSClean updates the beam that it applies to
-        the model during WSClean-based prediction (default = ``120``; ``0`` updates it
-        at every time sample). WSClean always applies the full beam in the direction of
+        the model during WSClean-based prediction (default = ``120``). It must be more
+        than 0; an interval no longer than the integration time of the data updates the
+        beam at every time sample. WSClean always applies the full beam in the direction of
         each calibration patch, divided by the beam already applied to the data, whatever
         the setting of :term:`use_array_beam`. It reads the applied beam from the
         ``DATA`` column, also when :term:`data_colname` names another column.

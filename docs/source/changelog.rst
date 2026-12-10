@@ -120,7 +120,7 @@ This release includes the following changes:
       2.2. Version 3.0 predicted the model without the beam, so the
       direction-dependent solutions absorbed it. The option
       :term:`wsclean_predict_beam_interval` of version 2.2, which sets how often
-      the beam is updated, is restored.
+      the beam is updated, is restored. It must now be more than 0.
 
 
 Version 3.0 (unreleased)

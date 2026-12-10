@@ -108,15 +108,15 @@ def test_less_common_global_and_calibration_options_are_parsed(
     assert _section_value(parset, section, option) == expected
 
 
-def test_wsclean_predict_beam_interval_of_zero_updates_the_beam_at_every_sample(tmp_path):
+def test_wsclean_predict_beam_interval_below_the_integration_time_is_accepted(tmp_path):
     parset = _prepare_run_from_parset(
-        tmp_path, {"calibration": {"wsclean_predict_beam_interval": "0"}}
+        tmp_path, {"calibration": {"wsclean_predict_beam_interval": "0.5"}}
     )
 
-    assert parset["calibration_specific"]["wsclean_predict_beam_interval"] == 0
+    assert parset["calibration_specific"]["wsclean_predict_beam_interval"] == 0.5
 
 
-@pytest.mark.parametrize("value", ["-1.0", "nan", "inf"])
+@pytest.mark.parametrize("value", ["0", "-1.0", "nan", "inf"])
 def test_invalid_wsclean_predict_beam_interval_is_rejected(tmp_path, value):
     with pytest.raises(ValueError, match="wsclean_predict_beam_interval"):
         _prepare_run_from_parset(
