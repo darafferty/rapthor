@@ -1,6 +1,6 @@
 # Post-Merge Development Plan
 
-Updated: 2026-12-07.
+Updated: 2026-12-10.
 
 ## Scope and Review Baseline
 
@@ -119,11 +119,11 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 
 #### R03. Restore missing DI/normalization wiring in calibration commands
 
-- [x] **Done by `d3f236dc`.** WSClean prediction keeps the stand-alone applycal,
-  and the normalization reaches the solve that predicts the model
-  (`tests/execution/integration/test_calibrate_dp3.py`). DP3 cannot scale WSClean
-  model columns, so with `use_wsclean_predict` the slow-gain amplitudes still
-  absorb the normalization; this is logged and documented.
+- [x] **Done by `d3f236dc` and `ba310685`.** WSClean prediction keeps the
+  stand-alone applycal (`d3f236dc`). Since `ba310685` that applycal also applies
+  the normalization, correcting the data rather than the model, so it now works
+  for every prediction path, including `use_wsclean_predict`
+  (`tests/execution/integration/test_calibrate_dp3.py`).
 
 #### E02. Resolve the discarded medium-phase result in phase-only DD cycles
 

@@ -180,9 +180,8 @@ This release includes the following changes:
       applied.
     - ``field-solutions.h5`` now always holds the slow-gain amplitudes when
       the ``slow_gains`` solve is done.
-    - The flux-scale normalization is now applied to the model used in the
-      slow-gain solve. With :term:`use_wsclean_predict`, DP3 cannot apply the
-      normalization to the model and Rapthor logs a warning.
+    - The flux-scale normalization is now applied to the data before the
+      calibration solves, with every kind of model prediction.
     - The prediction before a direction-independent solve can now apply
       a flux-scale normalization when no other solutions are applied.
     - Ensured that for :term:`dde_method` = ``single``, the direction-dependent
