@@ -419,14 +419,8 @@ The available options are described below under their respective sections.
         .. note::
 
             Direction-dependent solution intervals are not currently supported;
-            they will be re-enabled in a future update.
-
-        .. note::
-
-            Currently, only :term:`solveralgorithm` = ``directioniterative`` is supported
-            when using direction-dependent solution intervals. If direction-dependent
-            solution intervals are activated and a different solver is specified, the
-            solver will be automatically switched to the ``directioniterative`` one.
+            they will be re-enabled in a future update. A value greater than 1 is
+            reset to 1 and does not change :term:`solveralgorithm`.
 
     dd_smoothness_factor
         Maximum factor by which the smoothnessconstraint can be increased, so that

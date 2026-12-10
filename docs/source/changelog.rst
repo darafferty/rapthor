@@ -81,6 +81,10 @@ This release includes the following changes:
       are no longer published.
     - The image diagnostics of the flux-scale normalization are now saved in
       ``dir_working/plots/normalize_X``. Earlier versions deleted them.
+    - Setting :term:`dd_interval_factor` above 1 no longer switches the solver
+      to ``directioniterative``. Direction-dependent solution intervals are not
+      supported yet, so the factor is reset to 1 and the requested
+      :term:`solveralgorithm` is kept.
 
 
 Version 3.0 (unreleased)
