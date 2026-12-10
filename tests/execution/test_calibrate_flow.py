@@ -1453,6 +1453,17 @@ def test_calibrate_command_builders_match_reference_fixtures():
         )
         == commands["calibrate"]["calibration_dd_fast_medium_image_predict_preapply"]
     )
+    wsclean_payload = calibrate_payload_from_inputs(
+        "dd", _dd_wsclean_predict_input_parms(), "/work/calibrate_1"
+    )
+    # The flow names the model columns once WSClean has predicted them.
+    wsclean_payload["modeldatacolumn"] = "[patch1,patch2]"
+    assert (
+        normalize_command(
+            build_calibrate_chunk_command(wsclean_payload, wsclean_payload["chunks"][0])
+        )
+        == commands["calibrate"]["calibration_dd_fast_medium_wsclean_predict"]
+    )
     assert (
         normalize_command(build_idgcal_solve_phase_command(_idgcal_screen_solve_options()))
         == commands["calibrate"]["idgcal_solve_phase"]
@@ -2270,6 +2281,33 @@ def test_calibrate_payload_from_inputs_builds_dd_wsclean_predict_payload(tmp_pat
     assert payload["chunks"][0]["solve_slots"][0]["reusemodel"] is None
     assert payload["chunks"][0]["solve_slots"][1]["reusemodel"] is None
     assert "modeldatacolumns" not in payload["chunks"][0]["solve_slots"][1]
+
+
+def test_calibrate_commands_chain_wsclean_model_through_the_default_dd_solves(tmp_path):
+    input_parms = _dd_with_slow_input_parms()
+    wsclean_parms = _dd_wsclean_predict_input_parms()
+    input_parms.update({key: wsclean_parms[key] for key in wsclean_parms.keys() - input_parms})
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+    # The flow names the model columns once WSClean has predicted them.
+    payload["modeldatacolumn"] = "[patch1,patch2]"
+
+    command = build_calibrate_chunk_command(payload, payload["chunks"][0])
+
+    # msin reads the model columns once. Each solve reuses the model kept, and
+    # so corrected, by the solve before it, instead of reading the columns again.
+    assert payload["calibration_kind"] == "dd_phase_slow"
+    assert "steps=[solve1,solve2,solve3,solve4]" in command
+    assert "msin.extradatacolumns=[patch1,patch2]" in command
+    assert [token for token in command if ".reusemodel=" in token] == [
+        f"solve{slot}.reusemodel=[patch1,patch2]" for slot in range(1, 5)
+    ]
+    assert [token for token in command if ".keepmodel=" in token] == [
+        "solve1.keepmodel=True",
+        "solve2.keepmodel=true",
+        "solve3.keepmodel=true",
+        "solve4.keepmodel=true",
+    ]
+    assert not any("modeldatacolumns=" in token for token in command)
 
 
 def test_calibrate_payload_from_inputs_uses_configured_wsclean_predict_bandwidth(tmp_path):
@@ -3228,13 +3266,14 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
     solve_command = commands[6]
     assert f"msin={tmp_path / 'input_chunk_0_wsclean_predict_1.ms'}" in solve_command
     assert "steps=[solve1,solve2]" in solve_command
-    assert "solve1.modeldatacolumns=[patch1,patch2]" in solve_command
-    assert "solve2.modeldatacolumns=[patch1,patch2]" in solve_command
+    assert "msin.extradatacolumns=[patch1,patch2]" in solve_command
+    assert "solve1.reusemodel=[patch1,patch2]" in solve_command
+    assert "solve2.reusemodel=[patch1,patch2]" in solve_command
+    assert not any("modeldatacolumns=" in token for token in solve_command)
     assert f"predict.regions={tmp_path / 'predict_field_facets_ds9.reg'}" in solve_command
     assert not any(token.startswith("predict.images=") for token in solve_command)
     assert not any(token.startswith("solve1.sourcedb=") for token in solve_command)
     assert not any(token.startswith("solve1.directions=") for token in solve_command)
-    assert "solve2.reusemodel=[solve1.*]" not in solve_command
 
 
 @pytest.mark.parametrize("keep_temporary_files", [False, True])

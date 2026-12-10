@@ -1994,6 +1994,21 @@ class TestCalibrate:
         if expect_applycal:
             assert params["applycal_steps"] == "[normalization]"
 
+    def test_set_input_parameters_dd_wsclean_predict_applies_normalization_to_data(
+        self, calibrate_field, tmp_path
+    ):
+        """The stand-alone applycal corrects the data, whatever predicts the model."""
+        calibrate_field.use_wsclean_predict = True
+        calibrate_field.apply_normalizations = True
+        calibrate_field.normalize_h5parm = str(tmp_path / "normalize.h5parm")
+
+        calibrate_dd = Calibrate("dd", field=calibrate_field, index=1)
+        calibrate_dd.set_input_parameters()
+        params = calibrate_dd.input_parms
+
+        assert params["applycal_steps"] == "[normalization]"
+        assert parse_dp3(params["dp3_steps"])[0] == "applycal"
+
     @pytest.mark.parametrize(
         "diagonal_flag, expected_mode",
         [
