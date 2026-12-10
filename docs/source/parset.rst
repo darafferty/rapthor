@@ -131,32 +131,34 @@ The available options are described below under their respective sections.
         :term:`selfcal_data_minutes` instead.
 
     selfcal_data_minutes
-        Time in minutes of each observation to use for self calibration (default =
-        30). At least 20% of each observation is used, the default data fraction of
-        earlier versions (96 minutes of an 8-hour observation, for example), and all
-        of an observation shorter than the requested time. When only part of an
-        observation is used, it is used in time ranges of at least 10 minutes, each a
-        whole number of the longest solution interval of all selfcal cycles (see
-        :term:`calibration_strategy`), spaced out evenly over the observation,
-        preferring its high-elevation part. The number of ranges is the one nearest to
-        the requested time, but at least one: with 10-minute solves, for example, 96
-        minutes (20%) of an 8-hour observation are ten ranges, and 30 minutes of a
-        2-hour observation are three. When the observation is shorter, or the ranges
-        would cover it, all of it is used. The time used does not depend on the number
-        of nodes (see :term:`max_nodes`), so that more nodes do not image more data,
-        but calibrate the same data sooner (see below).
+        Time in minutes of each observation to use for self calibration (default = 30).
+        At least 20% of each observation is used, the default data fraction of earlier
+        versions (96 minutes of an 8-hour observation, for example), and all of an
+        observation shorter than the requested time. When only part of an observation
+        is used, it is used in time ranges spaced out evenly over the observation,
+        preferring its high-elevation part. Each range is the fewest whole solution
+        intervals of the longest solve of all selfcal cycles (see
+        :term:`calibration_strategy`) that last at least 10 minutes, so that short
+        solves do not cut the data into many short pieces: one 20-minute interval, for
+        example, or nineteen 32-second ones. The number of ranges is the one that gives
+        the time nearest to the one requested, but at least one: with 10-minute solves,
+        for example, 96 minutes (20%) of an 8-hour observation are ten ranges, and 30
+        minutes of a 2-hour observation are three. When the observation is shorter, or
+        the ranges would cover it, all of it is used. The time used does not depend on
+        the number of nodes (see :term:`max_nodes`), so that more nodes do not image
+        more data, but calibrate the same data sooner (see below).
 
         All selfcal cycles use the same data, so that the convergence check compares
         images of the same data: the ranges are chosen with the longest solution
         interval of all selfcal cycles. When there are fewer ranges than nodes, each
         cycle splits each range into as many chunks of whole solution intervals of its
         own solves as fit on the nodes at once, so cycles that solve only for phases,
-        such as the first cycles of the default strategy, can use more, shorter
-        chunks. When a cycle's chunks differ from those of the cycle before it, the
-        data are chunked again: once the outliers are peeled, the new chunks are cut
-        from the peeled data, so the outliers are not peeled again. A cycle that does
-        not calibrate keeps the chunks of the cycle before it, whose solutions it
-        applies.
+        such as the first cycles of the default strategy, can use more chunks, which
+        can be shorter than 10 minutes. When a cycle's chunks differ from those of the
+        cycle before it, the data are chunked again: once the outliers are peeled, the
+        new chunks are cut from the peeled data, so the outliers are not peeled again.
+        A cycle that does not calibrate keeps the chunks of the cycle before it, whose
+        solutions it applies.
 
     final_data_fraction
         Fraction of the data to use in the final processing pass, i.e., after selfcal

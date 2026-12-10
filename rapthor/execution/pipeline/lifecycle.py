@@ -19,10 +19,11 @@ log = logging.getLogger("rapthor")
 # selfcal images of long observations are about as deep as before
 MIN_SELFCAL_DATA_FRACTION = 0.2
 
-# The shortest time range used when only part of an observation is used, so that the
-# data are spread over the observation in ranges of a whole number of solution
-# intervals, but not in many short ranges (as earlier versions also selected 600 s at a
-# time without calibration)
+# The shortest time range used when only part of an observation is used. The data are
+# spread over the observation in ranges of whole solution intervals, but with short
+# (phase-only) solves, ranges of one interval would cut the data into many short
+# pieces, each a chunk of its own. The ranges can still be split into shorter chunks
+# to spread them over the nodes
 MIN_RANGE_SECONDS = 600.0
 
 
