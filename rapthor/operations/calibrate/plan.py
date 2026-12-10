@@ -241,17 +241,21 @@ def build_calibration_preapply_steps(
     File existence checks and FileRecord conversion stay with the Calibrate
     adapter; this helper only decides which steps are needed from resolved
     inputs.
+
+    The full-Jones solutions are removed first, before the DI and the DD
+    solves: a DI solve on uncorrected data would absorb part of them, which
+    would then be removed twice. A ``full_jones`` solve replaces them instead.
     """
     steps = []
+    di_solves = (calibration_strategy or {}).get("di", [])
+    if has_fulljones_h5parm and (mode == "dd" or "full_jones" not in di_solves):
+        steps.append("fulljones")
+
     if mode == "dd" and has_di_h5parm:
         steps.append("fastphase")
-        di_strategy = (calibration_strategy or {}).get("di", [])
-        di_has_phase_solves = any(solve in {"fast_phase", "medium_phase"} for solve in di_strategy)
+        di_has_phase_solves = any(solve in {"fast_phase", "medium_phase"} for solve in di_solves)
         if apply_amplitudes and not di_has_phase_solves:
             steps.append("slowgain")
-
-    if mode == "dd" and has_fulljones_h5parm:
-        steps.append("fulljones")
 
     if apply_normalizations:
         steps.append("normalization")

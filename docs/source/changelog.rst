@@ -85,6 +85,32 @@ This release includes the following changes:
       to ``directioniterative``. Direction-dependent solution intervals are not
       supported yet, so the factor is reset to 1 and the requested
       :term:`solveralgorithm` is kept.
+    - The full-Jones solutions supplied through
+      :term:`input_fulljones_h5parm` are now also applied before imaging when
+      the calibration strategy has no ``full_jones`` solve, before any other
+      solutions, as before the calibration solves. Earlier versions left
+      them out of the imaging, including in runs that only image. A run that
+      only images can now be given just :term:`input_fulljones_h5parm`, without
+      :term:`input_h5parm` (unless :term:`dde_mode` is ``hybrid``). The image
+      for the flux-scale normalization also applies them when there are no
+      scalar solutions, so the flux scale is measured on data corrected like
+      the images it normalizes. A supplied
+      file is now also applied when it is stored in the solutions directory of
+      an earlier run, such as ``solutions/calibrate_di_3``: earlier versions took
+      it for a product of that cycle of the current run and skipped it.
+    - When the direction-dependent solutions are applied before imaging
+      (:term:`dde_method` = ``single``), the full-Jones solutions are now
+      applied before them also when the calibration strategy does the
+      direction-dependent solves first. Earlier versions applied them last
+      in that case, which gives wrong corrections when slow-gain solutions
+      are applied, as these do not commute with full-Jones solutions.
+    - The full-Jones solutions supplied through
+      :term:`input_fulljones_h5parm` are now also applied to the data before
+      the direction-independent solves, and before the direction-independent
+      solutions when these are applied before the direction-dependent solves.
+      Earlier versions did the direction-independent solves on data not
+      corrected by them, so their gains could absorb part of the full-Jones
+      solutions, which were then removed a second time.
 
 
 Version 3.0 (unreleased)

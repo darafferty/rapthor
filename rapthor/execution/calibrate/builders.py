@@ -25,6 +25,8 @@ DEFAULT_WSCLEAN_PREDICT_BANDWIDTH_HZ = 2.0e6
 # before DD solves. `fastphase` applies phase000, `slowgain` applies
 # amplitude000, and DI fast+medium already points at the combined phase product.
 SUPPORTED_DD_PREAPPLY_STEPS = {"fastphase", "slowgain", "fulljones", "normalization"}
+# DI solves only pre-apply the full-Jones solutions
+SUPPORTED_DI_PREAPPLY_STEPS = {"fulljones"}
 SOLUTION_LABELS_BY_SOLVE_TYPE = {
     "fast_phase": {"fast"},
     "medium_phase": {"medium1", "medium2"},
@@ -438,20 +440,22 @@ def _validate_applycal_inputs(
 ) -> None:
     if "applycal" not in steps:
         return
-    if mode != "dd":
-        raise ValueError("Pre-application is only supported for DD calibration")
+    label = mode.upper()
 
     applycal_steps_record = input_parms.get("applycal_steps")
     if applycal_steps_record is None:
-        raise ValueError("DD pre-application requires applycal_steps")
+        raise ValueError(f"{label} pre-application requires applycal_steps")
 
     applycal_steps = parse_steps(applycal_steps_record)
     if not applycal_steps:
-        raise ValueError("DD pre-application requires applycal_steps")
+        raise ValueError(f"{label} pre-application requires applycal_steps")
 
-    unsupported_steps = [step for step in applycal_steps if step not in SUPPORTED_DD_PREAPPLY_STEPS]
+    supported_steps = SUPPORTED_DD_PREAPPLY_STEPS if mode == "dd" else SUPPORTED_DI_PREAPPLY_STEPS
+    unsupported_steps = [step for step in applycal_steps if step not in supported_steps]
     if unsupported_steps:
-        raise ValueError("Unsupported DD pre-apply step(s): " + ",".join(sorted(unsupported_steps)))
+        raise ValueError(
+            f"Unsupported {label} pre-apply step(s): " + ",".join(sorted(unsupported_steps))
+        )
 
     missing_inputs = []
     if (
@@ -465,7 +469,7 @@ def _validate_applycal_inputs(
         missing_inputs.append("normalize_h5parm")
 
     if missing_inputs:
-        raise ValueError("DD pre-application requires " + ", ".join(missing_inputs))
+        raise ValueError(f"{label} pre-application requires " + ", ".join(missing_inputs))
 
 
 def _validate_image_predict_inputs(

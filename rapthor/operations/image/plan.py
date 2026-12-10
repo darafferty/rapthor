@@ -227,6 +227,7 @@ def build_image_applycal_steps(
     apply_none: bool,
     di_apply_amplitudes: Optional[bool] = None,
     dd_apply_amplitudes: Optional[bool] = None,
+    apply_supplied_fulljones: bool = False,
 ) -> tuple[list[str], Optional[str]]:
     """
     Build prepare-imaging applycal steps and select the h5parm to apply.
@@ -235,6 +236,10 @@ def build_image_applycal_steps(
     selected files to FileRecord payload values. This helper only decides the
     ordered DP3 step names and which non-full-Jones h5parm the selected steps
     share.
+
+    A full-Jones h5parm, from a ``full_jones`` solve or supplied
+    (``apply_supplied_fulljones``), is applied first, whatever the order of the
+    strategy.
     """
     if apply_none:
         return [], None
@@ -254,13 +259,13 @@ def build_image_applycal_steps(
 
     steps = []
     selected_applycal_h5parm = None
+    apply_fulljones = apply_supplied_fulljones
     for mode, solves in strategy.items():
         for solve in solves:
             if solve not in SOLVE_TYPE_TO_APPLYCAL_STEP:
                 continue
             if solve == "full_jones":
-                if has_fulljones_h5parm:
-                    steps.append(SOLVE_TYPE_TO_APPLYCAL_STEP[solve])
+                apply_fulljones = apply_fulljones or has_fulljones_h5parm
                 continue
 
             candidate_h5parm = dd_h5parm if mode == "dd" else di_h5parm
@@ -284,6 +289,14 @@ def build_image_applycal_steps(
                 step = SOLVE_TYPE_TO_APPLYCAL_STEP[solve]
                 if step not in steps:
                     steps.append(step)
+
+    if apply_fulljones:
+        # The full-Jones solutions sit outside the other solutions: the DI and
+        # DD solves pre-apply them, and a full_jones solve done after the DD
+        # solves fits them against a model corrupted by the DD solutions. They
+        # must therefore be removed first, as full-Jones and diagonal gains do
+        # not commute
+        steps.insert(0, SOLVE_TYPE_TO_APPLYCAL_STEP["full_jones"])
 
     if apply_normalizations:
         steps.append("normalization")

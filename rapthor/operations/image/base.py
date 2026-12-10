@@ -233,6 +233,8 @@ class Image(FlowOperation):
 
     def _resolve_fulljones_h5parm(self):
         fulljones_h5parm = getattr(self.field, "fulljones_h5parm_filename", None)
+        if self.field.fulljones_h5parm_is_supplied():
+            return fulljones_h5parm
         if not self._is_current_cycle_solution(
             fulljones_h5parm,
             cycle_attr="fulljones_h5parm_cycle_number",
@@ -361,6 +363,10 @@ class Image(FlowOperation):
                 else getattr(self.field, "di_apply_amplitudes", False)
             ),
             dd_apply_amplitudes=self.apply_amplitudes,
+            # A supplied full-Jones file is pre-applied in every calibration
+            # cycle, whether or not the strategy has a full_jones solve, so
+            # the imaged data must be corrected with it too
+            apply_supplied_fulljones=self.field.fulljones_h5parm_is_supplied(),
         )
 
         if "fulljones" in steps:
@@ -409,7 +415,6 @@ class Image(FlowOperation):
             "image_frequencybase": [],
             "phasecenter": [],
             "image_name": [],
-            "central_patch_name": [],
             "image_I_cube_name": [],
             "image_Q_cube_name": [],
             "image_U_cube_name": [],
@@ -450,8 +455,6 @@ class Image(FlowOperation):
             )
             values["ntimes"].append([obs.numsamples for obs in self.field.observations])
             values["phasecenter"].append(f"'[{sector.ra}deg, {sector.dec}deg]'")
-            if self.preapply_dd_solutions:
-                values["central_patch_name"].append(sector.central_patch)
             if self.make_image_cube:
                 values["image_I_cube_name"].append(f"{sector.name}_I_freq_cube.fits")
                 values["image_Q_cube_name"].append(f"{sector.name}_Q_freq_cube.fits")
@@ -680,8 +683,13 @@ class Image(FlowOperation):
                     apply_diagonal_solutions=self.field.apply_diagonal_solutions,
                 )
             )
-        elif self.preapply_dd_solutions:
-            self.input_parms.update({"central_patch_name": sector_inputs["central_patch_name"]})
+        elif self.preapply_dd_solutions and prepare_data_h5parm is not None:
+            # The central patch selects the direction of the DD solutions. With
+            # only full-Jones solutions there is none to select, and without a
+            # sky model the sectors have no central patch
+            self.input_parms.update(
+                {"central_patch_name": [sector.central_patch for sector in self.imaging_sectors]}
+            )
         if self.make_image_cube:
             self.input_parms.update({"image_I_cube_name": sector_inputs["image_I_cube_name"]})
             self.input_parms.update({"image_Q_cube_name": sector_inputs["image_Q_cube_name"]})

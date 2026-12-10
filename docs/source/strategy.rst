@@ -29,9 +29,10 @@ Rapthor parset. The options for this parameter are described below:
         fallback used when a custom cycle omits the parameter.
 
 ``strategy = image``
-    This strategy performs imaging only; no calibration is done. As such, a file
-    containing the direction-dependent corrections must be supplied via the
-    :term:`input_h5parm` option in the parset. This strategy should be selected
+    This strategy performs imaging only; no calibration is done. As such, the
+    calibration solutions must be supplied via the :term:`input_h5parm` option,
+    the :term:`input_fulljones_h5parm` option or both. With :term:`dde_mode` =
+    ``hybrid``, :term:`input_h5parm` is required. This strategy should be selected
     only when a full self-calibration has already been done. It is useful, for
     example, for reimaging the data at a different resolution. It can also be
     used to generate calibrated visibilities for a given source or sources (see
@@ -286,6 +287,9 @@ The order of the "dd" and "di" keys sets which of the two is done first:
 The solutions are then used in the imaging of the same cycle as follows:
 
 - Direction-independent solutions (including full-Jones solutions) are applied to the visibilities before imaging.
+  Full-Jones solutions are always applied first, before any other solutions, whatever the order of the "dd"
+  and "di" keys: the other solves are done on data corrected by them, and a full-Jones solve done after the
+  direction-dependent solves is done against a model that includes the direction-dependent solutions.
 - Direction-dependent solutions are applied by WSClean during imaging, facet by facet. If :term:`dde_method` = ``single``, the solutions of the direction closest to the center of each sector are applied to the visibilities before imaging instead.
 
 The solutions found in one cycle are not applied to the data in later cycles in which calibration is done again. They are used only as the starting values for the same solves in the next cycle, which speeds up the convergence of the solver.

@@ -54,7 +54,11 @@ class ImageNormalize(Image):
         """
         # Set the imaging parameters that are optimal for the flux-scale
         # normalization
-        self.apply_none = self.field.h5parm_filename is None
+        # The flux scale must be measured on data corrected like the images it
+        # normalizes, which apply the full-Jones solutions also without scalar ones
+        self.apply_none = (
+            self.field.h5parm_filename is None and self._resolve_fulljones_h5parm() is None
+        )
         self.apply_normalizations = False
         self.disable_clean = False
         self.do_predict = False

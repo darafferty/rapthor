@@ -484,6 +484,7 @@ class SectorStub:
 
 class FieldStub:
     solution_cycle_number = RapthorField.solution_cycle_number
+    fulljones_h5parm_is_supplied = RapthorField.fulljones_h5parm_is_supplied
 
     def __init__(self, tmp_path):
         self.parset = _operation_parset(tmp_path)

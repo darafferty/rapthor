@@ -390,7 +390,13 @@ class Calibrate(FlowOperation):
                 "correcttimesmearing": field.correct_smearing_in_calibration,
                 "max_threads": self.parset["cluster_specific"]["max_threads"],
             }
-            self._apply_solve_plan_inputs(solve_plan)
+            di_applycal_inputs = self._build_di_applycal(field, solve_plan)
+            self.input_parms.update(di_applycal_inputs)
+            dp3_steps = [solve.step for solve in solve_plan]
+            if di_applycal_inputs["applycal_steps"] is not None:
+                # The null step keeps DP3 from writing the corrected data to the input MS
+                dp3_steps = ["applycal", *dp3_steps, "null"]
+            self._apply_solve_plan_inputs(solve_plan, dp3_steps=dp3_steps)
 
             #
             #    "solve1_datause": field.fast_datause ,
@@ -703,12 +709,7 @@ class Calibrate(FlowOperation):
             "DI non-full-Jones",
         )
         applycal_h5parm = self._to_file_record_if_exists(di_h5parm)
-        fulljones_path = self._current_cycle_solution_path(
-            field.fulljones_h5parm_filename,
-            "fulljones_h5parm_cycle_number",
-            "DI full-Jones",
-        )
-        fulljones_h5parm = self._to_file_record_if_exists(fulljones_path)
+        fulljones_h5parm = self._to_file_record_if_exists(self._fulljones_preapply_path(field))
 
         steps = build_calibration_preapply_steps(
             self.mode,
@@ -725,6 +726,36 @@ class Calibrate(FlowOperation):
             "applycal_h5parm": applycal_h5parm,
             "fulljones_h5parm": fulljones_h5parm,
         }
+
+    def _build_di_applycal(self, field, solve_plan):
+        """
+        Prepare the DP3 pre-apply steps used before DI calibration solves.
+
+        Only the full-Jones solutions are pre-applied, and only when the DI
+        solves do not include a full_jones solve, which replaces them.
+        """
+        fulljones_h5parm = self._to_file_record_if_exists(self._fulljones_preapply_path(field))
+        steps = build_calibration_preapply_steps(
+            self.mode,
+            has_di_h5parm=False,
+            has_fulljones_h5parm=fulljones_h5parm is not None,
+            apply_amplitudes=False,
+            apply_normalizations=False,
+            calibration_strategy={"di": [solve.solve_type for solve in solve_plan]},
+        )
+        return {
+            "applycal_steps": f"[{','.join(steps)}]" if steps else None,
+            "fulljones_h5parm": fulljones_h5parm if steps else None,
+        }
+
+    def _fulljones_preapply_path(self, field):
+        if field.fulljones_h5parm_is_supplied():
+            return field.fulljones_h5parm_filename
+        return self._current_cycle_solution_path(
+            field.fulljones_h5parm_filename,
+            "fulljones_h5parm_cycle_number",
+            "DI full-Jones",
+        )
 
     def _current_cycle_solution_path(self, filepath, cycle_attr, label):
         if filepath is None:
