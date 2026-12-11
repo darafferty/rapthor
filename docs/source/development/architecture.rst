@@ -272,13 +272,15 @@ task that runs an external command also writes its output to
        sets are scheduled like chunks, one per worker, so they use idle
        workers and need about 1/S of the memory of a chunk. A cycle is split
        only into as many sets as its chunks leave solve slots idle. With
-       :term:`calibration_solves_per_node` above 1, ``solve_group_N`` runs
-       several chunk or set solves at once in one task, one DP3 process each
-       with a share of the threads, so that only the solves share a node and
-       every other task keeps a worker's node to itself; the operation limits
-       their number by the DP3 memory estimate. The output of each of these
-       solves is logged in ``solve_group_N_solve_chunk_M.log`` (or
-       ``..._set_K.log``). For
+       :term:`calibration_solves_per_node` above 1, one task runs several
+       chunk or set solves at once, one DP3 process each with a share of the
+       threads, so that only the solves share a node and every other task
+       keeps a worker's node to itself; the operation limits their number by
+       the DP3 memory estimate. The task is named after its solves, such as
+       ``solve_chunks_1-3`` or ``solve_chunk_1_sets_1-3``, and the output of
+       each solve is labelled with it, such as ``[chunk_1_set_2]``, in the
+       task's log and logged in a file of its own, such as
+       ``solve_chunk_1_sets_1-3_chunk_1_set_2.log``. For
        each solve in the calibration strategy, ``collect_<solve>``, ``process_<solve>`` and
        ``plot_<solve>`` gather, smooth and plot the solutions.
        ``combine_h5parms`` and ``finalize_solutions`` make the final solution

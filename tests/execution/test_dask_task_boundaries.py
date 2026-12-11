@@ -882,7 +882,7 @@ def test_calibrate_flow_submits_the_solves_in_tasks_of_solves_per_task(monkeypat
     assert [
         (submission["options"]["task_run_name"], submission["args"][1:])
         for submission in group_task.submissions
-    ] == [("solve_group_1", (payload["chunks"][:2], ["solve_chunk_1", "solve_chunk_2"]))]
+    ] == [("solve_chunks_1-2", (payload["chunks"][:2], ["chunk_1", "chunk_2"]))]
     assert [
         (submission["options"]["task_run_name"], submission["args"][1])
         for submission in calibrate_task.submissions

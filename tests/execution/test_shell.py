@@ -380,6 +380,23 @@ def test_run_shell_command_streams_clean_output_to_logger(tmp_path, caplog):
     assert "stream output" not in caplog.text
 
 
+def test_run_shell_command_labels_the_streamed_output_of_a_command(tmp_path, caplog):
+    """A task that runs several commands at once labels each command's lines in its log."""
+    caplog.set_level(logging.INFO, logger="rapthor:shell")
+
+    run_shell_command(
+        ShellCommand(
+            [sys.executable, "-c", "print('first'); print('second')"],
+            working_directory=str(tmp_path),
+            log_suffix="chunk_1_set_2",
+        ),
+        ExecutionConfig(stream_output=True),
+    )
+
+    messages = [record.getMessage() for record in caplog.records if record.name == "rapthor:shell"]
+    assert any("[chunk_1_set_2] first\n[chunk_1_set_2] second" in message for message in messages)
+
+
 def test_run_shell_command_batches_nearby_output_lines(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="rapthor:shell")
 

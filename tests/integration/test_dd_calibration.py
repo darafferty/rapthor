@@ -357,7 +357,10 @@ def test_rapthor_run_thins_the_selfcal_channels(
             1,
             2,
             "3",
-            ["solve_group_1_solve_chunk_1_set_1.log", "solve_group_1_solve_chunk_1_set_2.log"],
+            [
+                "solve_chunk_1_sets_1-2_chunk_1_set_1.log",
+                "solve_chunk_1_sets_1-2_chunk_1_set_2.log",
+            ],
             id="two-solves-per-node",
         ),
     ],

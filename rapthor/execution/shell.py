@@ -450,7 +450,7 @@ def _run_captured_shell_command(
             stderr=subprocess.STDOUT,
         )
 
-        _forward_output(process, output_log_handle, command_logger)
+        _forward_output(process, output_log_handle, command_logger, label=shell_command.log_suffix)
 
         resource_usage = _wait_for_process(process)
 
@@ -555,13 +555,16 @@ def _resource_usage_metrics(usage, elapsed_seconds: float) -> dict:
     return metrics
 
 
-def _forward_output(process, output_log_handle, command_logger):
+def _forward_output(process, output_log_handle, command_logger, label=None):
     """
     Forward output from 'process' to the loggers.
 
     If both loggers are None, the output is still read from the process. This way, the process
-    output pipe doesn't get full, which could block the process.
+    output pipe doesn't get full, which could block the process. A label starts each line
+    sent to command_logger, so that the output of commands that run at the same time in one
+    task can be told apart.
     """
+    prefix = f"[{label}] " if label else ""
 
     # Read until either the buffer contains STREAM_LOG_MAX_LINES_PER_RECORD lines or
     # STREAM_LOG_FLUSH_INTERVAL_SECONDS seconds have passed.
@@ -597,7 +600,7 @@ def _forward_output(process, output_log_handle, command_logger):
             output_log_handle.write(line)
         if command_logger is not None:
             text = line.rstrip("\r\n")
-            buffer.extend(text.splitlines() or [text])
+            buffer.extend(prefix + part for part in text.splitlines() or [text])
             if len(buffer) >= STREAM_LOG_MAX_LINES_PER_RECORD:
                 _flush_stream_log(command_logger, buffer)
 

@@ -4103,6 +4103,24 @@ def test_run_calibrate_flow_runs_several_solves_in_one_task(
     ]
 
 
+@pytest.mark.parametrize(
+    "numbers, expected_name",
+    [
+        pytest.param([(1, None)], "solve_chunk_1", id="chunk"),
+        pytest.param([(1, 2)], "solve_chunk_1_set_2", id="set"),
+        pytest.param([(1, None), (2, None), (3, None)], "solve_chunks_1-3", id="chunks"),
+        pytest.param([(1, 1), (1, 2), (1, 3)], "solve_chunk_1_sets_1-3", id="sets"),
+        pytest.param(
+            [(1, 4), (2, 1), (2, 2)], "solve_chunk_1_set_4_chunk_2_sets_1-2", id="sets-of-two"
+        ),
+        pytest.param([(1, None), (2, 1)], "solve_chunk_1_chunk_2_set_1", id="chunk-and-set"),
+    ],
+)
+def test_solve_tasks_are_named_after_their_solves(numbers, expected_name):
+    """The dashboard shows which chunks and sets each task solves."""
+    assert calibrate_module._solve_task_name(numbers) == expected_name
+
+
 def test_run_calibrate_chunks_waits_for_every_solve_before_raising(
     tmp_path, fake_calibrate_shell_operation_cls
 ):
