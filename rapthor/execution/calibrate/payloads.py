@@ -115,8 +115,9 @@ class CalibratePayload(TypedDict, total=False):
     predict_images: list[str]
     has_slow_gain_solve: bool
     max_threads: int
-    # Number of solves that one task runs at the same time, sharing max_threads
-    solves_per_task: int
+    # Number of tasks over which the solves are spread, each running its solves at the
+    # same time and sharing max_threads among them (None: one task per solve)
+    solve_tasks: Optional[int]
     maxiter: int
     llssolver: str
     propagatesolutions: bool

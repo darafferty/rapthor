@@ -95,6 +95,30 @@ def calibration_channel_reduction(
     return 1, channel_sets
 
 
+def calibration_solve_tasks(solve_count: int, nodes: int, solves_per_task: int) -> int:
+    """Return the number of tasks over which to spread the solves of a calibration.
+
+    Each task runs up to solves_per_task solves at once on one node. The tasks are a
+    multiple of the nodes, so that every node runs as many of them, one after the
+    other, and the solves are spread evenly over them: 12 solves of up to 3 per task
+    on 5 nodes are 5 tasks of 3, 3, 2, 2 and 2 solves, rather than 4 tasks of 3 that
+    leave a node idle.
+    """
+    nodes = max(1, nodes)
+    rounds = math.ceil(solve_count / (nodes * max(1, solves_per_task)))
+    return max(1, min(solve_count, nodes * rounds))
+
+
+def calibration_solve_task_sizes(solve_count: int, tasks: int) -> list[int]:
+    """Return how many of the solve_count solves each of the tasks runs.
+
+    The solves are spread evenly: where the tasks do not divide them, the first tasks
+    take one solve more than the others.
+    """
+    size, larger = divmod(solve_count, tasks)
+    return [size + (index < larger) for index in range(tasks)]
+
+
 def thinned_first_channel(channel_step: int) -> int:
     """Return the first of the channels kept when one of every channel_step is used.
 
