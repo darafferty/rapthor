@@ -56,11 +56,11 @@ This release includes the following changes:
     - Self calibration can now use only one of every N channels, set by the
       experimental option :term:`selfcal_channel_step` (default 1, all
       channels), which lowers the memory use of its direction-dependent
-      calibration and its imaging and usually makes them faster. The thinned
-      solves run without baseline-dependent averaging, so with it enabled the
-      gain in speed is smaller than the channel step. The final cycle uses all
-      channels. It needs a DP3 with ``msin.chanstep`` and the ``chanstep`` of
-      the ``filter`` step, which Rapthor checks before it starts.
+      calibration and its imaging and usually makes them faster. Thinned data
+      are averaged with baseline-dependent averaging in time only. The final
+      cycle uses all channels. It needs a DP3 with ``msin.chanstep`` and the
+      ``chanstep`` of the ``filter`` step, which Rapthor checks before it
+      starts.
     - The direction-dependent solves of cycles that use all channels can now be
       split into interleaved channel sets, set by the experimental option
       :term:`calibration_channel_sets` (default 1, no split). Each set is solved
