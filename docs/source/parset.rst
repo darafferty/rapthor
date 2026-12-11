@@ -711,10 +711,16 @@ The available options are described below under their respective sections.
         the sets are numbered from 1 (``solve_chunk_N_set_1``) and their solution
         tables from 0 (``fast_phase_0_set0.h5parm``), as for the time chunks.
 
-        Each process holds about 1/S of the data, so its memory use is about S
-        times lower. The sets run as separate tasks, so they also spread over
-        nodes that the time chunks leave idle, but there is no gain in time when
-        every node already has a chunk, as each node runs one solve at a time.
+        The sets run as separate tasks, so they spread over nodes that the time
+        chunks leave idle, and each process holds about 1/S of the data, so its
+        memory use is about S times lower. As each node runs one solve at a time,
+        a split gains time only where the time chunks leave nodes idle, so S is a
+        maximum: each chunk is split into at most as many sets as there are nodes
+        (see :term:`max_nodes`) per chunk, rounded down. With S = 4, for example,
+        the 3 time chunks of a selfcal cycle with 10-minute solves of 30 minutes of
+        data (see :term:`selfcal_data_minutes`) are split into 2 sets on 6 nodes and
+        into 4 sets on 12 nodes, but a cycle with a chunk on every node is not
+        split.
 
         Only cycles that use all channels are split: a thinned selfcal cycle (see
         :term:`selfcal_channel_step`) is not. The direction-independent solves, the
@@ -731,7 +737,8 @@ The available options are described below under their respective sections.
         earlier solves, so the merged solutions match a solve of all channels only
         approximately, and their quality is still being measured. It needs the same
         DP3 as :term:`selfcal_channel_step`, and a run must be resumed with the
-        number of sets that it started with.
+        value that it started with (the number of sets of the cycles that have
+        not run yet may still change with the number of nodes).
 
 .. _parset_imaging_options:
 

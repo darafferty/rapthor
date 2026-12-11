@@ -48,8 +48,9 @@ This release includes the following changes:
     - The direction-dependent solves of cycles that use all channels can now be
       split into interleaved channel sets, set by the experimental option
       :term:`calibration_channel_sets` (default 1, no split). Each set is solved
-      as a separate task, which uses less memory and can run on a node that
-      would otherwise be idle, and the solutions of the sets are then merged.
+      as a separate task, which uses less memory and runs on a node that the time
+      chunks leave idle, and the solutions of the sets are then merged. A cycle
+      is split only as far as its time chunks leave nodes idle.
       It needs the same DP3 as :term:`selfcal_channel_step`.
     - The baseline-dependent averaging before the calibration solves (see
       :term:`bda_timebase <bda_timebase (calibration)>`) now also keeps
