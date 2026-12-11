@@ -318,11 +318,13 @@ def test_rapthor_run_thins_the_selfcal_channels(
         if operation.startswith("image"):
             assert "bdaavg" in dp3_arguments["steps"], operation
             assert float(dp3_arguments["bdaavg.frequencybase"]) == (0.0 if thinned else 1000.0)
-    # Thinned data are not averaged with BDA before the solves
+    # Thinned data are averaged with BDA in time only before the solves
     calibrate_arguments = first_command_arguments(
         working_dir, operation="calibrate_1", executable="DP3"
     )
-    assert "bdaavg" not in calibrate_arguments["steps"]
+    assert "bdaavg" in calibrate_arguments["steps"]
+    assert float(calibrate_arguments["bdaavg.timebase"]) > 0.0
+    assert float(calibrate_arguments["bdaavg.frequencybase"]) == 0.0
     # The 4 channels kept give at most 4 output channels
     wsclean_records = find_command_records(
         working_dir, operation="image_1", executable="wsclean", contains="-channels-out"
@@ -384,8 +386,9 @@ def test_rapthor_run_splits_the_dd_solves_into_channel_sets(
         ("0", "2", "fast_phase_0_set0.h5parm", "4"),
         ("1", "2", "fast_phase_0_set1.h5parm", "4"),
     ]
-    # The data of the sets are not averaged with BDA
-    assert all("bdaavg" not in record.arguments["steps"] for record in set_commands)
+    # The data of the sets are averaged with BDA in time only
+    assert all("bdaavg" in record.arguments["steps"] for record in set_commands)
+    assert all(float(record.arguments["bdaavg.frequencybase"]) == 0.0 for record in set_commands)
     di_arguments = first_command_arguments(
         working_dir, operation="calibrate_di_1", executable="DP3"
     )

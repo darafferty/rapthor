@@ -119,8 +119,8 @@ See [operation semantics](../docs/source/operations.rst),
   chunk boundaries, and keep calibration/imaging averaging settings compatible.
 - Thinning (`selfcal_channel_step`) keeps every Nth channel over the whole band
   after averaging; it never averages, so it must follow frequency averaging and
-  must not be combined with frequency BDA (thinned solves run without BDA, as
-  DP3's BDA solve misplaces their frequencies). It reduces sensitivity, not
+  must not be combined with frequency BDA (thinned solves and images are
+  averaged with BDA in time only). It reduces sensitivity, not
   smearing. All observations of a field use the same channels. Only thinned
   selfcal DD solves and imaging use it: DI solves (model columns predicted for
   all channels), normalization and the final cycle use all channels, and the
