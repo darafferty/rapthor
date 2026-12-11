@@ -47,9 +47,7 @@ This release includes the following changes:
       model images now cover the outlier sources whenever they are included in
       the calibration, such as in the first final cycle. Earlier versions
       made the model images only as large as the imaging sectors after the
-      first cycle, so the outlier sources were left out of the model. The
-      model images also keep a pixel beyond the farthest source, which could
-      otherwise be left out, also in the first cycle.
+      first cycle, so the outlier sources were left out of the model.
     - Calibration, prediction and imaging now always read the input data from
       the column set by :term:`data_colname`, and read ``DATA`` only from the
       data that Rapthor wrote. Earlier versions read the ``DATA`` column of the
@@ -111,6 +109,31 @@ This release includes the following changes:
       Earlier versions did the direction-independent solves on data not
       corrected by them, so their gains could absorb part of the full-Jones
       solutions, which were then removed a second time.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      pixel size of the model images is now set by the longest baseline of the
+      data at its highest frequency, instead of by the :term:`cellsize_arcsec`
+      of the imaging, so that WSClean draws both point and Gaussian sources
+      correctly for all baselines. The images are coarser, and so faster to
+      predict from, when the imaging cells are smaller than needed. They also
+      keep 64 pixels beyond the farthest source, for the window in which WSClean
+      draws each source; a margin of one pixel changed the model of a source
+      near the edge by about 30%. A model image that would exceed 16384 pixels
+      on a side gets pixels no smaller than a third of the imaging cells
+      instead, with a warning that gives the longest baseline for which the
+      model is then correct, and a warning is logged when a model image still
+      exceeds that size. Rapthor stops with an error, rather than a
+      "math domain error", if the sky model has sources so far from the phase
+      centre that the model image would reach beyond the horizon.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      model images are now always centred on the phase centre. After the first
+      cycle they were centred on the middle of the imaging sectors, but DP3 and
+      WSClean place a model image at the phase centre, so the model was wrong
+      whenever the sectors were not centred on it, for example with
+      :term:`grid_center_ra` and :term:`grid_center_dec` or with sectors
+      defined by the user.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      calibration facets now cover exactly the model image. They were 20%
+      wider.
     - With :term:`use_image_based_predict` and :term:`use_array_beam` set to
       ``False``, DP3 now applies the full beam to the model predicted from the
       model images. Earlier versions applied only the array factor, so the
@@ -138,6 +161,10 @@ This release includes the following changes:
       reordered for the first patch. WSClean also now divides the model by the beam
       applied to the data in :term:`data_colname`, instead of the one applied to
       the ``DATA`` column.
+    - With :term:`use_wsclean_predict`, WSClean now predicts the model from the
+      model images at their own resolution. It resampled them to the resolution
+      of the longest baseline when their cells were smaller than needed, which
+      changed the model by up to 1%.
 
 
 Version 3.0 (unreleased)

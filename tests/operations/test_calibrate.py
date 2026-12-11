@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
+from rapthor.execution.calibrate.prediction import model_image_region_widths
 from rapthor.execution.calibrate.solves import build_calibrate_chunk_command
 from rapthor.lib.field import Field as RapthorField
 from rapthor.lib.records import file_record
@@ -160,7 +161,14 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
         def __init__(self, parset):
             self.parset = parset
             self.calibration_diagnostics = []
-            self.observations = []
+            # The longest baselines, of 1e4 wavelengths, are in the second observation.
+            # A w of zero keeps the cell sizes simple.
+            self.observations = [
+                mocker.NonCallableMagicMock(
+                    **{"get_max_uvw_wavelengths.return_value": (max_uv, 0.0)}
+                )
+                for max_uv in (5e3, 1e4)
+            ]
 
             # Needed for arithmetic in set_input_parameters
             self.ntimechunks = 2
@@ -386,65 +394,110 @@ class TestCalibrate:
             == expected
         )
 
-    @pytest.mark.parametrize("cycle,have_full_field_sector", [(1, False), (1, True), (2, False)])
-    def test_get_model_image_parameters(
-        self, single_source_sky_model, calibrate_field, mocker, cycle, have_full_field_sector
+    @pytest.mark.parametrize(
+        "prediction, draws_model",
+        [
+            pytest.param({}, False, id="sky_model"),
+            pytest.param({"use_image_based_predict": True}, True, id="dp3_image"),
+            pytest.param({"use_wsclean_predict": True}, True, id="wsclean"),
+            pytest.param({"generate_screens": True}, True, id="screens"),
+        ],
+    )
+    def test_model_image_geometry_is_found_only_for_image_based_prediction(
+        self, calibrate_field, caplog, prediction, draws_model
     ):
+        """Finding the model image geometry reads all baseline coordinates of the data,
+        so it is skipped when the model is predicted from the sky model directly."""
+        field = calibrate_field
+        for name, value in prediction.items():
+            setattr(field, name, value)
+        calibrate = Calibrate("dd", field=field, index=1)
+
+        with caplog.at_level("WARNING", logger="rapthor:calibrate"):
+            calibrate.set_input_parameters()
+
+        for observation in field.observations:
+            assert observation.get_max_uvw_wavelengths.called is draws_model
+        assert (calibrate.input_parms["model_image_imsize"] is not None) is draws_model
+        # The sky model source lies 35 degrees from the field centre, so a model image
+        # would be large enough for a warning
+        assert ("model image" in caplog.text) is draws_model
+
+    @pytest.mark.parametrize("cycle", [1, 2])
+    def test_get_model_image_parameters(self, single_source_sky_model, calibrate_field, cycle):
+        """The cells suit the longest baselines of all observations, whatever the cells of
+        the imaging: s = 0.4 / 1e4 rad for 1e4 wavelengths, so 8.251 arcsec."""
         sky_model = single_source_sky_model
         field = calibrate_field
+        field.ra, field.dec = sky_model["ra"], sky_model["dec"]
+        field.parset["imaging_specific"] = {"cellsize_arcsec": 2}
 
-        bandwidth = 1e6  # hardcoded value in Rapthor.
-        cellsize_arcsec = 2
-        cellsize_degrees = cellsize_arcsec / 3600.0
-        cellsize_pixels = 1800
-        width_ra_pixels = field.sector_bounds_width_ra * cellsize_pixels
-        width_dec_pixels = field.sector_bounds_width_dec * cellsize_pixels
+        frequency_bandwidth, center_coords, size, cellsize = Calibrate(
+            "dd", field, index=cycle
+        )._get_model_image_parameters()
 
-        # Setup the field for the test, centered on the sky model source
-        field.ra = field.sector_bounds_mid_ra = sky_model["ra"]
-        field.dec = field.sector_bounds_mid_dec = sky_model["dec"]
-        field.parset["imaging_specific"] = {"cellsize_arcsec": cellsize_arcsec}
-        if have_full_field_sector:
-            field.full_field_sector = mocker.NonCallableMagicMock()
-            field.full_field_sector.cellsize_deg = cellsize_degrees
-            field.full_field_sector.imsize = [width_ra_pixels, width_dec_pixels]
-
-        # Act
-        calibrate_dd = Calibrate("dd", field, index=cycle)
-        frequency_bandwidth, center_coords, size, cellsize = (
-            calibrate_dd._get_model_image_parameters()
-        )
-
-        # Assert. In this test, all scenarios yield equal values, except for the size.
-        assert frequency_bandwidth == [sky_model["reference_frequency"], bandwidth]
+        assert frequency_bandwidth == [sky_model["reference_frequency"], 1e6]
         assert center_coords == ("0:16:00.000000", "+2.00.00.000000")
-        if cycle == 1 and not have_full_field_sector:
-            # A pixel on each side of the source, at the center
-            assert size == [2, 2]
-        else:
-            assert size == [width_ra_pixels, width_dec_pixels]
-        assert cellsize == cellsize_degrees
+        # 64 pixels on each side of the source, for WSClean's sinc window
+        assert size == [128, 128]
+        assert cellsize * 3600 == pytest.approx(8.251, abs=1e-3)
+
+    @pytest.mark.parametrize("cycle", [1, 2])
+    def test_model_image_is_centered_on_the_phase_center(
+        self, single_source_sky_model, calibrate_field, cycle
+    ):
+        """Neither DP3 nor WSClean reads the center of the model image: both place it at
+        the phase center of the data. So the image stays centered on the field, also
+        after the first cycle when the imaging sectors are centered elsewhere."""
+        field = calibrate_field
+        field.ra, field.dec = single_source_sky_model["ra"], single_source_sky_model["dec"]
+        field.sector_bounds_mid_ra, field.sector_bounds_mid_dec = 5.0, 3.5
+
+        _, center_coords, size, _ = Calibrate(
+            "dd", field, index=cycle
+        )._get_model_image_parameters()
+
+        assert center_coords == ("0:16:00.000000", "+2.00.00.000000")
+        # 64 pixels on each side of the source at the center
+        assert size == [128, 128]
+
+    def test_facet_region_covers_the_model_image(self, calibrate_field):
+        """The facet region box is centered with the model image on the phase center
+        and covers it exactly."""
+        field = calibrate_field
+        field.use_image_based_predict = True
+        calibrate = Calibrate("dd", field=field, index=2)
+
+        calibrate.set_input_parameters()
+
+        inputs = calibrate.input_parms
+        assert inputs["model_image_ra_dec"] == ["2:48:00.000000", "-42.00.00.000000"]
+        assert (inputs["ra_mid"], inputs["dec_mid"]) == (42.0, -42.0)
+        assert [
+            inputs["facet_region_width_ra"],
+            inputs["facet_region_width_dec"],
+        ] == model_image_region_widths(inputs["model_image_imsize"], inputs["model_image_cellsize"])
 
     @pytest.mark.parametrize(
         "cycle, center, expected_size",
         [
-            pytest.param(2, (5.9, 4.4), [7200, 9000], id="source_in_a_sector_corner"),
-            pytest.param(2, (4.0, 5.0), [7200, 10798], id="outlier_beyond_the_sectors"),
-            pytest.param(1, (4.0, 5.0), [2, 10798], id="extent_of_an_external_model"),
+            pytest.param(2, (5.9, 4.4), [1788, 2220], id="source_in_a_sector_corner"),
+            pytest.param(2, (4.0, 5.0), [128, 2748], id="outlier_beyond_the_sectors"),
+            pytest.param(1, (4.0, 5.0), [128, 2748], id="extent_of_an_external_model"),
         ],
     )
     def test_model_image_covers_all_sources(
         self, single_source_sky_model, calibrate_field, cycle, center, expected_size
     ):
-        """The model image covers the sky model source at (4, 2) degrees, 3 degrees south
-        of the center, with a pixel to spare on each side of it, in WSClean's projection.
-        After the first cycle, it also covers the imaging sectors (4 by 5 degrees, which
-        include a source in their corner)."""
+        """The model image covers the sky model source at (4, 2) degrees with 64 pixels
+        of 8.3 arcsec to spare on each side of it, in WSClean's projection, whether or
+        not the source lies in the imaging sectors (4 by 5 degrees). From a phase center
+        at (5.9, 4.4) degrees, the source lies 828 by 1046 pixels away; 3 degrees south,
+        1308 pixels.
+        Each axis is rounded up to a multiple of 4 pixels."""
         assert (single_source_sky_model["ra"], single_source_sky_model["dec"]) == (4.0, 2.0)
         field = calibrate_field
-        field.parset["imaging_specific"] = {"cellsize_arcsec": 2}
         field.ra, field.dec = center
-        field.sector_bounds_mid_ra, field.sector_bounds_mid_dec = center
 
         _, _, size, _ = Calibrate("dd", field, index=cycle)._get_model_image_parameters()
 
@@ -452,8 +505,8 @@ class TestCalibrate:
 
     def test_model_image_covers_gaussian_sources(self, calibrate_field, tmp_path):
         """A 120-arcsec Gaussian at the center keeps 3 standard deviations of its major
-        axis (153 arcsec, or 77 pixels) on each side, although the sources are spread
-        along the Dec axis only."""
+        axis (153 arcsec, or 19 pixels) and 64 pixels on each side, although the sources
+        are spread along the Dec axis only."""
         sky_model = tmp_path / "gaussian_sky.txt"
         sky_model.write_text(
             "FORMAT = Name, Type, Ra, Dec, I, MajorAxis, MinorAxis, Orientation, "
@@ -463,12 +516,11 @@ class TestCalibrate:
         )
         field = calibrate_field
         field.calibration_skymodel_file = str(sky_model)
-        field.parset["imaging_specific"] = {"cellsize_arcsec": 2}
         field.ra, field.dec = 4.0, 2.0
 
         _, _, size, _ = Calibrate("dd", field, index=1)._get_model_image_parameters()
 
-        assert size == [156, 1802]
+        assert size == [168, 568]
 
     @pytest.mark.parametrize(
         "mode, solve", [("dd", "fast_only"), ("dd", "with_slowgain"), ("di", "fulljones")]

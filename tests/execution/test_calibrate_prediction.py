@@ -1,3 +1,4 @@
+import math
 import os
 import shlex
 from pathlib import Path
@@ -297,45 +298,54 @@ def _sky_model(tmp_path, *sources, columns="Name, Type, Ra, Dec, I"):
     return lsmtool.load(str(path))
 
 
-# 1.5-arcsec pixels, so that the sizes can be checked by hand
-CELLSIZE = 1.5 / 3600  # deg/pixel
+# Baselines of up to 1e4 wavelengths need cells of 0.4 / 1e4 rad (8.251 arcsec), so
+# that they reach 0.4 cycles per pixel
+MAX_UV_WAVELENGTHS = 1e4
+CELLSIZE_DEG = math.degrees(4e-5)
 
 
+# The size of each axis is a multiple of 4 pixels, which DP3 needs to place the model
 @pytest.mark.parametrize(
     ("sources", "center", "expected_size"),
     [
-        # A pixel on each side of the source
-        pytest.param(["a, POINT, 10.0, 0.0, 1.0"], (10.0, 0.0), [2, 2], id="source_at_center"),
-        # l = sin(1 deg) = 2399.88 pixels, rounded up to 2400, plus a pixel, on each side
-        pytest.param(["a, POINT, 11.0, 0.0, 1.0"], (10.0, 0.0), [4802, 2], id="source_east"),
+        # 64 pixels on each side of the source, for WSClean's sinc window
+        pytest.param(["a, POINT, 10.0, 0.0, 1.0"], (10.0, 0.0), [128, 128], id="source_at_center"),
+        # l = sin(1 deg) = 436.31 pixels, rounded up to 437, plus 64, on each side: 1002,
+        # rounded up to 1004
+        pytest.param(["a, POINT, 11.0, 0.0, 1.0"], (10.0, 0.0), [1004, 128], id="source_east"),
         # The image is centered, so the farthest source on either side sets each axis:
-        # m = sin(0.5 deg) = 1199.98 pixels
+        # m = sin(0.5 deg) = 218.16 pixels
         pytest.param(
             ["a, POINT, 9.0, 0.0, 1.0", "b, POINT, 10.0, 0.5, 1.0"],
             (10.0, 0.0),
-            [4802, 2402],
+            [1004, 568],
             id="sources_west_and_north",
         ),
         # At a Dec of 60 deg, 2 deg of RA is 1 deg on the sky: l = cos(60 deg) sin(2 deg)
-        # = 2399.51 pixels. The source also lies north of the center in the projection,
-        # as the circle of constant Dec curves away from the center: m = 36.27 pixels
+        # = 436.24 pixels. The source also lies north of the center in the projection,
+        # as the circle of constant Dec curves away from the center: m = 6.59 pixels
         pytest.param(
-            ["a, POINT, 12.0, 60.0, 1.0"], (10.0, 60.0), [4802, 76], id="source_east_at_high_dec"
+            ["a, POINT, 12.0, 60.0, 1.0"], (10.0, 60.0), [1004, 144], id="source_east_at_high_dec"
         ),
     ],
 )
-def test_covering_image_size_covers_each_source_in_wsclean_projection(
+def test_model_image_geometry_covers_each_source_in_wsclean_projection(
     tmp_path, sources, center, expected_size
 ):
     skymodel = _sky_model(tmp_path, *sources)
 
-    assert calibrate_prediction.covering_image_size(skymodel, center, CELLSIZE) == expected_size
+    cellsize, size = calibrate_prediction.model_image_geometry(
+        skymodel, center, MAX_UV_WAVELENGTHS, 0.0
+    )
+
+    assert cellsize == pytest.approx(CELLSIZE_DEG)
+    assert size == expected_size
 
 
-def test_covering_image_size_covers_three_standard_deviations_of_gaussian_sources(tmp_path):
-    # A 60-arcsec Gaussian at the center: 3 sigma = 3 * 60 / 2.355 = 76.4 arcsec, or 50.96
-    # pixels, rounded up to 51, plus a pixel, on each side and along both axes. The point
-    # source 1 deg east has no extent
+def test_model_image_geometry_covers_three_standard_deviations_of_gaussian_sources(tmp_path):
+    # A 60-arcsec Gaussian at the center: 3 sigma = 3 * 60 / 2.355 = 76.4 arcsec, or 9.26
+    # pixels, rounded up to 10, plus 64, on each side and along both axes: 148. The
+    # point source 1 deg east has no extent
     skymodel = _sky_model(
         tmp_path,
         "gauss, GAUSSIAN, 10.0, 0.0, 1.0, 60.0, 30.0, 0.0",
@@ -343,7 +353,147 @@ def test_covering_image_size_covers_three_standard_deviations_of_gaussian_source
         columns="Name, Type, Ra, Dec, I, MajorAxis, MinorAxis, Orientation",
     )
 
-    assert calibrate_prediction.covering_image_size(skymodel, (10.0, 0.0), CELLSIZE) == [
-        4802,
-        104,
+    _, size = calibrate_prediction.model_image_geometry(
+        skymodel, (10.0, 0.0), MAX_UV_WAVELENGTHS, 0.0
+    )
+
+    assert size == [1004, 148]
+
+
+def test_model_image_geometry_leaves_room_for_the_w_term_at_the_image_edge(tmp_path):
+    # The image reaches d = sin(1 deg) + 64 * 4e-5 = 0.020012 from its center, where a w
+    # of 1e4 wavelengths spreads a visibility over +-200.1 wavelengths, so the cells
+    # shrink to s = 0.4 / 10200.1 rad, or 8.089 arcsec
+    skymodel = _sky_model(tmp_path, "a, POINT, 11.0, 0.0, 1.0")
+
+    cellsize, size = calibrate_prediction.model_image_geometry(
+        skymodel, (10.0, 0.0), MAX_UV_WAVELENGTHS, 1e4
+    )
+
+    assert cellsize * 3600 == pytest.approx(8.089, abs=1e-3)
+    # l = 445.04 pixels, rounded up to 446, plus 64, on each side
+    assert size == [1020, 128]
+
+
+def test_model_image_geometry_warns_about_a_large_image(tmp_path, caplog):
+    # Baselines of 1e6 wavelengths need cells of 0.08 arcsec: 44000 pixels per degree
+    skymodel = _sky_model(tmp_path, "a, POINT, 11.0, 0.0, 1.0")
+
+    with caplog.at_level("WARNING", logger="rapthor:calibrate"):
+        _, size = calibrate_prediction.model_image_geometry(skymodel, (10.0, 0.0), 1e6, 0.0)
+
+    assert size[0] > calibrate_prediction.MAX_MODEL_IMAGE_SIZE
+    assert f"model image is {size[0]} x {size[1]} pixels" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "source, distance",
+    [
+        # l = 1: the image would reach the horizon
+        pytest.param("a, POINT, 100.0, 0.0, 1.0", 90.0, id="at_the_horizon"),
+        # l = m = 0, but on the far side of the sky
+        pytest.param("a, POINT, 190.0, 0.0, 1.0", 180.0, id="on_the_far_side"),
+    ],
+)
+def test_model_image_geometry_rejects_a_sky_model_beyond_the_horizon(tmp_path, source, distance):
+    skymodel = _sky_model(tmp_path, "b, POINT, 11.0, 0.0, 1.0", source)
+
+    with pytest.raises(ValueError, match=f"up to {distance:.1f} degrees .* beyond the horizon"):
+        calibrate_prediction.model_image_geometry(skymodel, (10.0, 0.0), MAX_UV_WAVELENGTHS, 0.0)
+
+
+def test_model_image_geometry_limits_the_cells_of_a_large_image_by_the_imaging_cells(
+    tmp_path, caplog
+):
+    """An image of 0.08 arcsec cells would be 44000 pixels wide, so it gets cells of a
+    third of the 1.5 arcsec imaging cells, which sample baselines of up to 0.4 / 0.5
+    arcsec = 165012 wavelengths."""
+    skymodel = _sky_model(tmp_path, "a, POINT, 11.0, 0.0, 1.0")
+
+    with caplog.at_level("WARNING", logger="rapthor:calibrate"):
+        cellsize, size = calibrate_prediction.model_image_geometry(
+            skymodel, (10.0, 0.0), 1e6, 0.0, imaging_cellsize=1.5 / 3600
+        )
+
+    assert cellsize * 3600 == pytest.approx(0.5)
+    assert max(size) <= calibrate_prediction.MAX_MODEL_IMAGE_SIZE
+    assert "1/3 of the imaging cells (0.500 arcsec)" in caplog.text
+    assert "only for baselines of up to about 165012 wavelengths" in caplog.text
+    assert "model image is" not in caplog.text
+
+
+def test_model_image_geometry_keeps_the_cells_of_a_large_image_finer_than_the_limit(
+    tmp_path, caplog
+):
+    """A third of 0.15 arcsec imaging cells is finer than the 0.08 arcsec cells that
+    the baselines need, so the image keeps those and is still reported as large."""
+    skymodel = _sky_model(tmp_path, "a, POINT, 11.0, 0.0, 1.0")
+
+    with caplog.at_level("WARNING", logger="rapthor:calibrate"):
+        cellsize, size = calibrate_prediction.model_image_geometry(
+            skymodel, (10.0, 0.0), 1e6, 0.0, imaging_cellsize=0.15 / 3600
+        )
+
+    assert cellsize * 3600 == pytest.approx(math.degrees(0.4 / 1e6) * 3600, rel=1e-3)
+    assert size[0] > calibrate_prediction.MAX_MODEL_IMAGE_SIZE
+    assert "imaging cells" not in caplog.text
+    assert f"model image is {size[0]} x {size[1]} pixels" in caplog.text
+
+
+def test_model_image_geometry_ignores_the_imaging_cells_for_an_image_that_is_not_large(
+    tmp_path,
+):
+    skymodel = _sky_model(tmp_path, "a, POINT, 11.0, 0.0, 1.0")
+
+    cellsize, _ = calibrate_prediction.model_image_geometry(
+        skymodel, (10.0, 0.0), MAX_UV_WAVELENGTHS, 0.0, imaging_cellsize=60.0 / 3600
+    )
+
+    assert cellsize == pytest.approx(CELLSIZE_DEG)
+
+
+@pytest.mark.parametrize(
+    ("widths", "uncovered"),
+    [
+        pytest.param(None, False, id="model_image_region_widths"),
+        # A box as wide as the image in the TAN projection misses its edges
+        pytest.param([10.0, 5.0], True, id="image_widths"),
+    ],
+)
+def test_facet_region_covers_the_model_image_up_to_its_edges(tmp_path, widths, uncovered):
+    """The facets cover the 10 by 5 degree model image, drawn in WSClean's SIN
+    projection, without leaving out a pixel and with little to spare."""
+    from astropy.wcs import WCS
+    from shapely.geometry import Polygon, box
+    from shapely.ops import unary_union
+
+    from rapthor.execution.regions import read_facets
+
+    center = (150.0, 60.0)
+    size, cellsize = [1000, 500], 0.01
+    skymodel = tmp_path / "patches.txt"
+    patches = [
+        (name, *lsmtool.utils.format_coordinates(ra, dec))
+        for name, ra, dec in [("a", 142.0, 58.0), ("b", 157.0, 61.5), ("c", 150.0, 60.0)]
     ]
+    skymodel.write_text(
+        "FORMAT = Name, Type, Patch, Ra, Dec, I\n"
+        + "".join(
+            f" , , {name}, {ra}, {dec}\n{name}_src, POINT, {name}, {ra}, {dec}, 1.0\n"
+            for name, ra, dec in patches
+        )
+    )
+    widths = widths or calibrate_prediction.model_image_region_widths(size, cellsize)
+    facets = read_facets(str(skymodel), *center, *widths)
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---SIN", "DEC--SIN"]
+    wcs.wcs.crval = center
+    wcs.wcs.crpix = [size[0] / 2 + 1, size[1] / 2 + 1]
+    wcs.wcs.cdelt = [-cellsize, cellsize]
+    image = box(-0.5, -0.5, size[0] - 0.5, size[1] - 0.5)
+
+    covered = unary_union([Polygon(wcs.wcs_world2pix(facet.vertices, 0)) for facet in facets])
+
+    assert len(facets) == 3
+    assert (image.difference(covered).area > 0.01) is uncovered
+    assert covered.area < 1.01 * image.area

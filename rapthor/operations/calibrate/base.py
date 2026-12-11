@@ -10,7 +10,10 @@ import numpy as np
 
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
 from rapthor.execution.calibrate.flow import calibrate_flow
-from rapthor.execution.calibrate.prediction import covering_image_size
+from rapthor.execution.calibrate.prediction import (
+    model_image_geometry,
+    model_image_region_widths,
+)
 from rapthor.lib import miscellaneous as misc
 from rapthor.lib.records import DirectoryRecord, FileRecord
 from rapthor.operations.calibrate.plan import (
@@ -100,15 +103,24 @@ class Calibrate(FlowOperation):
             # --- Sky model configuration ---
             # Define the input sky model
             num_spectral_terms = misc.get_max_spectral_terms(calibration_skymodel_file)
-            (
-                model_image_frequency_bandwidth,
-                model_image_ra_dec,
-                model_image_imsize,
-                model_image_cellsize,
-            ) = self._get_model_image_parameters()
-            model_image_frequency_bandwidth = list(model_image_frequency_bandwidth)
-            model_image_ra_dec = [str(value) for value in model_image_ra_dec]
-            model_image_imsize = [int(value) for value in model_image_imsize]
+            model_image_frequency_bandwidth = model_image_ra_dec = model_image_imsize = None
+            model_image_cellsize = None
+            facet_region_widths = [None, None]
+            # Only image-based prediction, which screen generation also uses, draws model
+            # images, and their geometry reads all baseline coordinates of the data
+            if self.use_image_based_predict or self.use_wsclean_predict:
+                (
+                    model_image_frequency_bandwidth,
+                    model_image_ra_dec,
+                    model_image_imsize,
+                    model_image_cellsize,
+                ) = self._get_model_image_parameters()
+                model_image_frequency_bandwidth = list(model_image_frequency_bandwidth)
+                model_image_ra_dec = [str(value) for value in model_image_ra_dec]
+                model_image_imsize = [int(value) for value in model_image_imsize]
+                facet_region_widths = model_image_region_widths(
+                    model_image_imsize, model_image_cellsize
+                )  # deg
 
             core_stations = self._get_core_stations()
             core_antenna_constraint = f"[[{','.join(core_stations)}]]" if core_stations else "[]"
@@ -181,16 +193,14 @@ class Calibrate(FlowOperation):
                 "wsclean_predict_bw": field.wsclean_predict_bw,
                 "wsclean_predict_beam_interval": field.wsclean_predict_beam_interval,
                 "num_spectral_terms": num_spectral_terms,
-                # Geometry / field setup
+                # Geometry / field setup. The facets cover the model image, which is
+                # centered on the phase center.
                 "ra_mid": field.ra,
                 "dec_mid": field.dec,
                 "phase_center_ra": field.ra,
                 "phase_center_dec": field.dec,
-                "facet_region_width_ra": (
-                    facet_region_width := max(model_image_imsize) * model_image_cellsize * 1.2
-                    # deg
-                ),
-                "facet_region_width_dec": facet_region_width,
+                "facet_region_width_ra": facet_region_widths[0],
+                "facet_region_width_dec": facet_region_widths[1],
                 "facet_region_file": "field_facets_ds9.reg",
                 "predict_facet_region_file": "predict_field_facets_ds9.reg",
                 # Smoothness / regularisation constraints
@@ -866,39 +876,17 @@ class Calibrate(FlowOperation):
             ref_freq = skymodel.table.meta["ReferenceFrequency"]  # Hz
         frequency_bandwidth = [ref_freq, 1e6]  # Hz
 
-        # Set the image coordinates, size, and cellsize
-        if self.index == 1:
-            # For initial cycle, assume center is the field center
-            center_coords = [self.field.ra, self.field.dec]
-            if hasattr(self.field, "full_field_sector"):
-                # Sky model generated in initial image step
-                cellsize = self.field.full_field_sector.cellsize_deg  # deg/pixel
-                size = self.field.full_field_sector.imsize  # [xsize, ysize] in pixels
-            else:
-                # Sky model generated externally. Use the cellsize defined for imaging and
-                # analyze the sky model to find its extent
-                cellsize = self.parset["imaging_specific"]["cellsize_arcsec"] / 3600  # deg/pixel
-                size = covering_image_size(skymodel, center_coords, cellsize)  # pixels
-        else:
-            # Sky model generated in previous cycle's imaging step. Use the center and size
-            # of the bounding box of all imaging sectors (note that this bounding box
-            # includes a 20% padding, so it should include all model components, even
-            # those on the very edge of a sector)
-            cellsize = self.parset["imaging_specific"]["cellsize_arcsec"] / 3600  # deg/pixel
-            center_coords = [
-                self.field.sector_bounds_mid_ra,
-                self.field.sector_bounds_mid_dec,
-            ]  # deg
-            # The sky model can also hold sources outside of the imaging sectors (the
-            # outliers, restored when the data are used again from the start, as in the
-            # first final cycle), so widen the image to cover them
-            size = [
-                max(int(bounds_width / cellsize), covering_size)
-                for bounds_width, covering_size in zip(
-                    [self.field.sector_bounds_width_ra, self.field.sector_bounds_width_dec],
-                    covering_image_size(skymodel, center_coords, cellsize),
-                )
-            ]  # pixels
+        # Neither DP3 nor WSClean reads the center of the model image: both place it at
+        # the phase center of the data
+        center_coords = [self.field.ra, self.field.dec]  # deg
+        max_uvw = [obs.get_max_uvw_wavelengths() for obs in self.field.observations]
+        cellsize, size = model_image_geometry(
+            skymodel,
+            center_coords,
+            max(max_uv for max_uv, _ in max_uvw),
+            max(max_w for _, max_w in max_uvw),
+            imaging_cellsize=self.parset["imaging_specific"]["cellsize_arcsec"] / 3600,  # deg
+        )
 
         # Convert RA and Dec to strings (required by WSClean)
         center_coords = lsmtool.utils.format_coordinates(*center_coords)

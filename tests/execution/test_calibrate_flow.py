@@ -1526,6 +1526,7 @@ def test_calibrate_command_builders_create_reference_tokens():
         "-apply-facet-beam",
         "-facet-beam-update",
         "120.0",
+        "-no-min-grid-resolution",
         "-apply-time-frequency-smearing",
         "-model-column",
         "patch1",
@@ -3175,6 +3176,8 @@ def test_run_calibrate_flow_supports_dd_image_predict(
         "1024",
         "-scale",
         "0.001",
+        "-sinc-window-size",
+        "127",
     ]
     assert "steps=[predict,applybeam,solve1,solve2]" in commands[1]
     assert f"predict.regions={tmp_path / 'field_facets_ds9.reg'}" in commands[1]
@@ -3257,6 +3260,7 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
         "-apply-facet-beam",
         "-facet-beam-update",
         "60.0",
+        "-no-min-grid-resolution",
         "-apply-time-frequency-smearing",
         "-temp-dir",
         str(tmp_path / "wsclean_predict_chunk_1_tmp"),
@@ -4157,6 +4161,8 @@ def test_calibrate_dd_image_predict_operation_run_uses_prefect_flow(
         "1024",
         "-scale",
         "0.001",
+        "-sinc-window-size",
+        "127",
     ]
     assert "steps=[predict,applybeam,solve1,solve2,null]" in commands[1]
     assert f"predict.regions={pipeline_dir / 'field_facets_ds9.reg'}" in commands[1]

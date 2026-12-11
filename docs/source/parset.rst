@@ -232,6 +232,21 @@ The available options are described below under their respective sections.
         Use image-based prediction (default = ``False``)? Image-based prediction can be
         faster than the normal prediction, especially for large sky models.
 
+        The sky model is drawn into a model image whose pixels are small enough for
+        the longest baseline of the data at its highest frequency, whatever the
+        :term:`cellsize_arcsec` of the imaging, and which covers all sources (see
+        `Sky model resampling
+        <https://wsclean.readthedocs.io/en/latest/skymodel_resampling.html>`_ in the
+        WSClean documentation). Its size therefore grows with the longest baseline
+        and the extent of the sky model. If it would exceed 16384 pixels on a side,
+        its pixels are made no smaller than a third of :term:`cellsize_arcsec`
+        instead, to limit the memory that it needs, and Rapthor logs a warning that
+        gives the longest baseline for which the model is then correct. Rapthor also
+        logs a warning when the image still exceeds 16384 pixels on a side. WSClean
+        draws the image in the SIN projection, which shows only the sky in front of the
+        phase center, so Rapthor stops with an error if the sky model has sources so far
+        from the phase center that the image would reach beyond the horizon.
+
         .. note::
 
             Currently, correction for time and frequency smearing cannot be done
@@ -245,7 +260,8 @@ The available options are described below under their respective sections.
         (default = ``False``)? This is an alternative image-based prediction path for
         large sky models. It is mutually exclusive with :term:`use_image_based_predict`;
         if both are enabled, Rapthor keeps ``use_wsclean_predict`` and disables
-        ``use_image_based_predict``. Direction-independent solutions are still applied
+        ``use_image_based_predict``. The model images are made as for
+        :term:`use_image_based_predict`. Direction-independent solutions are still applied
         to the data before the solves, as is the flux-scale normalization.
 
         WSClean predicts into an uncompressed copy of the data of each calibration
