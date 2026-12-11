@@ -2271,11 +2271,11 @@ def test_calibrate_payload_from_inputs_rejects_a_channel_step_without_dp3_dd_sol
         calibrate_payload_from_inputs(mode, input_parms, tmp_path)
 
 
-def test_validate_calibrate_payload_rejects_fewer_than_one_solve_per_task(tmp_path):
+def test_validate_calibrate_payload_rejects_fewer_than_one_solve_task(tmp_path):
     payload = calibrate_payload_from_inputs("dd", _dd_fast_phase_input_parms(), tmp_path)
-    payload["solves_per_task"] = 0
+    payload["solve_tasks"] = 0
 
-    with pytest.raises(ValueError, match="solves_per_task must be at least 1"):
+    with pytest.raises(ValueError, match="solve_tasks must be at least 1"):
         validate_calibrate_payload(payload)
 
 
@@ -4071,11 +4071,11 @@ def test_run_calibrate_flow_solves_and_merges_channel_sets(
 def test_run_calibrate_flow_runs_several_solves_in_one_task(
     prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_channel_set_merge
 ):
-    """With two solves per task, the first chunk and the first set of the second share a
-    task and the threads of its node, and the second set has a task and the threads of
-    its own; the sets are then merged as when each solve has a task."""
+    """With the three solves spread over two tasks, the first chunk and the first set of
+    the second share a task and the threads of its node, and the second set has a task
+    and the threads of its own; the sets are then merged as when each solve has a task."""
     input_parms = _use_local_timechunk_dirs(_dd_channel_set_input_parms(), tmp_path)
-    input_parms["solves_per_task"] = 2
+    input_parms["solve_tasks"] = 2
     payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
 
     run_flow_for_test(

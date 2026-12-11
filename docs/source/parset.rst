@@ -1243,10 +1243,11 @@ for how these options are used.
         would not all fit in the memory of the node by the DP3 memory estimate of the
         largest solve (see :term:`mem_per_node_gb`, which should be set when running
         on multiple nodes). No more solves share a node than :term:`max_threads`.
-        The number used is logged. If the memory of the solves
-        cannot be estimated, they run one at a time. This option is experimental:
-        its gain in speed depends on the node and on the solves, and it is still
-        being measured.
+        The solves are spread evenly over the nodes, so 12 solves of up to 3 at once
+        on 5 nodes run as 3, 3, 2, 2 and 2 solves. The number used is logged. If the
+        memory of the solves cannot be estimated, they run one at a time. This option
+        is experimental: its gain in speed depends on the node and on the solves, and
+        it is still being measured.
 
     max_cores
         Maximum number of cores per task to use on each node (default = 0 = all).

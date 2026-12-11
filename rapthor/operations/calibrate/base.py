@@ -16,7 +16,7 @@ from rapthor.execution.calibrate.prediction import (
     model_image_spectral_terms,
 )
 from rapthor.lib import miscellaneous as misc
-from rapthor.lib.calibration import calibration_channel_reduction
+from rapthor.lib.calibration import calibration_channel_reduction, calibration_solve_tasks
 from rapthor.lib.calibration_memory import concurrent_calibration_solves
 from rapthor.lib.records import DirectoryRecord, FileRecord
 from rapthor.operations.calibrate.plan import (
@@ -443,11 +443,11 @@ class Calibrate(FlowOperation):
             #    "solve2_datause": field.medium_datause,
             #    "solve3_datause": field.slow_datause,
             #    "solve4_datause": field.medium_datause,
-        self._set_solves_per_task()
+        self._set_solve_tasks()
 
-    def _set_solves_per_task(self):
+    def _set_solve_tasks(self):
         """
-        Set how many DP3 solves each calibration task runs at once on its node.
+        Set the number of tasks that run the DP3 solves, each several at once on its node.
 
         The solves are those of the time chunks, or of their channel sets. IDGCal
         screen solves run one per task.
@@ -462,7 +462,9 @@ class Calibrate(FlowOperation):
         solves_per_task = concurrent_calibration_solves(
             field, self.mode, field.num_patches, solve_count
         )
-        self.input_parms["solves_per_task"] = solves_per_task
+        self.input_parms["solve_tasks"] = calibration_solve_tasks(
+            solve_count, self.parset["cluster_specific"]["max_nodes"], solves_per_task
+        )
         if solves_per_task > 1:
             self.log.info(
                 "Up to %s calibration solves run at the same time on each node, with %s "
