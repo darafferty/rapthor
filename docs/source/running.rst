@@ -64,7 +64,9 @@ is in progress:
     failed is kept as well. When a task runs several calibration solves at once
     (see :term:`calibration_solves_per_node`), each has a log of its own, named
     after the task and the solve, for example
-    ``logs/calibrate_1/solve_group_1_solve_chunk_2.log``.
+    ``logs/calibrate_1/solve_chunks_1-3_chunk_2.log``, and its lines in the
+    task's log in the Prefect dashboard start with its label, such as
+    ``[chunk_2]``.
 
 ``logs/commands.jsonl``
     One line for each command that was run, with the full command line, the
