@@ -656,9 +656,12 @@ def test_wsclean_model_solutions_are_given_the_patch_positions(
 
     with h5parm(processed["combine_record"]["path"]) as solutions:
         sources = solutions.getSolset("sol000").getSou()
-    assert sorted(sources) == ["[Patch_10]", "[Patch_2]"]
+    # DP3 writes the direction names in square brackets up to version 6.6, and
+    # without them from later versions on
+    sources = {name.strip("[]"): position for name, position in sources.items()}
+    assert sorted(sources) == ["Patch_10", "Patch_2"]
     for name, position in positions.items():
-        np.testing.assert_allclose(sources[f"[{name}]"], position, atol=1e-6)
+        np.testing.assert_allclose(sources[name], position, atol=1e-6)
 
 
 @pytest.fixture(scope="module")
