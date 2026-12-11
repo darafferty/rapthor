@@ -1371,10 +1371,11 @@ class TestCalibrate:
             pytest.param("di", {}, 2, id="di-chunks"),
         ],
     )
-    def test_set_input_parameters_passes_the_solves_per_task(
+    def test_set_input_parameters_passes_the_solve_tasks(
         self, calibrate_field, caplog, monkeypatch, mode, obs_parameters, expected_solve_count
     ):
-        """Each task runs the solves that share a node, which share its threads."""
+        """Each task runs the solves that share a node, which share its threads, and the
+        tasks are spread over the two nodes."""
         calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
         calibrate_field.calibration_channel_sets = 2 if obs_parameters else 1
         counted = []
@@ -1388,7 +1389,7 @@ class TestCalibrate:
             calibrate.set_input_parameters()
 
         assert counted == [expected_solve_count]
-        assert calibrate.input_parms["solves_per_task"] == 2
+        assert calibrate.input_parms["solve_tasks"] == 2
         assert "Up to 2 calibration solves run at the same time on each node, with 2 threads" in (
             caplog.text
         )

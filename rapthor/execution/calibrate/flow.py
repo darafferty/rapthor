@@ -169,7 +169,7 @@ def _solve_chunks(payload: CalibratePayload, config: ExecutionConfig) -> list[di
 def _run_solves(payload: CalibratePayload, config: ExecutionConfig) -> list[dict]:
     """Run the solves of the chunks and of the channel sets of split chunks.
 
-    The solves are run in tasks of solves_per_task solves each, which share the node
+    The solves are spread evenly over solve_tasks tasks, whose solves share the node
     of their task (see run_calibrate_chunks), and the tasks spread over idle workers.
     A task is named after its solves (see _solve_task_name). Returns the records of
     each solve, in order, once all of them have finished, as a failed set would
@@ -184,10 +184,14 @@ def _run_solves(payload: CalibratePayload, config: ExecutionConfig) -> list[dict
             )
         else:
             solves.append(((index + 1, None), chunk))
-    solves_per_task = int(payload.get("solves_per_task", 1))
-    groups = [
-        solves[start : start + solves_per_task] for start in range(0, len(solves), solves_per_task)
-    ]
+    # The first tasks take one solve more than the others where they do not divide
+    tasks = min(len(solves), payload.get("solve_tasks") or len(solves))
+    size, larger = divmod(len(solves), tasks)
+    groups, start = [], 0
+    for task_index in range(tasks):
+        end = start + size + (task_index < larger)
+        groups.append(solves[start:end])
+        start = end
     futures = []
     for group in groups:
         numbers, chunks = zip(*group)
