@@ -511,7 +511,7 @@ class Field(object):
         # for all observations, so that their solutions have the same frequencies
         channel_step, channel_sets = calibration_channel_reduction(
             self.channel_step,
-            self.calibration_channel_sets,
+            self.max_calibration_channel_sets(),
             generate_screens=self.generate_screens,
             use_image_based_predict=self.use_image_based_predict,
             use_wsclean_predict=self.use_wsclean_predict,
@@ -534,6 +534,33 @@ class Field(object):
             obs.set_calibration_channel_step(channel_step, channel_sets)
         # Each observation is calibrated as one time chunk
         self.ntimechunks = len(self.observations)
+
+    def calibration_solve_slots(self):
+        """
+        Returns the number of calibration solves that run at the same time
+
+        Returns
+        -------
+        slots : int
+            The number of nodes, each of which runs one solve at a time
+        """
+        return max(1, self.parset["cluster_specific"]["max_nodes"])
+
+    def max_calibration_channel_sets(self):
+        """
+        Returns the largest number of channel sets worth splitting each time chunk into
+
+        A split gains time only where the time chunks leave solve slots idle, and the
+        sets of a chunk take one slot each, so a chunk is split into no more sets than
+        the slots per chunk (rounded down), and at most calibration_channel_sets.
+
+        Returns
+        -------
+        channel_sets : int
+            The largest number of channel sets
+        """
+        slots_per_chunk = self.calibration_solve_slots() // len(self.observations)
+        return max(1, min(self.calibration_channel_sets, slots_per_chunk))
 
     def get_obs_parameters(self, parameter):
         """
