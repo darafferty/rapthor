@@ -283,6 +283,10 @@ def model_image_geometry(
     version used for every image. The model is then correct only for the shorter
     baselines that these cells sample.
 
+    The SIN projection shows only the hemisphere in front of the image center, so a
+    sky model with a source on the far side, or whose image would reach beyond the
+    horizon, at l^2 + m^2 = 1, cannot be drawn: a ValueError is raised for it.
+
     Parameters
     ----------
     skymodel : LSMTool skymodel object
@@ -316,6 +320,9 @@ def model_image_geometry(
         fwhm = np.radians(skymodel.getColValues("MajorAxis", units="degree"))
         extents = 3 * fwhm / (2 * np.sqrt(2 * np.log(2)))
     half_widths = [float(np.max(np.abs(offsets) + extents)) for offsets in (cosine_l, cosine_m)]
+    cosine_n = np.sin(dec) * np.sin(dec_center) + np.cos(dec) * np.cos(dec_center) * np.cos(
+        ra - ra_center
+    )
 
     max_frequency = 0.4  # cycles per pixel
     # The margin is at most this wide, as the w term only makes the cells smaller
@@ -345,6 +352,18 @@ def model_image_geometry(
                 math.degrees(cellsize) * 3600,
                 sampled_uv_wavelengths,
             )
+    # The facet region box is put on the image corners (see model_image_region_widths)
+    corner_radius_squared = sum(((pixels + 1) * cellsize / 2) ** 2 for pixels in size)
+    if np.min(cosine_n) <= 0 or corner_radius_squared >= 1:
+        max_distance = math.degrees(float(np.max(np.arccos(np.clip(cosine_n, -1.0, 1.0)))))
+        raise ValueError(
+            "The calibration model image, which covers the sources of the sky model up to "
+            f"{max_distance:.1f} degrees from the phase center and the extent of their "
+            "Gaussians, would reach beyond the horizon of the SIN projection in which "
+            "WSClean draws it. Remove the distant sources from the calibration sky model, "
+            "or predict the calibration model from the sky model instead of from model "
+            "images."
+        )
     if max(size) > MAX_MODEL_IMAGE_SIZE:
         log.warning(
             "The calibration model image is %i x %i pixels of %.3f arcsec, to sample "

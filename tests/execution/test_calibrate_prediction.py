@@ -386,6 +386,22 @@ def test_model_image_geometry_warns_about_a_large_image(tmp_path, caplog):
     assert f"model image is {size[0]} x {size[1]} pixels" in caplog.text
 
 
+@pytest.mark.parametrize(
+    "source, distance",
+    [
+        # l = 1: the image would reach the horizon
+        pytest.param("a, POINT, 100.0, 0.0, 1.0", 90.0, id="at_the_horizon"),
+        # l = m = 0, but on the far side of the sky
+        pytest.param("a, POINT, 190.0, 0.0, 1.0", 180.0, id="on_the_far_side"),
+    ],
+)
+def test_model_image_geometry_rejects_a_sky_model_beyond_the_horizon(tmp_path, source, distance):
+    skymodel = _sky_model(tmp_path, "b, POINT, 11.0, 0.0, 1.0", source)
+
+    with pytest.raises(ValueError, match=f"up to {distance:.1f} degrees .* beyond the horizon"):
+        calibrate_prediction.model_image_geometry(skymodel, (10.0, 0.0), MAX_UV_WAVELENGTHS, 0.0)
+
+
 def test_model_image_geometry_limits_the_cells_of_a_large_image_by_the_imaging_cells(
     tmp_path, caplog
 ):

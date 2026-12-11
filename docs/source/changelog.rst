@@ -121,7 +121,9 @@ This release includes the following changes:
       on a side gets pixels no smaller than a third of the imaging cells
       instead, with a warning that gives the longest baseline for which the
       model is then correct, and a warning is logged when a model image still
-      exceeds that size.
+      exceeds that size. Rapthor stops with an error, rather than a
+      "math domain error", if the sky model has sources so far from the phase
+      centre that the model image would reach beyond the horizon.
     - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
       model images are now always centred on the phase centre. After the first
       cycle they were centred on the middle of the imaging sectors, but DP3 and

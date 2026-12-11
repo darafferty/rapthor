@@ -242,7 +242,10 @@ The available options are described below under their respective sections.
         its pixels are made no smaller than a third of :term:`cellsize_arcsec`
         instead, to limit the memory that it needs, and Rapthor logs a warning that
         gives the longest baseline for which the model is then correct. Rapthor also
-        logs a warning when the image still exceeds 16384 pixels on a side.
+        logs a warning when the image still exceeds 16384 pixels on a side. WSClean
+        draws the image in the SIN projection, which shows only the sky in front of the
+        phase center, so Rapthor stops with an error if the sky model has sources so far
+        from the phase center that the image would reach beyond the horizon.
 
         .. note::
 
