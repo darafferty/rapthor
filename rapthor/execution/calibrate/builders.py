@@ -738,6 +738,7 @@ def _solve_slots_for_kind(calibration_kind: str, input_parms: Mapping[str, objec
 def _solver_payload_from_inputs(input_parms: Mapping[str, object]) -> dict:
     return {
         "max_threads": int(input_parms["max_threads"]),
+        "solves_per_task": int(input_parms.get("solves_per_task", 1)),
         "maxiter": int(input_parms["maxiter"]),
         "llssolver": str(input_parms["llssolver"]),
         "propagatesolutions": bool(input_parms["propagatesolutions"]),
