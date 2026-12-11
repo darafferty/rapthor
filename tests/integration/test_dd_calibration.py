@@ -346,8 +346,30 @@ def test_rapthor_run_thins_the_selfcal_channels(
     ],
     indirect=True,
 )
+@pytest.mark.parametrize(
+    "max_nodes, solves_per_node, expected_threads, expected_logs",
+    [
+        pytest.param(
+            2, 1, "6", ["solve_chunk_1_set_1.log", "solve_chunk_1_set_2.log"], id="two-nodes"
+        ),
+        # The sets run at once in one task, which gives each half the threads
+        pytest.param(
+            1,
+            2,
+            "3",
+            ["solve_group_1_solve_chunk_1_set_1.log", "solve_group_1_solve_chunk_1_set_2.log"],
+            id="two-solves-per-node",
+        ),
+    ],
+)
 def test_rapthor_run_splits_the_dd_solves_into_channel_sets(
-    generated_parset_path, calibrate_then_image_only_strategy_path, test_ms
+    generated_parset_path,
+    calibrate_then_image_only_strategy_path,
+    test_ms,
+    max_nodes,
+    solves_per_node,
+    expected_threads,
+    expected_logs,
 ):
     """The DD solves of the selfcal cycle run as two channel sets of every second
     channel, whose solutions are merged into one solution interval centred on the
@@ -362,8 +384,10 @@ def test_rapthor_run_splits_the_dd_solves_into_channel_sets(
     parset = configparser.ConfigParser()
     parset.read(updated_parset_path)
     parset["calibration"]["calibration_channel_sets"] = "2"
-    # The single time chunk leaves the second node idle for the second set
-    parset["cluster"]["max_nodes"] = "2"
+    # The single time chunk leaves room for the second set on a second node, or
+    # beside the first set on the same node
+    parset["cluster"]["max_nodes"] = str(max_nodes)
+    parset["cluster"]["calibration_solves_per_node"] = str(solves_per_node)
     with Path(updated_parset_path).open("w") as fp:
         parset.write(fp)
     # Without averaging, the 8-channel solution intervals allow 2 sets of 4 channels
@@ -388,6 +412,10 @@ def test_rapthor_run_splits_the_dd_solves_into_channel_sets(
         ("0", "2", "fast_phase_0_set0.h5parm", "4"),
         ("1", "2", "fast_phase_0_set1.h5parm", "4"),
     ]
+    assert all(record.arguments["numthreads"] == expected_threads for record in set_commands)
+    assert all(
+        (Path(working_dir) / "logs" / "calibrate_1" / name).is_file() for name in expected_logs
+    )
     # The data of the sets are averaged with BDA in time only
     assert all("bdaavg" in record.arguments["steps"] for record in set_commands)
     assert all(float(record.arguments["bdaavg.frequencybase"]) == 0.0 for record in set_commands)
