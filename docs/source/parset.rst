@@ -148,9 +148,10 @@ The available options are described below under their respective sections.
 
         All selfcal cycles use the same data, so that the convergence check compares
         images of the same data: the ranges are chosen with the longest solution
-        interval of all selfcal cycles. When there are fewer ranges than nodes, each
+        interval of all selfcal cycles. When there are fewer ranges than solves that
+        run at once on all the nodes (see :term:`calibration_solves_per_node`), each
         cycle splits each range into as many chunks of whole solution intervals of its
-        own solves as fit on the nodes at once, so cycles that solve only for phases,
+        own solves as can run at once, so cycles that solve only for phases,
         such as the first cycles of the default strategy, can use more, shorter
         chunks. When a cycle's chunks differ from those of the cycle before it, the
         data are chunked again: once the outliers are peeled, the new chunks are cut
@@ -713,14 +714,15 @@ The available options are described below under their respective sections.
 
         The sets run as separate tasks, so they spread over nodes that the time
         chunks leave idle, and each process holds about 1/S of the data, so its
-        memory use is about S times lower. As each node runs one solve at a time,
-        a split gains time only where the time chunks leave nodes idle, so S is a
-        maximum: each chunk is split into at most as many sets as there are nodes
-        (see :term:`max_nodes`) per chunk, rounded down. With S = 4, for example,
-        the 3 time chunks of a selfcal cycle with 10-minute solves of 30 minutes of
-        data (see :term:`selfcal_data_minutes`) are split into 2 sets on 6 nodes and
-        into 4 sets on 12 nodes, but a cycle with a chunk on every node is not
-        split.
+        memory use is about S times lower. As each node runs a fixed number of
+        solves at a time (see :term:`calibration_solves_per_node`), a split gains
+        time only where the time chunks leave room for more solves, so S is a
+        maximum: each chunk is split into at most as many sets as there are solves
+        at a time on all the nodes (see :term:`max_nodes`) per chunk, rounded down.
+        With S = 4 and one solve per node, for example, the 3 time chunks of a
+        selfcal cycle with 10-minute solves of 30 minutes of data (see
+        :term:`selfcal_data_minutes`) are split into 2 sets on 6 nodes and into 4
+        sets on 12 nodes, but a cycle with a chunk on every node is not split.
 
         Only cycles that use all channels are split: a thinned selfcal cycle (see
         :term:`selfcal_channel_step`) is not. The direction-independent solves, the
@@ -1142,9 +1144,9 @@ for how these options are used.
         Set this to the number of nodes in your Slurm job. Each observation is
         split in time into chunks that the nodes can work on at the same time.
         When all of an observation is used, it is split into up to this many
-        balanced chunks; when only part of it is used, each of its time ranges
-        is a chunk, or is split into several when there are fewer ranges than
-        nodes (see :term:`selfcal_data_minutes`). Each chunk holds a whole number of the longest calibration solution intervals of the
+        balanced chunks, times :term:`calibration_solves_per_node`; when only part
+        of it is used, each of its time ranges is a chunk, or is split into several
+        when there are fewer ranges than that (see :term:`selfcal_data_minutes`). Each chunk holds a whole number of the longest calibration solution intervals of the
         cycle (only the chunk at the end of the observation may also hold part of
         one) and at least two samples, so cycles that solve only for phases can
         use more chunks than cycles that also solve for slow gains. All selfcal
@@ -1222,6 +1224,26 @@ for how these options are used.
         When enabled, a high-risk estimate raises an actionable error before the
         affected pipeline operation starts. If capacity cannot be determined or the
         estimate cannot be calculated, the check remains advisory.
+
+    calibration_solves_per_node
+        Maximum number of DP3 calibration solves that run at the same time on each
+        node (default = 1). A DP3 calibration often uses only part of the processors
+        of a large node, so running several solves at once can calibrate faster.
+        Each observation is split into time chunks, and channel sets if requested
+        (see :term:`calibration_channel_sets`), for this many solves on each node
+        (see :term:`max_nodes`). The solves that share a node run in one task, which
+        gives each of them an equal share of :term:`max_threads`, while every other
+        task still has a node to itself.
+
+        Fewer solves share a node when fewer are needed to give every node its share
+        of them, so that each solve has as many threads as possible, and when they
+        would not all fit in the memory of the node by the DP3 memory estimate of the
+        largest solve (see :term:`mem_per_node_gb`, which should be set when running
+        on multiple nodes). No more solves share a node than :term:`max_threads`.
+        The number used is logged. If the memory of the solves
+        cannot be estimated, they run one at a time. This option is experimental:
+        its gain in speed depends on the node and on the solves, and it is still
+        being measured.
 
     max_cores
         Maximum number of cores per task to use on each node (default = 0 = all).
