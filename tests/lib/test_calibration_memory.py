@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from rapthor.lib import calibration_memory
 from rapthor.lib.calibration_memory import (
     CalibrationMemoryRiskError,
     check_calibration_memory,
@@ -306,3 +307,65 @@ def test_check_uses_unaveraged_data_when_calibration_does(
 
     assert estimate.channels == 8
     assert estimate.sampling_interval_seconds == 4
+
+
+def _concurrency_field(monkeypatch, *, solves_per_node, max_nodes, memory_limit_gb):
+    """Return a field whose largest DD solve needs 100 GB."""
+    monkeypatch.setattr(
+        calibration_memory,
+        "estimate_dp3_peak_memory",
+        lambda **_: SimpleNamespace(peak_memory_gb=100.0),
+    )
+    field = _field(
+        observations=[_observation(parameters=_resolved_parameters(2))],
+        calibration_strategy={"dd": ["fast_phase"]},
+        memory_limit_gb=memory_limit_gb,
+    )
+    field.parset["cluster_specific"].update(
+        calibration_solves_per_node=solves_per_node, max_nodes=max_nodes, max_threads=3
+    )
+    return field
+
+
+@pytest.mark.parametrize(
+    "solves_per_node, solve_count, memory_limit_gb, expected_solves",
+    [
+        pytest.param(3, 24, 1000, 3, id="as-requested"),
+        # Each of the 3 threads of a node runs one solve at most
+        pytest.param(4, 24, 1000, 3, id="as-many-as-the-threads"),
+        # 6 solves on the 3 nodes need only 2 at once on each
+        pytest.param(4, 6, 1000, 2, id="as-many-as-the-solves-need"),
+        pytest.param(4, 24, 250, 2, id="as-many-as-fit-in-memory"),
+        pytest.param(4, 24, 50, 1, id="one-that-does-not-fit"),
+        pytest.param(1, 24, 1000, 1, id="one-requested"),
+    ],
+)
+def test_concurrent_calibration_solves_share_the_nodes_within_their_memory(
+    monkeypatch, solves_per_node, solve_count, memory_limit_gb, expected_solves
+):
+    field = _concurrency_field(
+        monkeypatch,
+        solves_per_node=solves_per_node,
+        max_nodes=3,
+        memory_limit_gb=memory_limit_gb,
+    )
+
+    assert calibration_memory.concurrent_calibration_solves(field, "dd", 4, solve_count) == (
+        expected_solves
+    )
+
+
+def test_concurrent_calibration_solves_run_one_at_a_time_without_a_memory_estimate(
+    monkeypatch, caplog
+):
+    """Solves whose memory is unknown could exhaust the memory of the node together."""
+    field = _concurrency_field(monkeypatch, solves_per_node=4, max_nodes=3, memory_limit_gb=1000)
+
+    def fail(**_):
+        raise ValueError("no stations")
+
+    monkeypatch.setattr(calibration_memory, "estimate_dp3_peak_memory", fail)
+
+    with caplog.at_level(logging.WARNING, logger="rapthor"):
+        assert calibration_memory.concurrent_calibration_solves(field, "dd", 4, 24) == 1
+    assert "could not be estimated: no stations" in caplog.text
