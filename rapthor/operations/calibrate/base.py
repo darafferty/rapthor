@@ -17,6 +17,7 @@ from rapthor.execution.calibrate.prediction import (
 )
 from rapthor.lib import miscellaneous as misc
 from rapthor.lib.calibration import calibration_channel_reduction
+from rapthor.lib.calibration_memory import concurrent_calibration_solves
 from rapthor.lib.records import DirectoryRecord, FileRecord
 from rapthor.operations.calibrate.plan import (
     build_calibration_core_stations,
@@ -442,6 +443,33 @@ class Calibrate(FlowOperation):
             #    "solve2_datause": field.medium_datause,
             #    "solve3_datause": field.slow_datause,
             #    "solve4_datause": field.medium_datause,
+        self._set_solves_per_task()
+
+    def _set_solves_per_task(self):
+        """
+        Set how many DP3 solves each calibration task runs at once on its node.
+
+        The solves are those of the time chunks, or of their channel sets. IDGCal
+        screen solves run one per task.
+        """
+        field = self.field
+        if self.mode == "dd" and field.generate_screens:
+            return
+        if self.mode == "dd":
+            solve_count = sum(field.get_obs_parameters("calibration_channel_sets"))
+        else:
+            solve_count = field.ntimechunks
+        solves_per_task = concurrent_calibration_solves(
+            field, self.mode, field.num_patches, solve_count
+        )
+        self.input_parms["solves_per_task"] = solves_per_task
+        if solves_per_task > 1:
+            self.log.info(
+                "Up to %s calibration solves run at the same time on each node, with %s "
+                "threads each",
+                solves_per_task,
+                max(1, self.input_parms["max_threads"] // solves_per_task),
+            )
 
     def _requested_calibration_solves(self):
         return requested_calibration_solves(
