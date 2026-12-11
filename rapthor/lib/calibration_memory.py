@@ -1,6 +1,7 @@
 """DP3 calibration memory checks and optional high-risk enforcement."""
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Mapping, Optional
 
@@ -137,6 +138,56 @@ def check_calibration_memory(
     if fail_on_risk and assessment.high_risk:
         raise CalibrationMemoryRiskError(assessment.failure_message)
     return assessment.estimate
+
+
+def concurrent_calibration_solves(
+    field: object, mode: str, dd_directions: Optional[int], solve_count: int
+) -> int:
+    """Return how many of the solve_count DP3 solves of a calibration run at once on a node.
+
+    Up to calibration_solves_per_node solves share a node, but no more than are needed
+    to give every node its share of the solves, so that a solve has as many threads as
+    possible, no more than the threads of the node (max_threads), and no more than fit
+    in the memory of the node by the estimate of the largest solve. If the memory
+    cannot be estimated, the solves run one at a time.
+    """
+    cluster = field.parset["cluster_specific"]
+    solves = min(
+        cluster["calibration_solves_per_node"],
+        math.ceil(solve_count / max(1, cluster["max_nodes"])),
+        cluster["max_threads"],
+    )
+    if solves <= 1:
+        return 1
+    strategy = field.calibration_strategy or default_calibration_strategy()
+    try:
+        estimate = _largest_calibration_memory_estimate(
+            field, {mode: strategy.get(mode, [])}, dd_directions, None
+        )
+        memory_limit, memory_source = _memory_limit(field)
+    except Exception as error:
+        log.warning(
+            "The DP3 calibration solves run one at a time on each node, as their memory "
+            "could not be estimated: %s",
+            error,
+        )
+        return 1
+    if estimate is None or memory_limit is None:
+        log.warning(
+            "The DP3 calibration solves run one at a time on each node, as the memory "
+            "available to them is unknown"
+        )
+        return 1
+    fitting = max(1, int(memory_limit // estimate.peak_memory_gb))
+    if fitting < solves:
+        log.info(
+            "Only %s DP3 calibration solves of %.1f GB each fit in the %.1f GB of %s",
+            fitting,
+            estimate.peak_memory_gb,
+            memory_limit,
+            memory_source,
+        )
+    return min(solves, fitting)
 
 
 def _memory_check_stage(strategy_step: Optional[Mapping[str, object]]) -> str:
