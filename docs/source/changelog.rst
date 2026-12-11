@@ -195,6 +195,48 @@ This release includes the following changes:
       model images at their own resolution. It resampled them to the resolution
       of the longest baseline when their cells were smaller than needed, which
       changed the model by up to 1%.
+    - Self calibration now uses a set time of each observation: 30 minutes
+      by default (see :term:`selfcal_data_minutes`), or 20% of the
+      observation if that is more. The ``selfcal_data_fraction`` option is
+      ignored with a warning. A shorter observation is used in full.
+      Otherwise, the time is taken in ranges spread evenly over the
+      observation. Each range is the fewest whole solution intervals (of the
+      longest solve of the selfcal cycles) that last at least 10 minutes, so
+      that the data are not cut into many short pieces. The number of ranges
+      is the one that gives the time nearest to the one requested, but at
+      least one. A :term:`final_data_fraction` below 1 is rounded in the same
+      way. The time used does not depend on the number of nodes: more nodes
+      calibrate the same data sooner, as each range is split into chunks of
+      whole solution intervals, which can be shorter than 10 minutes.
+    - The data are chunked in time for each selfcal cycle, using the longest
+      solution interval of the solves done in that cycle (now including the
+      medium-phase solve). Earlier versions used the longest fast-phase,
+      slow-gain or full-Jones interval of all selfcal cycles, whether or not
+      those solves were done. All selfcal cycles still use the same data,
+      chosen with the longest interval of any selfcal cycle, so that their
+      images can be compared, but cycles that solve only for phases can split
+      them into more chunks and spread them over more nodes. A cycle that does
+      not calibrate keeps the chunks of the cycle before it. When a cycle needs
+      different chunks from the cycle before it, they are cut from the data of
+      that cycle, so outliers that an earlier cycle peeled are not peeled
+      again, and every number of nodes calibrates the same peeled data.
+    - Chunks now hold whole numbers of the longest solution interval of the
+      cycle, counted in samples as DP3 counts them, so that only the end of an
+      observation, or of each time range chosen with a longer interval of
+      another selfcal cycle, holds a partial longest interval with fewer
+      samples. When a node would otherwise be idle, a partial interval gets a
+      chunk of its own, which gives the same solutions, as DP3 solves it on its
+      own either way. Shorter solution intervals can still be cut at the chunk
+      edges: with 8-second samples, for example, a 15-sample medium-phase
+      interval is not a whole number of 4-sample fast-phase intervals. Earlier
+      versions split the data into chunks with equal numbers of samples, so the
+      last solution interval of most chunks was partial.
+    - The final cycle is now done when :term:`save_image_cube` or
+      :term:`save_residual_visibilities` is set, even if the last selfcal cycle
+      used the same settings and data, as only the final cycle writes these
+      products. Earlier versions skipped it, and so did not write them, when
+      the final strategy step matched the last selfcal step and
+      :term:`final_data_fraction` equalled ``selfcal_data_fraction``.
 
 
 Version 3.0 (unreleased)
