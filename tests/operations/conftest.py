@@ -25,6 +25,8 @@ def operation_parset(tmp_path):
             "debug_workflow": False,
             "keep_temporary_files": False,
             "batch_system": "mock_batch_system",
+            "max_nodes": 2,
+            "calibration_solves_per_node": 1,
             "max_threads": 4,
             "max_cores": 4,
         },
