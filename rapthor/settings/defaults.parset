@@ -204,8 +204,9 @@ max_peak_smearing = 0.15
 # Split the direction-dependent solves of each time chunk into up to this many
 # interleaved channel sets, solved separately and then merged (default = 1, no
 # split). Only cycles that use all channels are split, and only as far as their
-# time chunks leave nodes idle. Experimental: it needs a DP3 with msin.chanstep
-# and the chanstep of the filter step
+# time chunks leave nodes idle or as their solves need to fit in the memory of a
+# node. Experimental: it needs a DP3 with msin.chanstep and the chanstep of the
+# filter step
 calibration_channel_sets = 1
 
 

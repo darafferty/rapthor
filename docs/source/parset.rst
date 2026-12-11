@@ -721,6 +721,13 @@ The available options are described below under their respective sections.
         :term:`selfcal_data_minutes`) are split into 2 sets on 6 nodes and into 4
         sets on 12 nodes, but a cycle with a chunk on every node is not split.
 
+        A chunk is also split, within the same maximum, when the solves of all
+        channels that a node runs at once would not fit in its memory by the DP3
+        memory estimate (see :term:`mem_per_node_gb`): into enough sets that they
+        do. With 2 solves per node of 300 GB each and 700 GB per node, for example,
+        each chunk is split into 2 sets, so that the node runs its solves as 4 of
+        150 GB at once rather than 2 at a time.
+
         Only cycles that use all channels are split: a thinned selfcal cycle (see
         :term:`selfcal_channel_step`) is not. The direction-independent solves, the
         generation of screens and either image-based prediction method (see
@@ -1242,12 +1249,13 @@ for how these options are used.
         of them, so that each solve has as many threads as possible, and when they
         would not all fit in the memory of the node by the DP3 memory estimate of the
         largest solve (see :term:`mem_per_node_gb`, which should be set when running
-        on multiple nodes). No more solves share a node than :term:`max_threads`.
-        The solves are spread evenly over the nodes, so 12 solves of up to 3 at once
-        on 5 nodes run as 3, 3, 2, 2 and 2 solves. The number used is logged. If the
-        memory of the solves cannot be estimated, they run one at a time. This option
-        is experimental: its gain in speed depends on the node and on the solves, and
-        it is still being measured.
+        on multiple nodes). If :term:`calibration_channel_sets` allows, the solves
+        are first split into channel sets that fit. No more solves share a node than
+        :term:`max_threads`. The solves are spread evenly over the nodes, so 12 solves
+        of up to 3 at once on 5 nodes run as 3, 3, 2, 2 and 2 solves. The number used
+        is logged. If the memory of the solves cannot be estimated, they run one at a
+        time. This option is experimental: its gain in speed depends on the node and
+        on the solves, and it is still being measured.
 
     max_cores
         Maximum number of cores per task to use on each node (default = 0 = all).

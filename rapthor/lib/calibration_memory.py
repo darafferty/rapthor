@@ -190,6 +190,29 @@ def concurrent_calibration_solves(
     return min(solves, fitting)
 
 
+def channel_sets_to_fit_memory(field: object, dd_directions: Optional[int]) -> int:
+    """Return how many channel sets let a node hold its DD solves of all channels at once.
+
+    A node runs up to calibration_solves_per_node solves at once, and a solve of one
+    of S channel sets needs about 1/S of the memory of a solve of all channels, by the
+    DP3 memory estimate. This is 1 when the solves fit unsplit, and when their memory
+    cannot be estimated.
+    """
+    strategy = field.calibration_strategy or default_calibration_strategy()
+    try:
+        estimate = _largest_calibration_memory_estimate(
+            field, {"dd": strategy.get("dd", [])}, dd_directions, None, channel_divisor=1
+        )
+        memory_limit, _ = _memory_limit(field)
+    except Exception:
+        log.debug("The DD solves are not split to fit in memory", exc_info=True)
+        return 1
+    if estimate is None or not memory_limit:
+        return 1
+    solves = field.parset["cluster_specific"]["calibration_solves_per_node"]
+    return max(1, math.ceil(solves * estimate.peak_memory_gb / memory_limit))
+
+
 def _memory_check_stage(strategy_step: Optional[Mapping[str, object]]) -> str:
     """Describe whether a check uses configured or resolved calibration inputs."""
     if strategy_step is not None:
@@ -249,8 +272,13 @@ def _largest_calibration_memory_estimate(
     strategy: Mapping[str, list[str]],
     dd_directions: Optional[int],
     strategy_step: Optional[Mapping[str, object]],
+    channel_divisor: Optional[int] = None,
 ) -> Optional[CalibrationMemoryEstimate]:
-    """Return the largest task estimate without logging or changing field state."""
+    """Return the largest task estimate without logging or changing field state.
+
+    channel_divisor, if given, replaces the reduction of the channels of the DD solves
+    by thinning or channel sets.
+    """
     largest = None
 
     for mode, solves in strategy.items():
@@ -274,7 +302,7 @@ def _largest_calibration_memory_estimate(
                     observation,
                     directions,
                     solution_interval_seconds,
-                    _averaging_steps(field, observation, mode, strategy_step),
+                    _averaging_steps(field, observation, mode, strategy_step, channel_divisor),
                 )
                 if largest is None or estimate.peak_memory_gb > largest.peak_memory_gb:
                     largest = estimate
@@ -302,6 +330,7 @@ def _averaging_steps(
     observation: object,
     mode: str,
     strategy_step: Optional[Mapping[str, object]],
+    channel_divisor: Optional[int] = None,
 ) -> tuple[int, int, int]:
     """Return the time and channel averaging steps of the data reaching the solves,
     and the factor by which thinning or channel sets reduce the channels of each solve.
@@ -317,11 +346,15 @@ def _averaging_steps(
         or field.use_wsclean_predict
     ):
         return 1, 1, 1
+    if channel_divisor is None:
+        channel_divisor = (
+            observation.parameters["calibration_channel_step"]
+            * observation.parameters["calibration_channel_sets"]
+        )
     return (
         observation.parameters["calibration_timestep"],
         observation.parameters["calibration_freqstep"],
-        observation.parameters["calibration_channel_step"]
-        * observation.parameters["calibration_channel_sets"],
+        channel_divisor,
     )
 
 
