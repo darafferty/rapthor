@@ -242,14 +242,14 @@ def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[st
     ]
     if "null" in parse_steps(options.steps):
         command.append("null.type=null")
-    steps = options.steps
-    if options.channel_step > 1:
-        # DDECal on BDA data spreads its solution intervals evenly between the
-        # outer channel edges, which on thinned channels does not match the
-        # channels it solves, so thinned data are not averaged with BDA
-        steps = bracketed_list_token([step for step in parse_steps(steps) if step != "bdaavg"])
+    # BDA would average thinned channels as if they were adjacent, so thinned
+    # data are averaged in time only. Its minimum number of channels then does
+    # not apply, and DP3 would refuse one above the number of thinned channels
+    thinned = options.channel_step > 1
+    frequencybase = 0.0 if thinned else options.frequencybase
+    minchannels = None if thinned else options.minchannels
     steps, channel_step_options = dp3_channel_step_options(
-        steps,
+        options.steps,
         average_freqstep=options.average_freqstep or 1,
         channel_step=options.channel_step,
         first_channel=options.first_channel,
@@ -276,8 +276,8 @@ def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[st
         ("avg.freqstep", options.average_freqstep),
         ("bdaavg.timebase", options.timebase),
         ("bdaavg.maxinterval", options.maxinterval),
-        ("bdaavg.frequencybase", options.frequencybase),
-        ("bdaavg.minchannels", options.minchannels),
+        ("bdaavg.frequencybase", frequencybase),
+        ("bdaavg.minchannels", minchannels),
         ("solve1.modeldatacolumns", options.modeldatacolumn),
         ("solve1.onebeamperpatch", options.onebeamperpatch),
         ("solve1.parallelbaselines", options.parallelbaselines),

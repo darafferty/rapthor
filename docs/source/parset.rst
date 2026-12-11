@@ -182,21 +182,16 @@ The available options are described below under their respective sections.
         :term:`use_image_based_predict` and :term:`use_wsclean_predict`), the
         calibration uses all channels but the imaging is still thinned.
 
-        Thinned calibration solves run without baseline-dependent averaging (see
-        :term:`bda_timebase <bda_timebase (calibration)>`), as DP3 places the
-        solutions of thinned data that it averaged with BDA at the wrong
-        frequencies. With BDA enabled, thinning therefore speeds up the solves by
-        less than N, and may not speed them up at all for data that BDA reduces
-        much, and the memory use falls by less than N as well (the DP3 memory check
-        before each cycle leaves BDA out in either case). A warning is logged when
-        BDA is enabled for a thinned calibration. A DP3 that places these solutions
-        correctly would allow BDA in time on thinned data, which is left for a later
-        version. The imaging averages thinned data with BDA in time only.
+        The calibration and the imaging average thinned data with baseline-dependent
+        averaging (see :term:`bda_timebase <bda_timebase (calibration)>`) in time
+        only, as averaging in frequency would treat the thinned channels as if they
+        were adjacent.
 
         This option is experimental: its effect on the quality of the solutions and
         images is still being measured, in particular at low signal-to-noise, for
-        amplitude solves and with many directions. It needs a DP3 with
-        ``msin.chanstep`` and the ``chanstep`` of the ``filter`` step (see
+        amplitude solves and with many directions. It needs a DP3 that can read and
+        keep every Nth channel (``msin.chanstep`` and the ``chanstep`` of the
+        ``filter`` step) and that solves thinned data averaged with BDA (see
         :ref:`faq_installation`). Rapthor checks the DP3 on the machine that starts
         the run, so the other nodes must use the same DP3. A run must be resumed with
         the channel step that it started with, as the products of its operations hold
@@ -729,13 +724,13 @@ The available options are described below under their respective sections.
         to S that divides the solution intervals of the solves after averaging of
         every observation, so that all observations use the same sets; a smaller
         number is logged as a warning. Channels that are not evenly spaced are not
-        split. The data of the sets are not averaged with BDA.
+        split. Like thinned data, the data of the sets are averaged with BDA in time
+        only.
 
         This option is experimental: each set corrects its model with its own
         earlier solves, so the merged solutions match a solve of all channels only
-        approximately, and their quality is still being measured. Like
-        :term:`selfcal_channel_step`, it needs a DP3 with ``msin.chanstep`` and the
-        ``chanstep`` of the ``filter`` step, and a run must be resumed with the
+        approximately, and their quality is still being measured. It needs the same
+        DP3 as :term:`selfcal_channel_step`, and a run must be resumed with the
         number of sets that it started with.
 
 .. _parset_imaging_options:

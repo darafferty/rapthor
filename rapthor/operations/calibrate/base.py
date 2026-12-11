@@ -290,11 +290,14 @@ class Calibrate(FlowOperation):
             split = any(sets > 1 for sets in field.get_obs_parameters("calibration_channel_sets"))
             if thinned:
                 field.channels_thinned = True
-            if (thinned or split) and "bdaavg" in dp3_steps:
-                self.log.warning(
-                    "The %s direction-dependent solves do not use baseline-dependent "
-                    "averaging, so they may be little faster than solves of all channels "
-                    "with it",
+            if (
+                (thinned or split)
+                and "bdaavg" in dp3_steps
+                and field.calibrate_bda_frequencybase > 0
+            ):
+                self.log.info(
+                    "The data of the %s direction-dependent solves are averaged with "
+                    "baseline-dependent averaging in time only",
                     "thinned" if thinned else "split",
                 )
         elif self.mode == "di":
