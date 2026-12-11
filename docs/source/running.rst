@@ -61,7 +61,10 @@ is in progress:
 ``logs/<operation>/<task>.log``
     The full output of each DP3, WSClean or other command that was run, for
     example ``logs/image_1/wsclean_image.log``. The output of a command that
-    failed is kept as well.
+    failed is kept as well. When a task runs several calibration solves at once
+    (see :term:`calibration_solves_per_node`), each has a log of its own, named
+    after the task and the solve, for example
+    ``logs/calibrate_1/solve_group_1_solve_chunk_2.log``.
 
 ``logs/commands.jsonl``
     One line for each command that was run, with the full command line, the
@@ -323,13 +326,17 @@ example to load the software or to start the commands inside a container:
 The ``--local-directory`` option sets where a worker keeps its own temporary
 data; it should be a disk local to the node.
 
-Each observation is split in time into about one chunk per node, so that
-calibration and prediction can run on all the nodes at once. When only a fraction
-of the data is used, each selected time range is one chunk, or is split into
-several when there are fewer ranges than nodes. A chunk holds a whole number of the
+Each observation is split in time into about one chunk per node (or per
+calibration solve that a node runs at once), so that calibration and prediction
+can run on all the nodes at once. When only a fraction of the data is used, each
+selected time range is one chunk, or is split into several when there are fewer
+ranges than that. A chunk holds a whole number of the
 longest calibration solution intervals of the cycle, so a short observation may
 be split into fewer chunks in cycles that solve for slow gains than in cycles
-that solve only for phases. WSClean can also spread the imaging of a sector
+that solve only for phases. Keep one Dask worker on each node: with
+:term:`calibration_solves_per_node` above 1, Rapthor runs several calibration
+solves at once within one task on a node, and the chunks are planned for that
+many solves on each node. WSClean can also spread the imaging of a sector
 over several nodes if :term:`use_mpi` is set.
 
 .. note::
