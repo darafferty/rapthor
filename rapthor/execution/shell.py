@@ -6,7 +6,6 @@ import logging
 import os
 import queue
 import re
-import resource
 import shutil
 import subprocess
 import threading
@@ -62,6 +61,10 @@ _TIME_METRIC_FIELDS = {
 }
 
 
+# A task can run several commands at once, whose records must not interleave
+_COMMAND_LOG_LOCK = threading.Lock()
+
+
 @dataclass(frozen=True)
 class ShellCommand:
     """A shell command plus metadata; None environment values remove inherited variables."""
@@ -70,6 +73,8 @@ class ShellCommand:
     environment: EnvironmentOverrides = field(default_factory=dict)
     working_directory: Optional[str] = None
     name: Optional[str] = None
+    # Added to the name of the output log of a task that runs several commands at once
+    log_suffix: Optional[str] = None
 
     @property
     def command_string(self) -> str:
@@ -83,6 +88,7 @@ def run_external_command(
     *,
     environment: Optional[EnvironmentOverrides] = None,
     name: Optional[str] = None,
+    log_suffix: Optional[str] = None,
     shell_operation_cls=None,
 ):
     """Execute a command with child-only environment overrides (None means unset)."""
@@ -92,6 +98,7 @@ def run_external_command(
             environment={} if environment is None else dict(environment),
             working_directory=working_directory,
             name=name,
+            log_suffix=log_suffix,
         ),
         execution_config,
         shell_operation_cls=shell_operation_cls,
@@ -236,6 +243,8 @@ def command_output_log_path(
         or shell_command.name
         or (Path(command[0]).name if command else "command")
     )
+    if shell_command.log_suffix:
+        label = f"{label}_{shell_command.log_suffix}"
     operation = Path(str(shell_command.working_directory)).name
     return command_record_path.parent / operation / f"{_log_filename(label)}.log"
 
@@ -297,7 +306,7 @@ def write_command_log_record(
         )
 
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("a", encoding="utf-8") as handle:
+    with _COMMAND_LOG_LOCK, log_path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, sort_keys=True) + "\n")
     return log_path
 
@@ -432,10 +441,7 @@ def _run_captured_shell_command(
             profile,
         )
 
-        if execution_config.command_profile != "off":
-            resource_before = _resource_usage_snapshot()
-            process_start_time = time.monotonic()
-
+        process_start_time = time.monotonic()
         process = subprocess.Popen(
             process_args,
             cwd=shell_command.working_directory,
@@ -446,16 +452,13 @@ def _run_captured_shell_command(
 
         _forward_output(process, output_log_handle, command_logger)
 
-        process.wait()
+        resource_usage = _wait_for_process(process)
 
         if execution_config.command_profile != "off":
-            resource_after = _resource_usage_snapshot()
-            profile_elapsed_seconds = time.monotonic() - process_start_time
             _finish_command_profile(
                 profile,
-                resource_before=resource_before,
-                resource_after=resource_after,
-                elapsed_seconds=profile_elapsed_seconds,
+                resource_usage=resource_usage,
+                elapsed_seconds=time.monotonic() - process_start_time,
             )
 
         if process.returncode != 0:
@@ -497,8 +500,7 @@ def _profile_directory(shell_command: ShellCommand, started_at: datetime) -> Opt
 
 def _finish_command_profile(
     profile: dict,
-    resource_before,
-    resource_after,
+    resource_usage,
     elapsed_seconds: float,
 ) -> None:
     artifacts = profile.get("artifacts")
@@ -507,34 +509,46 @@ def _finish_command_profile(
         if metrics:
             profile["resource_metrics"] = metrics
     if "resource_metrics" not in profile:
-        metrics = _resource_usage_metrics(resource_before, resource_after, elapsed_seconds)
+        metrics = _resource_usage_metrics(resource_usage, elapsed_seconds)
         if metrics:
             profile["resource_metrics"] = metrics
             profile["resource_source"] = "python_resource"
 
 
-def _resource_usage_snapshot():
-    return resource.getrusage(resource.RUSAGE_CHILDREN)
+def _wait_for_process(process):
+    """
+    Wait for a process and return the resources that it used, or None if unknown.
+
+    The usage is that of the process (and its own child processes) alone, so it does
+    not include other commands that the worker runs at the same time.
+    """
+    try:
+        _, status, usage = os.wait4(process.pid, 0)
+    except ChildProcessError:
+        process.wait()
+        return None
+    process.returncode = os.waitstatus_to_exitcode(status)
+    return usage
 
 
-def _resource_usage_metrics(before, after, elapsed_seconds: float) -> dict:
-    if before is None or after is None:
+def _resource_usage_metrics(usage, elapsed_seconds: float) -> dict:
+    if usage is None:
         return {}
 
-    user_seconds = max(0.0, after.ru_utime - before.ru_utime)
-    system_seconds = max(0.0, after.ru_stime - before.ru_stime)
+    user_seconds = usage.ru_utime
+    system_seconds = usage.ru_stime
     cpu_seconds = user_seconds + system_seconds
     metrics = {
         "user_seconds": user_seconds,
         "system_seconds": system_seconds,
         "elapsed_seconds": max(0.0, elapsed_seconds),
-        "max_rss_kb": max(0, after.ru_maxrss),
-        "major_page_faults": max(0, after.ru_majflt - before.ru_majflt),
-        "minor_page_faults": max(0, after.ru_minflt - before.ru_minflt),
-        "file_system_inputs": max(0, after.ru_inblock - before.ru_inblock),
-        "file_system_outputs": max(0, after.ru_oublock - before.ru_oublock),
-        "voluntary_context_switches": max(0, after.ru_nvcsw - before.ru_nvcsw),
-        "involuntary_context_switches": max(0, after.ru_nivcsw - before.ru_nivcsw),
+        "max_rss_kb": usage.ru_maxrss,
+        "major_page_faults": usage.ru_majflt,
+        "minor_page_faults": usage.ru_minflt,
+        "file_system_inputs": usage.ru_inblock,
+        "file_system_outputs": usage.ru_oublock,
+        "voluntary_context_switches": usage.ru_nvcsw,
+        "involuntary_context_switches": usage.ru_nivcsw,
     }
     if elapsed_seconds > 0:
         metrics["cpu_percent"] = cpu_seconds / elapsed_seconds * 100.0

@@ -4,6 +4,7 @@ import os
 import pickle
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -426,6 +427,43 @@ def test_run_shell_command_flushes_output_regularly(tmp_path, caplog):
     assert "late line" in messages[1]
 
 
+def test_run_shell_command_profiles_concurrent_commands_apart(tmp_path, monkeypatch):
+    """Commands that one worker runs at the same time are each measured alone, even
+    without GNU time: the idle command that ends last does not count the CPU time of
+    the busy one."""
+    monkeypatch.setattr("rapthor.execution.shell._gnu_time_path", lambda: None)
+    pipeline_working_dir = tmp_path / "work" / "pipelines" / "calibrate_1"
+    pipeline_working_dir.mkdir(parents=True)
+    commands = {
+        "busy": "import time\nend = time.process_time() + 1.0\nwhile time.process_time() < end:\n    pass",
+        "idle": "import time\ntime.sleep(1.5)",
+    }
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        for future in [
+            executor.submit(
+                run_shell_command,
+                ShellCommand(
+                    [sys.executable, "-c", code],
+                    working_directory=str(pipeline_working_dir),
+                    name=name,
+                ),
+                ExecutionConfig(stream_output=False, command_profile="auto"),
+            )
+            for name, code in commands.items()
+        ]:
+            future.result()
+
+    lines = (tmp_path / "work" / "logs" / "commands.jsonl").read_text().splitlines()
+    cpu_seconds = {
+        record["name"]: record["profile"]["resource_metrics"]["user_seconds"]
+        + record["profile"]["resource_metrics"]["system_seconds"]
+        for record in map(json.loads, lines)
+    }
+    assert cpu_seconds["busy"] > 0.8
+    assert cpu_seconds["idle"] < 0.5
+
+
 def test_run_shell_command_writes_output_without_streaming(tmp_path, caplog, monkeypatch):
     caplog.set_level(logging.INFO, logger="rapthor:shell")
     pipeline_working_dir = tmp_path / "work" / "pipelines" / "image_1"
@@ -556,7 +594,15 @@ def test_command_log_path_ignores_non_operation_workdir(tmp_path):
     assert command_log_path(str(tmp_path / "not-an-operation")) is None
 
 
-def test_command_output_log_path_uses_task_run_name(tmp_path):
+@pytest.mark.parametrize(
+    "log_suffix, expected_filename",
+    [
+        pytest.param(None, "solve_chunk_2.log", id="one-command"),
+        # A task that runs several commands at once gives each a log of its own
+        pytest.param("set_1", "solve_chunk_2_set_1.log", id="several-commands"),
+    ],
+)
+def test_command_output_log_path_uses_task_run_name(tmp_path, log_suffix, expected_filename):
     pipeline_working_dir = tmp_path / "work" / "pipelines" / "calibrate_1"
 
     output_log_path = command_output_log_path(
@@ -564,11 +610,12 @@ def test_command_output_log_path_uses_task_run_name(tmp_path):
             ["DP3", "msin=input.ms"],
             working_directory=str(pipeline_working_dir),
             name="solve",
+            log_suffix=log_suffix,
         ),
         task_metadata={"task_run_name": "solve_chunk_2"},
     )
 
-    assert output_log_path == (tmp_path / "work" / "logs" / "calibrate_1" / "solve_chunk_2.log")
+    assert output_log_path == (tmp_path / "work" / "logs" / "calibrate_1" / expected_filename)
 
 
 def test_run_shell_command_requires_prefect_shell_without_injection(monkeypatch):
