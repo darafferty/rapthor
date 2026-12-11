@@ -57,9 +57,7 @@ This release includes the following changes:
       experimental parset option :term:`selfcal_channel_step` in the
       ``[global]`` section (default 1, all channels), which lowers the memory
       use of its direction-dependent calibration and its imaging and usually
-      makes them faster. The thinned solves run without baseline-dependent
-      averaging, so with it enabled the gain in speed is smaller than the
-      channel step. The imaging divides the frequency base of its
+      makes them faster. Both divide the frequency base of their
       baseline-dependent averaging by N. The final cycle uses all channels.
       It needs a DP3 with ``msin.chanstep`` and the ``chanstep`` of the
       ``filter`` step, which Rapthor checks before it starts.

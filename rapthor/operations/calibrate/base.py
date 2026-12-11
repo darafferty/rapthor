@@ -285,17 +285,8 @@ class Calibrate(FlowOperation):
                 core_antenna_constraint=core_antenna_constraint,
             )
             self._log_channel_step()
-            thinned = any(step > 1 for step in field.get_obs_parameters("calibration_channel_step"))
-            split = any(sets > 1 for sets in field.get_obs_parameters("calibration_channel_sets"))
-            if thinned:
+            if any(step > 1 for step in field.get_obs_parameters("calibration_channel_step")):
                 field.channels_thinned = True
-            if (thinned or split) and "bdaavg" in dp3_steps:
-                self.log.warning(
-                    "The %s direction-dependent solves do not use baseline-dependent "
-                    "averaging, so they may be little faster than solves of all channels "
-                    "with it",
-                    "thinned" if thinned else "split",
-                )
         elif self.mode == "di":
             solve_plan = self._build_solve_plan()
             self.solve_plan = solve_plan

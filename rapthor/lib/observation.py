@@ -642,8 +642,10 @@ class Observation(object):
 
         The spacing of the averaged channels is set as well, by which the solution
         frequencies of a thinned solve (or of a channel set) are moved to the centers
-        of the solution intervals of all channels. Note:
-        set_calibration_averaging_parameters() must be called first
+        of the solution intervals of all channels, and the minimum number of BDA
+        channels is capped at the channels a solve reads. Note:
+        set_calibration_parameters() and set_calibration_averaging_parameters()
+        must be called first
 
         Parameters
         ----------
@@ -656,6 +658,14 @@ class Observation(object):
         """
         self.parameters["calibration_channel_step"] = channel_step
         self.parameters["calibration_channel_sets"] = channel_sets
+        # The step divides only the intervals of the DD solves, while the minimum
+        # number of BDA channels also counts those of unused solves, so it may exceed
+        # the channels that a thinned or split solve reads, which DP3 refuses
+        averaged_numchannels = self.numchannels // self.parameters["calibration_freqstep"]
+        self.parameters["bda_minchannels"] = min(
+            self.parameters["bda_minchannels"],
+            averaged_numchannels // max(channel_step, channel_sets),
+        )
         # Channels are thinned or split only when they are evenly spaced
         spacing = (
             self.channelfreqs[1] - self.channelfreqs[0]

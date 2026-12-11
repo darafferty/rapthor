@@ -731,7 +731,7 @@ class TestObservation:
 
     def test_set_calibration_channel_step_sets_the_channel_sets(self, observation):
         """Channel sets use all channels, so the solves are not thinned."""
-        observation.parameters["calibration_freqstep"] = 1
+        observation.parameters.update(calibration_freqstep=1, bda_minchannels=1)
 
         observation.set_calibration_channel_step(1, 4)
 
@@ -742,7 +742,7 @@ class TestObservation:
     def test_set_calibration_channel_step_records_the_averaged_channel_spacing(
         self, observation, channel_step
     ):
-        observation.parameters["calibration_freqstep"] = 2
+        observation.parameters.update(calibration_freqstep=2, bda_minchannels=1)
 
         observation.set_calibration_channel_step(channel_step)
 
@@ -758,11 +758,23 @@ class TestObservation:
         """The spacing is negative when the channels are listed in decreasing frequency,
         which moves the thinned solutions in the right direction."""
         observation.channelfreqs = observation.channelfreqs[::-1]
-        observation.parameters["calibration_freqstep"] = 1
+        observation.parameters.update(calibration_freqstep=1, bda_minchannels=1)
 
         observation.set_calibration_channel_step(2)
 
         assert observation.parameters["calibration_channel_spacing"] == pytest.approx(-CHANNELWIDTH)
+
+    @pytest.mark.parametrize("channel_step, channel_sets", [(1, 1), (4, 1), (1, 4)])
+    def test_set_calibration_channel_step_caps_bda_minchannels_at_the_channels_read(
+        self, observation, channel_step, channel_sets
+    ):
+        """The minimum number of BDA channels also counts the solution intervals of
+        unused solves, but DP3 refuses one above the channels that a solve reads."""
+        observation.parameters.update(calibration_freqstep=1, bda_minchannels=8)
+
+        observation.set_calibration_channel_step(channel_step, channel_sets)
+
+        assert observation.parameters["bda_minchannels"] == 8 // max(channel_step, channel_sets)
 
     def test_set_prediction_parameters(self, observation, test_ms):
         observation.set_prediction_parameters("sector_1", ["patch_a", "patch_b"])

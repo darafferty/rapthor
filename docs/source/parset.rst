@@ -183,21 +183,17 @@ The available options are described below under their respective sections.
         :term:`use_image_based_predict` and :term:`use_wsclean_predict`), the
         calibration uses all channels but the imaging is still thinned.
 
-        Thinned calibration solves run without baseline-dependent averaging (see
-        :term:`bda_timebase <bda_timebase (calibration)>`), as DP3 places the
-        solutions of thinned data that it averaged with BDA at the wrong
-        frequencies. With BDA enabled, thinning therefore speeds up the solves by
-        less than N, and may not speed them up at all for data that BDA reduces
-        much, and the memory use falls by less than N as well. A warning is logged
-        when BDA is enabled for a thinned calibration. BDA averages a number of
-        channels, so the imaging divides its frequency base (see
-        :term:`bda_frequencybase (imaging)`) by N, and an averaged channel of thinned
-        data spans about the same bandwidth as one of all channels.
+        Baseline-dependent averaging (BDA) averages a number of channels, so the
+        calibration and imaging divide their frequency bases (see
+        :term:`bda_frequencybase (calibration)` and :term:`bda_frequencybase (imaging)`)
+        by N, and an averaged channel of thinned data spans about the same bandwidth as
+        one of all channels.
 
         This option is experimental: its effect on the quality of the solutions and
         images is still being measured, in particular at low signal-to-noise, for
-        amplitude solves and with many directions. It needs a DP3 with
-        ``msin.chanstep`` and the ``chanstep`` of the ``filter`` step (see
+        amplitude solves and with many directions. It needs a DP3 that can read and
+        keep every Nth channel (``msin.chanstep`` and the ``chanstep`` of the
+        ``filter`` step) and that solves thinned data averaged with BDA (see
         :ref:`faq_installation`). Rapthor checks the DP3 on the machine that starts
         the run, so the other nodes must use the same DP3. A run must be resumed with
         the channel step that it started with, as the products of its operations hold
@@ -620,6 +616,8 @@ The available options are described below under their respective sections.
     bda_frequencybase (calibration)
         Maximum baseline used in baseline-dependent frequency averaging (BDA) during the
         calibration, in m (default = 5000). A value of 0 will disable the averaging.
+        It is divided by the channel step of solves that use one of every N channels
+        (see :term:`selfcal_channel_step` and :term:`calibration_channel_sets`).
         Depending on the solution time step used during the calibration,
         activating this option may improve the speed of the solve and lower the memory
         usage during solving.
@@ -723,13 +721,13 @@ The available options are described below under their respective sections.
         to S that divides the solution intervals of the solves after averaging of
         every observation, so that all observations use the same sets; a smaller
         number is logged as a warning. Channels that are not evenly spaced are not
-        split. The data of the sets are not averaged with BDA.
+        split. As for thinned data, the frequency base of the baseline-dependent
+        averaging of the sets is divided by their number.
 
         This option is experimental: each set corrects its model with its own
         earlier solves, so the merged solutions match a solve of all channels only
-        approximately, and their quality is still being measured. Like
-        :term:`selfcal_channel_step`, it needs a DP3 with ``msin.chanstep`` and the
-        ``chanstep`` of the ``filter`` step, and a run must be resumed with the
+        approximately, and their quality is still being measured. It needs the same
+        DP3 as :term:`selfcal_channel_step`, and a run must be resumed with the
         number of sets that it started with.
 
 .. _parset_imaging_options:

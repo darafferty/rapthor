@@ -197,6 +197,8 @@ def calibrate(predicted_model_ms, test_ms_info, point_source_skymodel, tmp_path_
             )
         if bda is not None:
             chunk["bda_maxinterval"] = 2.5 * (test_ms_info["times"][1] - test_ms_info["times"][0])
+            # One channel per solution interval of 4 input channels, as Rapthor sets it
+            chunk["bda_minchannels"] = len(test_ms_info["frequencies"]) // 4
         for slot, initial_h5parm in zip(chunk["solve_slots"], initial_h5parms or ()):
             slot["initialsolutions_h5parm"] = initial_h5parm
         for slot in chunk["solve_slots"]:
@@ -287,8 +289,11 @@ def _solution_frequencies(h5parm_path):
         pytest.param(None, (2, 1), None, id="reader-second-set"),
         # Averaged channels 0-1 and 4-5 of the 4 averaged channels, one per interval
         pytest.param((1, 2), (2, 0), None, id="filter-after-averager"),
-        # BDA is left out, as DDECal on BDA data would misplace the solutions
-        pytest.param(None, (2, 0), (1e5, 1e9), id="reader-without-bda"),
+        # BDA averages the thinned channels of the short baselines down to one per
+        # solution interval. The longest baselines keep theirs, which DDECal counts
+        # its solution intervals in, and it places the solutions as for regular data
+        pytest.param(None, (2, 0), (1e5, 2e4), id="reader-with-bda"),
+        pytest.param(None, (2, 1), (1e5, 2e4), id="reader-second-set-with-bda"),
     ],
 )
 def test_thinned_solves_use_every_nth_channel(

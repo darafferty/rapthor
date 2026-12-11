@@ -12,6 +12,7 @@ from rapthor.execution.commands import (
     dp3_channel_step_options,
     parse_steps,
     python_module_command,
+    thinned_bda_frequencybase,
 )
 
 PLOT_SOLUTIONS_MODULE = "rapthor.execution.calibrate.plotting_cli"
@@ -223,14 +224,11 @@ def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[st
     ]
     if "null" in parse_steps(options.steps):
         command.append("null.type=null")
-    steps = options.steps
-    if options.channel_step > 1:
-        # DDECal on BDA data spreads its solution intervals evenly between the
-        # outer channel edges, which on thinned channels does not match the
-        # channels it solves, so thinned data are not averaged with BDA
-        steps = bracketed_list_token([step for step in parse_steps(steps) if step != "bdaavg"])
+    # The minimum number of BDA channels is capped at the channels read (see
+    # Observation.set_calibration_channel_step)
+    frequencybase = thinned_bda_frequencybase(options.frequencybase, options.channel_step)
     steps, channel_step_options = dp3_channel_step_options(
-        steps,
+        options.steps,
         average_freqstep=options.average_freqstep or 1,
         channel_step=options.channel_step,
         first_channel=options.first_channel,
@@ -251,7 +249,7 @@ def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[st
         ("avg.freqstep", options.average_freqstep),
         ("bdaavg.timebase", options.timebase),
         ("bdaavg.maxinterval", options.maxinterval),
-        ("bdaavg.frequencybase", options.frequencybase),
+        ("bdaavg.frequencybase", frequencybase),
         ("bdaavg.minchannels", options.minchannels),
         ("solve1.modeldatacolumns", options.modeldatacolumn),
         ("solve1.onebeamperpatch", options.onebeamperpatch),

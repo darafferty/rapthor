@@ -1231,7 +1231,6 @@ class TestCalibrate:
         assert messages[0].levelname == expected_level
         assert expected_message in messages[0].message
 
-    @pytest.mark.parametrize("bda_timebase, expect_warning", [(0, False), (20000, True)])
     @pytest.mark.parametrize(
         "obs_parameters",
         [
@@ -1245,23 +1244,23 @@ class TestCalibrate:
             pytest.param({"calibration_channel_sets": [2, 2]}, id="channel-sets"),
         ],
     )
-    def test_set_input_parameters_dd_warns_that_thinned_solves_do_not_use_bda(
-        self, calibrate_field, caplog, obs_parameters, bda_timebase, expect_warning
+    def test_set_input_parameters_dd_keeps_bda_for_thinned_and_split_solves(
+        self, calibrate_field, obs_parameters
     ):
-        """Thinned and split solves leave out BDA, which may take most of the gain in
-        speed."""
+        """Thinned and split solves are averaged with BDA in time and frequency."""
         calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
         calibrate_field.channel_step = obs_parameters.get("calibration_channel_step", [1])[0]
         calibrate_field.calibration_channel_sets = obs_parameters.get(
             "calibration_channel_sets", [1]
         )[0]
-        calibrate_field.calibrate_bda_timebase = bda_timebase
+        calibrate_field.calibrate_bda_timebase = 20000
+        calibrate_field.calibrate_bda_frequencybase = 1000
 
         calibrate = Calibrate("dd", field=calibrate_field, index=1)
-        with caplog.at_level("WARNING"):
-            calibrate.set_input_parameters()
+        calibrate.set_input_parameters()
 
-        assert ("do not use baseline-dependent averaging" in caplog.text) is expect_warning
+        assert "bdaavg" in calibrate.input_parms["dp3_steps"]
+        assert calibrate.input_parms["bda_frequencybase"] == 1000
 
     @pytest.mark.parametrize(
         "requested, channel_sets, setting, expected_level, expected_message",

@@ -119,8 +119,7 @@ See [operation semantics](../docs/source/operations.rst),
   chunk boundaries, and keep calibration/imaging averaging settings compatible.
 - Thinning (`selfcal_channel_step`) keeps every Nth channel over the whole band
   after averaging; it never averages, so it must follow frequency averaging.
-  Thinned solves run without BDA, as DP3's BDA solve misplaces their
-  frequencies. DP3's BDA averages a number of channels, so thinned images divide
+  DP3's BDA averages a number of channels, so thinned solves and images divide
   the BDA frequency base by N to average the same bandwidth. It reduces
   sensitivity, not smearing. All observations of a field use the same channels.
   Only thinned selfcal DD solves and imaging use it: DI solves (model columns
@@ -137,8 +136,8 @@ See [operation semantics](../docs/source/operations.rst),
   station-referenced unit vectors, amplitudes geometrically, weighted). Each set
   corrects its model with its own earlier solves, so the merge is exact only to
   first order. One number of sets for all observations; never for thinned
-  cycles, DI/full-Jones solves, screens or image-based prediction, and without
-  BDA.
+  cycles, DI/full-Jones solves, screens or image-based prediction; their BDA
+  frequency base is divided by S, as for thinned solves.
 - Model completeness, source filtering, beam conventions and normalization can
   change fluxes or astrometry even when RMS improves.
 - For changes to products feeding later cycles, check relevant flux ratios,
