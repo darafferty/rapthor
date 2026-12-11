@@ -216,6 +216,10 @@ The available options are described below under their respective sections.
 
             The ``hybrid`` mode should be considered experimental.
 
+            IDGCal solves the screens against the calibration sky model at its
+            reference frequency only, so the spectral indices of the sources
+            are ignored.
+
 
 .. _parset_calibration_options:
 

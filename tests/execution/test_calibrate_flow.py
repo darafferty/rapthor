@@ -2465,7 +2465,7 @@ def test_calibrate_payload_from_inputs_builds_dd_screen_slow_payload(tmp_path):
             "dd",
             _dd_image_predict_input_parms,
             {"dp3_steps": "[predict,solve1,solve2]"},
-            "DD image-based prediction requires predict and applybeam steps",
+            "DD DP3 image-based prediction requires predict and applybeam steps",
         ),
         (
             "dd",

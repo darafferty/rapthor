@@ -687,6 +687,12 @@ fragment alone does not establish a regression in these cases.
   column holds the column that the solves read. DP3 writes that column's
   applied-beam keywords to `DATA` (also `None` when it has none), which
   `tests/execution/integration/test_calibrate_wsclean_prediction.py` checks.
+- [ ] **L05 — IDGCal ignores the spectral terms of the model.** IDGCal reads a
+  single model image (`solve.modelimage`, as `getdata(...)[0, 0]`) and uses it
+  at all frequencies, in IDG master (1.3.0-8) and at the Docker pin `afeeadae`, so
+  `_idgcal_solve_command` passes only `term-0`: the sky model drawn at its
+  reference frequency. The screens are therefore solved against a model
+  without spectral indices. Supporting the terms needs an IDGCal change.
 
 ### Changes Already Covered or Superseded
 
