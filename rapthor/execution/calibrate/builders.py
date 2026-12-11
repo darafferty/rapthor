@@ -179,9 +179,7 @@ def calibrate_payload_from_inputs(
         raise ValueError("modeldatacolumn must be a non-empty string or None")
 
     chunks: list[CalibrateChunkPayload] = []
-    uses_modeldatacolumn = (
-        modeldatacolumn is not None and not image_based_predict and not wsclean_predict
-    )
+    last_solve_slot = solve_slots[-1]
     uses_averaging = "avg" in dp3_steps
     for index in range(chunk_count):
         averaging_steps = {"average_timestep": 1, "average_freqstep": 1}
@@ -191,29 +189,18 @@ def calibrate_payload_from_inputs(
             }
         chunk_solve_slots: list[CalibrateSolveSlotPayload] = []
         for slot in solve_slots:
-            solve_type = solve_types[slot]
-            keepmodel = None
+            # Each solve reuses the model kept, and so corrected, by the solve
+            # before it. With image-based prediction the model is made before
+            # the first solve, which then reuses it as well. The WSClean model
+            # columns are named only once they are predicted, so their reuse
+            # is set when the chunk command is built. Keeping the model costs
+            # DDECal a copy of it, so the last solve does not keep it.
+            keepmodel = "True" if slot != last_solve_slot else None
             reusemodel = None
-            slot_modeldatacolumns = None
-            if slot == first_solve_slot:
-                keepmodel = "True"
-                if image_based_predict:
-                    reusemodel = "[predict.*]"
-            else:
-                if image_based_predict:
-                    reusemodel = "[predict.*]"
-                elif wsclean_predict:
-                    slot_modeldatacolumns = modeldatacolumn
-                elif uses_modeldatacolumn and not (mode == "di" and slow_solve_count == 0):
-                    slot_modeldatacolumns = modeldatacolumn
-                else:
-                    reusemodel = f"[solve{first_solve_slot}.*]"
-            if calibration_kind == "dd_phase_slow" and _keeps_model_for_phase_slow(
-                slot,
-                first_solve_slot,
-                solve_type,
-            ):
-                keepmodel = "true"
+            if image_based_predict:
+                reusemodel = "[predict.*]"
+            elif slot != first_solve_slot and not wsclean_predict:
+                reusemodel = f"[solve{first_solve_slot}.*]"
             chunk_solve_slots.append(
                 _solve_slot_from_inputs(
                     input_parms,
@@ -222,7 +209,6 @@ def calibrate_payload_from_inputs(
                     index=index,
                     keepmodel=keepmodel,
                     reusemodel=reusemodel,
-                    modeldatacolumns=slot_modeldatacolumns,
                     **averaging_steps,
                 )
             )
@@ -392,13 +378,6 @@ def _phase_combination_input_key(phase_index: int) -> str:
     raise ValueError(f"Unsupported phase-combination index: {phase_index}")
 
 
-def _keeps_model_for_phase_slow(slot: int, first_solve_slot: int, solve_type: str) -> bool:
-    """Return whether this solve should retain the predicted model for later solves."""
-    if slot == first_solve_slot:
-        return False
-    return solve_type in {"medium_phase", "slow_gains"}
-
-
 def _active_solve_types(input_parms: Mapping[str, object]) -> list[str]:
     return [
         _solve_type_from_slot(input_parms, int(step.removeprefix("solve")))
@@ -486,6 +465,10 @@ def _validate_image_predict_inputs(
         raise ValueError("Image-based prediction is only supported for DD calibration")
     if uses_dp3_image_predict and ("predict" not in steps or "applybeam" not in steps):
         raise ValueError("DD image-based prediction requires predict and applybeam steps")
+    if uses_wsclean_predict and "avg" in steps:
+        # The DP3 averager does not average the extra data columns that hold
+        # the WSClean model, so they would no longer match the averaged data.
+        raise ValueError("DD WSClean prediction does not support the avg step")
 
     required = [
         "calibration_skymodel_file",
@@ -642,7 +625,6 @@ def _solve_slot_from_inputs(
     index: int,
     keepmodel: Optional[str] = None,
     reusemodel: Optional[str] = None,
-    modeldatacolumns: Optional[str] = None,
     average_timestep: int = 1,
     average_freqstep: int = 1,
 ) -> CalibrateSolveSlotPayload:
@@ -683,8 +665,6 @@ def _solve_slot_from_inputs(
     medium_index = _medium_index_from_slot(input_parms, slot)
     if medium_index is not None:
         slot_record["medium_index"] = medium_index
-    if modeldatacolumns is not None:
-        slot_record["modeldatacolumns"] = modeldatacolumns
     datause_key = f"solve{slot}_datause"
     if datause_key in input_parms:
         slot_record["datause"] = input_parms.get(datause_key)

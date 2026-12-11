@@ -104,7 +104,6 @@ SOLVE_SLOT_ARGUMENTS = [
     ("correcttimesmearing", "correcttimesmearing"),
     ("keepmodel", "keepmodel"),
     ("reusemodel", "reusemodel"),
-    ("modeldatacolumns", "modeldatacolumns"),
 ]
 
 
@@ -120,6 +119,7 @@ class CalibrationSolveOptions:
     solve_slots: list[Mapping[str, object]]
     num_threads: int
     modeldatacolumn: Optional[str] = None
+    extradatacolumns: Optional[str] = None
     applycal_steps: Optional[str] = None
     applycal_h5parm: Optional[str] = None
     fulljones_h5parm: Optional[str] = None
@@ -203,6 +203,7 @@ def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[st
     common_options = [
         ("msin", options.msin),
         ("msin.datacolumn", options.data_colname),
+        ("msin.extradatacolumns", options.extradatacolumns),
         ("msin.starttime", options.starttime),
         ("msin.ntimes", options.ntimes),
         ("steps", options.steps),

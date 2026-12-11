@@ -121,6 +121,14 @@ This release includes the following changes:
       direction-dependent solutions absorbed it. The option
       :term:`wsclean_predict_beam_interval` of version 2.2, which sets how often
       the beam is updated, is restored. It must now be more than 0.
+    - With :term:`use_wsclean_predict`, each calibration solve now starts from
+      the model with the solutions of the earlier solves of the cycle applied,
+      as with the other prediction methods. Earlier versions gave the later
+      solves, such as the medium-phase and slow-gain solves, the model without
+      those solutions, so they solved again for the corrections that the
+      earlier solves had already found.
+      The same applied to the direction-independent ``["fast_phase",
+      "medium_phase", "slow_gains"]`` strategy, which is fixed as well.
 
 
 Version 3.0 (unreleased)

@@ -1106,7 +1106,6 @@ def _di_fulljones_solve_slots():
             "antennaconstraint": "[]",
             "correctfreqsmearing": False,
             "correcttimesmearing": True,
-            "keepmodel": "True",
         }
     ]
 
@@ -1165,7 +1164,7 @@ def _di_scalar_phase_solve_slots():
             "smoothnessreffrequency": 0,
             "smoothnessrefdistance": None,
             "antennaconstraint": "[]",
-            "modeldatacolumns": "[MODEL_DATA]",
+            "reusemodel": "[solve1.*]",
         },
     ]
 
@@ -1199,14 +1198,13 @@ def _dd_fast_phase_solve_slots():
             "antennaconstraint": "[[CS001HBA0,CS002HBA0]]",
             "correctfreqsmearing": False,
             "correcttimesmearing": True,
-            "keepmodel": "True",
         }
     ]
 
 
 def _dd_fast_medium_solve_slots():
     return [
-        *_dd_fast_phase_solve_slots(),
+        {**_dd_fast_phase_solve_slots()[0], "keepmodel": "True"},
         {
             "slot": 2,
             "h5parm": "medium1_phase_0.h5parm",
@@ -1453,6 +1451,17 @@ def test_calibrate_command_builders_match_reference_fixtures():
         )
         == commands["calibrate"]["calibration_dd_fast_medium_image_predict_preapply"]
     )
+    wsclean_payload = calibrate_payload_from_inputs(
+        "dd", _dd_wsclean_predict_input_parms(), "/work/calibrate_1"
+    )
+    # The flow names the model columns once WSClean has predicted them.
+    wsclean_payload["modeldatacolumn"] = "[patch1,patch2]"
+    assert (
+        normalize_command(
+            build_calibrate_chunk_command(wsclean_payload, wsclean_payload["chunks"][0])
+        )
+        == commands["calibrate"]["calibration_dd_fast_medium_wsclean_predict"]
+    )
     assert (
         normalize_command(build_idgcal_solve_phase_command(_idgcal_screen_solve_options()))
         == commands["calibrate"]["idgcal_solve_phase"]
@@ -1626,7 +1635,7 @@ def test_calibrate_payload_from_inputs_builds_di_fulljones_payload(tmp_path):
                     "smoothnessreffrequency": None,
                     "smoothnessrefdistance": None,
                     "antennaconstraint": None,
-                    "keepmodel": "True",
+                    "keepmodel": None,
                     "reusemodel": None,
                     "initialsolutions_h5parm": None,
                 }
@@ -1656,7 +1665,7 @@ def test_calibrate_payload_from_inputs_builds_di_fulljones_payload(tmp_path):
                     "smoothnessreffrequency": None,
                     "smoothnessrefdistance": None,
                     "antennaconstraint": None,
-                    "keepmodel": "True",
+                    "keepmodel": None,
                     "reusemodel": None,
                     "initialsolutions_h5parm": None,
                 }
@@ -1765,7 +1774,7 @@ def test_calibrate_payload_from_inputs_builds_di_slow_payload(tmp_path):
         "smoothnessreffrequency": 0,
         "smoothnessrefdistance": None,
         "antennaconstraint": "[]",
-        "keepmodel": "True",
+        "keepmodel": None,
         "reusemodel": None,
         "initialsolutions_h5parm": None,
     }
@@ -1802,8 +1811,7 @@ def test_calibrate_payload_from_inputs_builds_di_phase_slow_payload(tmp_path):
         "smoothnessrefdistance": None,
         "antennaconstraint": "[]",
         "keepmodel": None,
-        "reusemodel": None,
-        "modeldatacolumns": "[MODEL_DATA]",
+        "reusemodel": "[solve1.*]",
         "initialsolutions_h5parm": None,
     }
 
@@ -1877,7 +1885,7 @@ def test_calibrate_payload_from_inputs_builds_dd_fast_phase_payload(tmp_path):
                 "smoothnessreffrequency": 150000000.0,
                 "smoothnessrefdistance": 2500.0,
                 "antennaconstraint": "[[CS001HBA0,CS002HBA0]]",
-                "keepmodel": "True",
+                "keepmodel": None,
                 "reusemodel": None,
                 "initialsolutions_h5parm": None,
             }
@@ -1913,7 +1921,7 @@ def test_calibrate_payload_from_inputs_builds_dd_slow_payload(tmp_path):
         "smoothnessreffrequency": 0,
         "smoothnessrefdistance": None,
         "antennaconstraint": "[[CS001HBA0,CS002HBA0]]",
-        "keepmodel": "True",
+        "keepmodel": None,
         "reusemodel": None,
         "initialsolutions_h5parm": None,
     }
@@ -2272,6 +2280,32 @@ def test_calibrate_payload_from_inputs_builds_dd_wsclean_predict_payload(tmp_pat
     assert "modeldatacolumns" not in payload["chunks"][0]["solve_slots"][1]
 
 
+def test_calibrate_commands_chain_wsclean_model_through_the_default_dd_solves(tmp_path):
+    input_parms = _dd_with_slow_input_parms()
+    wsclean_parms = _dd_wsclean_predict_input_parms()
+    input_parms.update({key: wsclean_parms[key] for key in wsclean_parms.keys() - input_parms})
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+    # The flow names the model columns once WSClean has predicted them.
+    payload["modeldatacolumn"] = "[patch1,patch2]"
+
+    command = build_calibrate_chunk_command(payload, payload["chunks"][0])
+
+    # msin reads the model columns once. Each solve reuses the model kept, and
+    # so corrected, by the solve before it, instead of reading the columns again.
+    assert payload["calibration_kind"] == "dd_phase_slow"
+    assert "steps=[solve1,solve2,solve3,solve4]" in command
+    assert "msin.extradatacolumns=[patch1,patch2]" in command
+    assert [token for token in command if ".reusemodel=" in token] == [
+        f"solve{slot}.reusemodel=[patch1,patch2]" for slot in range(1, 5)
+    ]
+    assert [token for token in command if ".keepmodel=" in token] == [
+        "solve1.keepmodel=True",
+        "solve2.keepmodel=True",
+        "solve3.keepmodel=True",
+    ]
+    assert not any("modeldatacolumns=" in token for token in command)
+
+
 def test_calibrate_payload_from_inputs_uses_configured_wsclean_predict_bandwidth(tmp_path):
     input_parms = _dd_wsclean_predict_input_parms()
     input_parms["wsclean_predict_bw"] = 500000.0
@@ -2347,7 +2381,7 @@ def test_calibrate_payload_from_inputs_builds_dd_with_slow_payload(tmp_path):
         "smoothnessreffrequency": 0,
         "smoothnessrefdistance": None,
         "antennaconstraint": "[]",
-        "keepmodel": "true",
+        "keepmodel": "True",
         "reusemodel": "[solve1.*]",
         "datause": "full",
         "initialsolutions_h5parm": None,
@@ -2412,6 +2446,12 @@ def test_calibrate_payload_from_inputs_builds_dd_screen_slow_payload(tmp_path):
             _dd_image_predict_input_parms,
             {"dp3_steps": "[predict,solve1,solve2]"},
             "DD image-based prediction requires predict and applybeam steps",
+        ),
+        (
+            "dd",
+            _dd_wsclean_predict_input_parms,
+            {"dp3_steps": "[avg,solve1,solve2,null]"},
+            "DD WSClean prediction does not support the avg step",
         ),
         (
             "dd",
@@ -2815,10 +2855,18 @@ def test_run_calibrate_flow_supports_di_phase_slow(
     assert _command_names(commands) == _calibration_command_names_after_collect_split(1, 1, 2)
     assert "steps=[solve1,solve2,solve3]" in commands[0]
     assert "solve3.h5parm=slow_gains_di_0.h5parm" in commands[0]
-    assert "solve2.modeldatacolumns=[MODEL_DATA]" in commands[0]
-    assert "solve3.modeldatacolumns=[MODEL_DATA]" in commands[0]
-    assert "solve2.reusemodel=[solve1.*]" not in commands[0]
-    assert "solve3.reusemodel=[solve1.*]" not in commands[0]
+    # MODEL_DATA is read once; each later solve starts from the model kept,
+    # and so corrected, by the solve before it.
+    assert "solve1.modeldatacolumns=[MODEL_DATA]" in commands[0]
+    assert [
+        token for token in commands[0] if ".keepmodel=" in token or ".reusemodel=" in token
+    ] == [
+        "solve1.keepmodel=True",
+        "solve2.keepmodel=True",
+        "solve2.reusemodel=[solve1.*]",
+        "solve3.reusemodel=[solve1.*]",
+    ]
+    assert not any(token.startswith("solve2.modeldatacolumns") for token in commands[0])
     assert "--first-dir" in commands[5]
     assert "--first-dir" in commands[6]
     assert "--first-dir" in commands[7]
@@ -3222,13 +3270,14 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
     solve_command = commands[6]
     assert f"msin={tmp_path / 'input_chunk_0_wsclean_predict_1.ms'}" in solve_command
     assert "steps=[solve1,solve2]" in solve_command
-    assert "solve1.modeldatacolumns=[patch1,patch2]" in solve_command
-    assert "solve2.modeldatacolumns=[patch1,patch2]" in solve_command
+    assert "msin.extradatacolumns=[patch1,patch2]" in solve_command
+    assert "solve1.reusemodel=[patch1,patch2]" in solve_command
+    assert "solve2.reusemodel=[patch1,patch2]" in solve_command
+    assert not any("modeldatacolumns=" in token for token in solve_command)
     assert f"predict.regions={tmp_path / 'predict_field_facets_ds9.reg'}" in solve_command
     assert not any(token.startswith("predict.images=") for token in solve_command)
     assert not any(token.startswith("solve1.sourcedb=") for token in solve_command)
     assert not any(token.startswith("solve1.directions=") for token in solve_command)
-    assert "solve2.reusemodel=[solve1.*]" not in solve_command
 
 
 @pytest.mark.parametrize("keep_temporary_files", [False, True])
@@ -3505,7 +3554,8 @@ def test_run_calibrate_flow_supports_dd_with_slow(
     assert _command_names(commands) == _calibration_command_names_after_collect_split(1, 1, 2, 1)
     assert "steps=[solve1,solve2,solve3,solve4]" in commands[0]
     assert "solve3.initialsolutions.soltab=[phase000,amplitude000]" in commands[0]
-    assert "solve3.keepmodel=true" in commands[0]
+    assert "solve3.keepmodel=True" in commands[0]
+    assert not any(token.startswith("solve4.keepmodel") for token in commands[0])
 
 
 @pytest.mark.parametrize("solution_combine_mode", ["p1p2a2_scalar", "p1p2a2_diagonal"])
