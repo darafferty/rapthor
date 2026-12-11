@@ -346,8 +346,10 @@ multi-node failure. B2 remains the longer-term cluster-service work.
   UVW maxima of the observations (master's `d587eec5` takes signed maxima, and
   WSClean's documented rule leaves small Gaussians wrong), 64 pixels beyond
   the farthest source, sizes that are multiples of 4 (DP3's `wgridderpredict`
-  gives a wrong model otherwise) and a warning above 16384 pixels, where
-  master silently coarsens the cells. The images are centred on the phase
+  gives a wrong model otherwise) and a warning above 16384 pixels. Above that
+  size the cells are no smaller than a third of the imaging cells, with a
+  warning; `rapthor-cwl` (`d587eec5`) uses that limit for every image,
+  without a warning. The images are centred on the phase
   centre, which both predictors assume, and the facet box covers them
   exactly. WSClean predicts with `-no-min-grid-resolution`. Against the
   component prediction, a point source 64 pixels from the image edge agrees

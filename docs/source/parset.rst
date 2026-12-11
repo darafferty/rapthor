@@ -234,9 +234,15 @@ The available options are described below under their respective sections.
 
         The sky model is drawn into a model image whose pixels are small enough for
         the longest baseline of the data at its highest frequency, whatever the
-        :term:`cellsize_arcsec` of the imaging, and which covers all sources. Its size
-        therefore grows with the longest baseline and the extent of the sky model;
-        Rapthor logs a warning when it exceeds 16384 pixels on a side.
+        :term:`cellsize_arcsec` of the imaging, and which covers all sources (see
+        `Sky model resampling
+        <https://wsclean.readthedocs.io/en/latest/skymodel_resampling.html>`_ in the
+        WSClean documentation). Its size therefore grows with the longest baseline
+        and the extent of the sky model. If it would exceed 16384 pixels on a side,
+        its pixels are made no smaller than a third of :term:`cellsize_arcsec`
+        instead, to limit the memory that it needs, and Rapthor logs a warning that
+        gives the longest baseline for which the model is then correct. Rapthor also
+        logs a warning when the image still exceeds 16384 pixels on a side.
 
         .. note::
 

@@ -117,8 +117,11 @@ This release includes the following changes:
       predict from, when the imaging cells are smaller than needed. They also
       keep 64 pixels beyond the farthest source, for the window in which WSClean
       draws each source; a margin of one pixel changed the model of a source
-      near the edge by about 30%. A warning is logged when a model image
-      exceeds 16384 pixels on a side.
+      near the edge by about 30%. A model image that would exceed 16384 pixels
+      on a side gets pixels no smaller than a third of the imaging cells
+      instead, with a warning that gives the longest baseline for which the
+      model is then correct, and a warning is logged when a model image still
+      exceeds that size.
     - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
       model images are now always centred on the phase centre. After the first
       cycle they were centred on the middle of the imaging sectors, but DP3 and

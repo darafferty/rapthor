@@ -885,6 +885,7 @@ class Calibrate(FlowOperation):
             center_coords,
             max(max_uv for max_uv, _ in max_uvw),
             max(max_w for _, max_w in max_uvw),
+            imaging_cellsize=self.parset["imaging_specific"]["cellsize_arcsec"] / 3600,  # deg
         )
 
         # Convert RA and Dec to strings (required by WSClean)

@@ -34,6 +34,9 @@ log = logging.getLogger("rapthor:calibrate")
 MODEL_IMAGE_MARGIN_PIXELS = WSCLEAN_SINC_WINDOW_PIXELS // 2 + 1
 # Above this size per axis (1 GiB per image), a model image is reported as large
 MAX_MODEL_IMAGE_SIZE = 16384
+# A model image that would be larger than that has cells no smaller than the imaging
+# cells divided by this factor, as in the CWL version
+MODEL_IMAGE_IMAGING_OVERSAMPLING = 3
 WSCLEAN_MODEL_STORAGE_MANAGER = "default"
 WSCLEAN_PREDICT_MODEL_ROOT = "wsclean_predict_model_{model}"
 WSCLEAN_PREDICT_CHUNK_MS = "wsclean_predict_chunk_{chunk}.ms"
@@ -250,7 +253,9 @@ def adjust_prediction_normalization_h5parm(payload: CalibratePayload) -> str:
     return str(normalize_record["path"])
 
 
-def model_image_geometry(skymodel, center_coords, max_uv_wavelengths, max_w_wavelengths):
+def model_image_geometry(
+    skymodel, center_coords, max_uv_wavelengths, max_w_wavelengths, imaging_cellsize=None
+):
     """
     Return the cell size and size of a model image that samples a sky model for prediction
 
@@ -266,10 +271,17 @@ def model_image_geometry(skymodel, center_coords, max_uv_wavelengths, max_w_wave
     within 0.4 cycles per pixel. The Gaussians are drawn correctly only up to 0.4
     cycles per pixel, where the Tukey window of their transform starts to fall; the
     point sources up to 0.5 - 2 / 127, the half-width of the main lobe of the Hann
-    window's transform. WSClean's "Sky Model Resampling" documentation gives a rule
+    window's transform. WSClean's "Sky Model Resampling" documentation
+    (https://wsclean.readthedocs.io/en/latest/skymodel_resampling.html) gives a rule
     for the point sources only, and writes the w term without the base cell. The cells
     suit all baselines of the data, also when they are larger than the cells of the
     images made in the imaging step.
+
+    An image of these cells that would be larger than ``MAX_MODEL_IMAGE_SIZE`` pixels
+    on a side, which could exhaust the memory, gets cells no smaller than
+    ``imaging_cellsize`` / ``MODEL_IMAGE_IMAGING_OVERSAMPLING`` instead, as the CWL
+    version used for every image. The model is then correct only for the shorter
+    baselines that these cells sample.
 
     Parameters
     ----------
@@ -281,6 +293,9 @@ def model_image_geometry(skymodel, center_coords, max_uv_wavelengths, max_w_wave
         Largest absolute u or v coordinate of the data in wavelengths
     max_w_wavelengths : float
         Largest absolute w coordinate of the data in wavelengths
+    imaging_cellsize : float, optional
+        Size of the cells of the images made in the imaging step in degrees/pixel,
+        which limits the cells of a large image
 
     Returns
     -------
@@ -308,12 +323,28 @@ def model_image_geometry(skymodel, center_coords, max_uv_wavelengths, max_w_wave
         max(half_widths) + MODEL_IMAGE_MARGIN_PIXELS * max_frequency / max_uv_wavelengths
     )
     cellsize = max_frequency / (max_uv_wavelengths + image_half_width * max_w_wavelengths)
-    # DP3 pads an image to a multiple of 4 pixels, and predicted a wrong model from the
-    # even images that it padded (sizes of 2 modulo 4)
-    size = [
-        4 * math.ceil((math.ceil(half_width / cellsize) + MODEL_IMAGE_MARGIN_PIXELS) / 2)
-        for half_width in half_widths
-    ]
+    size = _model_image_size(half_widths, cellsize)
+    sampled_uv_wavelengths = max_uv_wavelengths
+    if max(size) > MAX_MODEL_IMAGE_SIZE and imaging_cellsize is not None:
+        limited_cellsize = math.radians(imaging_cellsize) / MODEL_IMAGE_IMAGING_OVERSAMPLING
+        if limited_cellsize > cellsize:
+            cellsize = limited_cellsize
+            size = _model_image_size(half_widths, cellsize)
+            image_half_width = max(half_widths) + MODEL_IMAGE_MARGIN_PIXELS * cellsize
+            sampled_uv_wavelengths = max(
+                0.0, max_frequency / cellsize - image_half_width * max_w_wavelengths
+            )
+            log.warning(
+                "A calibration model image that samples baselines of up to %.0f "
+                "wavelengths would be larger than %i pixels on a side, so its cells are "
+                "1/%i of the imaging cells (%.3f arcsec) instead. The model is then correct "
+                "only for baselines of up to about %.0f wavelengths",
+                max_uv_wavelengths,
+                MAX_MODEL_IMAGE_SIZE,
+                MODEL_IMAGE_IMAGING_OVERSAMPLING,
+                math.degrees(cellsize) * 3600,
+                sampled_uv_wavelengths,
+            )
     if max(size) > MAX_MODEL_IMAGE_SIZE:
         log.warning(
             "The calibration model image is %i x %i pixels of %.3f arcsec, to sample "
@@ -321,10 +352,20 @@ def model_image_geometry(skymodel, center_coords, max_uv_wavelengths, max_w_wave
             "center. Drawing and predicting it can need a lot of memory and time",
             *size,
             math.degrees(cellsize) * 3600,
-            max_uv_wavelengths,
+            sampled_uv_wavelengths,
             math.degrees(max(half_widths)),
         )
     return math.degrees(cellsize), size
+
+
+def _model_image_size(half_widths, cellsize):
+    """Return the size in pixels of a model image of the given half-widths and cells."""
+    # DP3 pads an image to a multiple of 4 pixels, and predicted a wrong model from the
+    # even images that it padded (sizes of 2 modulo 4)
+    return [
+        4 * math.ceil((math.ceil(half_width / cellsize) + MODEL_IMAGE_MARGIN_PIXELS) / 2)
+        for half_width in half_widths
+    ]
 
 
 def model_image_region_widths(size, cellsize):

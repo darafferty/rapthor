@@ -386,6 +386,56 @@ def test_model_image_geometry_warns_about_a_large_image(tmp_path, caplog):
     assert f"model image is {size[0]} x {size[1]} pixels" in caplog.text
 
 
+def test_model_image_geometry_limits_the_cells_of_a_large_image_by_the_imaging_cells(
+    tmp_path, caplog
+):
+    """An image of 0.08 arcsec cells would be 44000 pixels wide, so it gets cells of a
+    third of the 1.5 arcsec imaging cells, which sample baselines of up to 0.4 / 0.5
+    arcsec = 165012 wavelengths."""
+    skymodel = _sky_model(tmp_path, "a, POINT, 11.0, 0.0, 1.0")
+
+    with caplog.at_level("WARNING", logger="rapthor:calibrate"):
+        cellsize, size = calibrate_prediction.model_image_geometry(
+            skymodel, (10.0, 0.0), 1e6, 0.0, imaging_cellsize=1.5 / 3600
+        )
+
+    assert cellsize * 3600 == pytest.approx(0.5)
+    assert max(size) <= calibrate_prediction.MAX_MODEL_IMAGE_SIZE
+    assert "1/3 of the imaging cells (0.500 arcsec)" in caplog.text
+    assert "only for baselines of up to about 165012 wavelengths" in caplog.text
+    assert "model image is" not in caplog.text
+
+
+def test_model_image_geometry_keeps_the_cells_of_a_large_image_finer_than_the_limit(
+    tmp_path, caplog
+):
+    """A third of 0.15 arcsec imaging cells is finer than the 0.08 arcsec cells that
+    the baselines need, so the image keeps those and is still reported as large."""
+    skymodel = _sky_model(tmp_path, "a, POINT, 11.0, 0.0, 1.0")
+
+    with caplog.at_level("WARNING", logger="rapthor:calibrate"):
+        cellsize, size = calibrate_prediction.model_image_geometry(
+            skymodel, (10.0, 0.0), 1e6, 0.0, imaging_cellsize=0.15 / 3600
+        )
+
+    assert cellsize * 3600 == pytest.approx(math.degrees(0.4 / 1e6) * 3600, rel=1e-3)
+    assert size[0] > calibrate_prediction.MAX_MODEL_IMAGE_SIZE
+    assert "imaging cells" not in caplog.text
+    assert f"model image is {size[0]} x {size[1]} pixels" in caplog.text
+
+
+def test_model_image_geometry_ignores_the_imaging_cells_for_an_image_that_is_not_large(
+    tmp_path,
+):
+    skymodel = _sky_model(tmp_path, "a, POINT, 11.0, 0.0, 1.0")
+
+    cellsize, _ = calibrate_prediction.model_image_geometry(
+        skymodel, (10.0, 0.0), MAX_UV_WAVELENGTHS, 0.0, imaging_cellsize=60.0 / 3600
+    )
+
+    assert cellsize == pytest.approx(CELLSIZE_DEG)
+
+
 @pytest.mark.parametrize(
     ("widths", "uncovered"),
     [
