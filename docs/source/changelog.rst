@@ -66,8 +66,12 @@ This release includes the following changes:
       :term:`calibration_channel_sets` (default 1, no split). Each set is solved
       as a separate task, which uses less memory and runs on a node that the time
       chunks leave idle, and the solutions of the sets are then merged. A cycle
-      is split only as far as its time chunks leave nodes idle.
-      It needs the same DP3 as :term:`selfcal_channel_step`.
+      is split only as far as its time chunks leave nodes idle. It needs the
+      same DP3 as :term:`selfcal_channel_step`.
+    - Several calibration solves can now run at the same time on each node,
+      sharing its threads, set by the experimental option
+      :term:`calibration_solves_per_node` (default 1). Fewer run at once when
+      they would not fit in the memory of the node by the DP3 memory estimate.
     - The selfcal summary in ``logs/diagnostics.txt`` now describes the result
       of selfcal after a final cycle. Earlier versions reported that no selfcal
       was done whenever a final cycle followed it. The summary also no longer
