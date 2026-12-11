@@ -1,6 +1,6 @@
 # Post-Merge Development Plan
 
-Updated: 2026-10-09.
+Updated: 2026-12-10.
 
 ## Scope and Review Baseline
 
@@ -55,10 +55,10 @@ paths. Runtime and cluster work can proceed independently of scientific fixes.
 
 | Order | Tasks | Reason / dependency |
 | --- | --- | --- |
-| 1 | E01, R11, R16, R01, R03, E02, R02, E03 | Incorrect or unexpectedly changed calibration/application; prioritize the modes actually used. R03's wiring gaps are confirmed, but its full scientific impact still needs a solve comparison. |
+| 1 | E01, R11, R01, E02, R02, E03 | Incorrect or unexpectedly changed calibration/application; prioritize the modes actually used. |
 | 2 | R12, R07, R08, E04 | Reliable restart, cancellation and reset; partial products must not be accepted as complete. |
 | 3 | R04, R06, R05 | Bound monitoring cost before large runs; fix launch validation before cluster testing. Complete B1's resource controls before increasing concurrency. |
-| 4 | P01, P03, P04, P06; P09–P12 | Scientific ports/defaults and build/CI reliability. P01 coordinates with R03; P02 follows P01 and D02; P05 follows P04. |
+| 4 | P03, P04, P06; P09–P12 | Scientific ports/defaults and build/CI reliability. P02 follows D02; P05 follows P04. |
 | 5 | R14, R15, R13, R09, R10; P07/P08 and remaining ports/decisions | Output ownership, retry behavior, less common products and diagnostics. R13 depends on R12's safe reruns. |
 
 The test ports and small independent fixes can proceed alongside higher-priority
@@ -96,18 +96,10 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 
 #### R16. Apply prediction normalization to the predicted visibility buffer
 
-- [ ] **High; Medium review's normalization question is reproduced.**
-- **Verified:** `rapthor/execution/predict/commands.py` places normalization
-  after `predict.operation=replace`, with `usemodeldata=True`. On DP3
-  `v6.6-136-g2cf52e0f`, a constant amplitude of 2 produced a visibility ratio
-  of 1 instead of 4 relative to prediction without normalization. Changing
-  only that setting to false produced 4. The existing test checks command
-  tokens, not the resulting visibilities.
-- **Change / done when:** apply the correction to the buffer actually written
-  by each supported predictor, preserving the intended non-inverted
-  normalization. Add real-tool comparisons with/without DD h5parms and for
-  supported predictor types; test the production normalization h5parm layout.
-  Keep this predict/subtract correction distinct from R03's solve corrections.
+- [x] **Done by `83f056c7`.** The predict step's own applycal substeps apply the
+  normalization; `tests/execution/integration/test_predict_dp3.py` checks the
+  written visibilities. SAGECal prediction cannot apply it (strict xfails,
+  documented under `sagecalpredict`).
 
 #### R01. Carry solution directions consistently into image-only cycles
 
@@ -127,20 +119,11 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 
 #### R03. Restore missing DI/normalization wiring in calibration commands
 
-- [ ] **High; source-confirmed wiring gaps, scientific comparison outstanding.**
-- **Verified:** `build_calibration_dp3_steps()` omits `applycal` when WSClean
-  prediction is enabled even with `preapply_solutions=True`. No replacement
-  DI/full-Jones application occurs in that prediction path. Separately,
-  `_build_applycal()` computes `calibration_applycal_steps`, but the payload and
-  `_solve_slots_for_chunk()` never forward per-solve `applycal_steps` or
-  `normalize_h5parm`, despite command-builder support. Master supplies the
-  slow-gain solve's normalization settings.
-- **Change / done when:** trace data and model corrections through DP3,
-  image-based and WSClean prediction; restore the required wiring without
-  applying corrections twice. Verify actual command use and compare normalized
-  slow-gain amplitudes and fluxes with a known reference. Check the top-level
-  model-data correction's placement too; do not infer its effect from tokens.
-  Coordinate with P01/P02 and R16.
+- [x] **Done by `d3f236dc` and `ba310685`.** WSClean prediction keeps the
+  stand-alone applycal (`d3f236dc`). Since `ba310685` that applycal also applies
+  the normalization, correcting the data rather than the model, so it now works
+  for every prediction path, including `use_wsclean_predict`
+  (`tests/execution/integration/test_calibrate_dp3.py`).
 
 #### E02. Resolve the discarded medium-phase result in phase-only DD cycles
 
@@ -232,13 +215,17 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 #### R04. Bound artifact publication and keep monitoring failures non-fatal
 
 - [ ] **High at production scale.**
-- **Verified:** `_run_operation()` republishes the whole `plots/` tree after
-  every operation. `publish_file_artifacts()` reads/encodes every file, sends
-  images/PDFs as data URLs and JSON as Markdown, without deduplication or an
-  error boundary. Two calls published the same unchanged image twice in a
-  probe. Metrics publication also rereads all JSONL records each time.
-- **Change / done when:** publish new/changed products once across task and
-  operation publishers, bound file/API volume, add a plot-publication switch,
+- **Partly done by `6d881452`:** each plot is published once per run unless it
+  changes, as unchanged files reuse their earlier records (keyed by path,
+  modification time and size). FITS previews are published only by the task
+  that makes the image, and solution plots and image diagnostics only from
+  `plots/` when their operation finishes.
+- **Verified:** `_run_operation()` still scans the whole `plots/` tree after
+  every operation. `publish_file_artifacts()` reads/encodes every new or
+  changed file, sends images/PDFs as data URLs and JSON as Markdown, without
+  an error boundary. Metrics publication also rereads all JSONL records each
+  time.
+- **Change / done when:** bound file/API volume, add a plot-publication switch,
   and warn without failing successful processing on publication errors. Test
   API failure and many-cycle publication counts; measure database size/time.
   Review streamed command-log volume before enabling durable history in B2.
@@ -333,19 +320,16 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 
 #### P01. Apply the full beam during WSClean prediction
 
-- [ ] Port `23ed80e9` into the calibration prediction path.
-- **Gap:** the branch has no `wsclean_predict_beam_interval` option, predicts
-  without `-apply-facet-beam`, and still sets DP3's `applybeam.beammode` and
-  `solve1.beammode` to `array_factor`.
-- **Change:** add the option with master's 120-second default; pass it through
-  field/operation state, payloads and validation to WSClean's
-  `-facet-beam-update`. Use the required `-model-fpb.fits` names and disable the
-  corresponding DP3 beam application when WSClean has already applied it.
-  Main implementation: `rapthor/execution/calibrate/{prediction,commands,builders}.py`
-  and `rapthor/operations/calibrate/`.
-- **Done when:** both defaults, parset docs and test templates include the
-  option; command and real multi-facet tests demonstrate one beam application,
-  correct model-column names and consistent fluxes for WSClean and DP3 paths.
+- [x] **Done by GEC-726** ("Apply the full beam to image-based models when
+  requested" and "Apply the beam to the model in WSClean prediction"). WSClean
+  predicts with `-apply-facet-beam` and its default `preapplied`
+  normalisation, so it always applies the full beam divided by the beam
+  recorded as applied to the data, as master does; master's
+  `wsclean_predict_beam_interval` option is ported. `use_array_beam` affects
+  DP3 only, and DP3's image-based `applybeam` now follows it. DDECal applies no
+  beam to model columns or reused models, so no DP3 beam step is disabled.
+  `tests/execution/integration/test_calibrate_prediction_beam.py` compares the
+  predictions, also for data with the element beam applied. See L02–L04.
 
 #### P02. Port improved WSClean model rendering and reordered-data reuse
 
@@ -362,7 +346,9 @@ multi-node failure. B2 remains the longer-term cluster-service work.
 - **Done when:** single-band, multi-band and single-channel cases cover every
   requested channel; model visibilities agree within documented tolerances;
   CPU, memory, scratch and elapsed time are measured. Preserve the migration's
-  correction of WSClean's end-exclusive channel ranges.
+  correction of WSClean's end-exclusive channel ranges. With `-channels-out`,
+  WSClean reads one `<name>-NNNN-model-fpb.fits` per channel, so
+  `_ensure_wsclean_model_fits` must link the per-channel model images.
 
 #### P03. Accept observations with different station sets
 
@@ -601,7 +587,7 @@ fragment alone does not establish a regression in these cases.
   in `rapthor/execution/regions.py`. Test multiple named facets with the
   supported DP3/WSClean/LSMTool versions. Add separate formats and payload paths
   only where needed, and verify selected facets match model columns and h5parm
-  directions. Resolve alongside P01/P02.
+  directions. Resolve alongside P02.
 - [ ] **D03 — SageCal/libdirac source compatibility.** Master's
   `Docker/fetch_commit_hashes.sh` pins
   `33d21c45000bf13e5e29077ba3413405c42c503f` for its GLib-free build; the branch
@@ -631,6 +617,25 @@ fragment alone does not establish a regression in these cases.
   facet I/O for since November 2026 (MERL-315); earlier versions stop with
   "Can't use bulk inversion with BDA yet". Still to do: run the enabled case
   with `wsclean-mp`.
+- [ ] **L02 — Full-beam DP3 prediction of single-MS epochs.** With
+  `use_array_beam = False`, DP3 predicts the full beam and assumes that no beam
+  remains applied to the data, but only `concat_freq_command` undoes the input
+  beam. Since `18c40e35`, the Concatenate operation also writes a single-MS
+  epoch with it when the full beam is used, but only when another epoch has
+  more than one MS. When every epoch is a single MS, as in a run on one MS,
+  the epochs keep their applied element beam, so the model is wrong for them.
+  Branch `gec-616-full-beam-input-beam` addresses this. WSClean prediction is
+  not affected, since it divides by the recorded applied beam.
+- [ ] **L03 — Beam evaluation times differ.** WSClean evaluates the facet beam
+  at the first sample of each `wsclean_predict_beam_interval`, whereas DDECal
+  evaluates its beam in the middle of each 120-s `beam_interval`. For the
+  1-minute test MS and a source 1.5 degrees from the phase centre, DDECal's
+  beam, evaluated after the last sample, changed the model by up to 3%.
+- [ ] **L04 — WSClean reads the applied beam from `DATA`.** WSClean takes the
+  applied-beam keywords from the `DATA` column even when the solves read
+  another `data_colname`, which is possible when no epoch is concatenated. A
+  later change that writes chunk MSs whose `DATA` is the calibrated column
+  resolves it.
 
 ### Changes Already Covered or Superseded
 
@@ -646,7 +651,7 @@ This table records source-review findings, not fresh runtime validation.
 | Facet RMS, missing/invalid regions, off-image facets (`eb1b6f2f`, `908f83c9`, `da442dfc`) | Runtime behavior exists in the image execution owner (`ffa64f6d`, `f3617f41` and subsequent fixes). Only the test/fixture gaps in P14/P16 remain. |
 | Astrometry corrections (`ebe35408`) | Ported by `c0127ac6`, with subsequent error handling and survey-fallback fixes including `b5884ade`. |
 | Later-cycle normalization and empty-source handling (`fc79ef7f`, `3e4eca19`) | Implemented in strategy/normalization execution and tests; `5974f354` records the catch-up. Supplied-survey metadata still needs P04. |
-| Basic WSClean prediction and configurable narrow-band models (`d90786e8`, `e8867abd`, `c4dfcfd8`) | Present through `5c3c9471` and `d201dded`; end-exclusive channels fixed by `706556f6`. Remaining changes are P01/P02/D02. |
+| Basic WSClean prediction and configurable narrow-band models (`d90786e8`, `e8867abd`, `c4dfcfd8`) | Present through `5c3c9471` and `d201dded`; end-exclusive channels fixed by `706556f6`. Remaining changes are P02/D02. |
 | Model-data and residual-visibility products (`971a2b25`, `17448437`) | Ported by `d51e08a2`, including current output records/finalizers. |
 | Parallel gridding/shared-facet selection (`38abdb92`, `01a81e11`) and per-sector input shape (`18cf2d72`) | Current `Image` builds one gridding value per sector; builders preserve that mapping. Selection behavior was ported by `5974f354`/`d201dded`; remaining integration coverage is P15/L01. |
 | Flexible strategies and image-only application (`0ebc0690`) | Present with explicit execution validation and image-only integration cases. Only the support decision D01 remains; retain documented cycle/seeding differences. |
@@ -760,7 +765,10 @@ before using fallback numbers to justify resource/performance changes.
 Profile representative real-data runs before choosing changes. Re-measure
 `filter_skymodel` after its environment fixes, then inspect WSClean imaging,
 command resource use, I/O and task wait times. Optimize calibration plotting
-only if it remains a meaningful cost on larger runs.
+only if it remains a meaningful cost on larger runs. `logs/data.jsonl`
+(`4f596ad8`) records the time slots, duration and visibilities that each
+calibration, prediction and imaging operation processed; with the run times
+in `logs/commands.jsonl`, it gives the processing time per amount of data.
 
 Cache reference catalogs per run to avoid repeated survey queries across
 sectors and cycles. Key cached data by the query and sky coverage, reuse

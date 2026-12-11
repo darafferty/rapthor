@@ -17,7 +17,6 @@ PLOT_SOLUTIONS_MODULE = "rapthor.execution.calibrate.plotting_cli"
 CALIBRATION_SOLVE_ARGUMENTS = [
     "msout=",
     "applybeam.type=applybeam",
-    "applybeam.beammode=array_factor",
     "applybeam.usemodeldata=True",
     "applybeam.invert=False",
     "applycal.type=applycal",
@@ -183,15 +182,22 @@ class WscleanPredictOptions:
     channel_range: tuple[int, int]
     model_storage_manager: str
     num_threads: int
+    beam_interval_s: float
     apply_time_frequency_smearing: bool = False
     temp_dir: Optional[str] = None
 
 
 def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[str]:
     """Build the DP3 calibration solve command for one calibration chunk."""
-    command = ["DP3", *CALIBRATION_SOLVE_ARGUMENTS]
-    if options.use_array_beam:
-        command.append("solve1.beammode=array_factor")
+    beam_mode = _beam_mode(options.use_array_beam)
+    # The applybeam step applies the beam to an image-based model, so it must use the
+    # same beam as the solve's own prediction from the sky model
+    command = [
+        "DP3",
+        *CALIBRATION_SOLVE_ARGUMENTS,
+        f"applybeam.beammode={beam_mode}",
+        f"solve1.beammode={beam_mode}",
+    ]
     if "null" in parse_steps(options.steps):
         command.append("null.type=null")
     common_options = [
@@ -268,6 +274,14 @@ def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:
         "-predict",
         "-facet-regions",
         options.region_file,
+        # Multiply the true-sky model by the full beam at each facet, divided by the
+        # beam that the Measurement Set records as already applied to the data, so
+        # that the model matches the data whatever beam has been applied to them.
+        # WSClean reads that record from the DATA column, also when the solves use
+        # another data column.
+        "-apply-facet-beam",
+        "-facet-beam-update",
+        str(options.beam_interval_s),
     ]
     append_flag(
         command,
@@ -340,6 +354,11 @@ def build_plot_solutions_command(
 def parse_steps(steps: object) -> list[str]:
     """Parse a DP3 steps token into individual step names."""
     return [step.strip() for step in str(steps).strip("[]").split(",") if step.strip()]
+
+
+def _beam_mode(use_array_beam: bool) -> str:
+    """Return the DP3 beam mode for the model: array factor or full beam."""
+    return "array_factor" if use_array_beam else "full"
 
 
 def _first_model_image(model_images: list[str]) -> str:

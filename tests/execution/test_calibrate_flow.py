@@ -429,6 +429,7 @@ class CalibrateFieldStub:
         self.use_image_based_predict = False
         self.use_wsclean_predict = False
         self.wsclean_predict_bw = 2.0e6
+        self.wsclean_predict_beam_interval = 120.0
         self.apply_normalizations = False
         self.normalize_h5parm = None
         self.fulljones_h5parm_filename = None
@@ -985,6 +986,7 @@ def _dd_wsclean_predict_input_parms():
         {
             "dp3_steps": "[solve1,solve2]",
             "use_wsclean_predict": True,
+            "wsclean_predict_beam_interval": 60.0,
             "predict_facet_region_file": "predict_field_facets_ds9.reg",
         }
     )
@@ -1319,6 +1321,7 @@ def _wsclean_predict_options(**overrides) -> WscleanPredictOptions:
         "channel_range": (0, 4),
         "model_storage_manager": "default",
         "num_threads": 4,
+        "beam_interval_s": 120.0,
         "apply_time_frequency_smearing": True,
     }
     values.update(overrides)
@@ -1464,10 +1467,21 @@ def test_calibrate_command_builders_match_reference_fixtures():
     )
 
 
-def test_calibration_solve_command_only_sets_array_factor_for_array_beam():
-    command = build_calibration_solve_command(_calibration_solve_options(use_array_beam=False))
+@pytest.mark.parametrize(
+    ("use_array_beam", "beam_mode"),
+    [pytest.param(True, "array_factor", id="array-beam"), pytest.param(False, "full", id="full")],
+)
+def test_calibration_solve_command_applies_the_same_beam_to_image_and_component_models(
+    use_array_beam, beam_mode
+):
+    command = build_calibration_solve_command(
+        _calibration_solve_options(use_array_beam=use_array_beam)
+    )
 
-    assert "solve1.beammode=array_factor" not in command
+    assert [token for token in command if "beammode=" in token] == [
+        f"applybeam.beammode={beam_mode}",
+        f"solve1.beammode={beam_mode}",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1512,6 +1526,9 @@ def test_calibrate_command_builders_create_reference_tokens():
         "-predict",
         "-facet-regions",
         "predict_field_facets_ds9.reg",
+        "-apply-facet-beam",
+        "-facet-beam-update",
+        "120.0",
         "-apply-time-frequency-smearing",
         "-model-column",
         "patch1",
@@ -2245,6 +2262,7 @@ def test_calibrate_payload_from_inputs_builds_dd_wsclean_predict_payload(tmp_pat
     assert payload["wsclean_predict"] is True
     assert payload["modeldatacolumn"] is None
     assert payload["image_predict"]["max_predict_bandwidth_hz"] == 2000000.0
+    assert payload["image_predict"]["predict_beam_interval_s"] == 60.0
     assert payload["image_predict"]["facet_region_file"] == "predict_field_facets_ds9.reg"
     assert payload["image_predict"]["facet_region_path"] == str(
         tmp_path / "predict_field_facets_ds9.reg"
@@ -2263,12 +2281,35 @@ def test_calibrate_payload_from_inputs_uses_configured_wsclean_predict_bandwidth
     assert payload["image_predict"]["max_predict_bandwidth_hz"] == 500000.0
 
 
-def test_calibrate_payload_from_inputs_rejects_invalid_wsclean_predict_bandwidth(tmp_path):
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("wsclean_predict_bw", 0.0),
+        ("wsclean_predict_beam_interval", 0.0),
+        ("wsclean_predict_beam_interval", -1.0),
+        ("wsclean_predict_beam_interval", float("nan")),
+        ("wsclean_predict_beam_interval", float("inf")),
+    ],
+)
+def test_calibrate_payload_from_inputs_rejects_invalid_wsclean_predict_option(
+    tmp_path, option, value
+):
     input_parms = _dd_wsclean_predict_input_parms()
-    input_parms["wsclean_predict_bw"] = 0.0
+    input_parms[option] = value
 
-    with pytest.raises(ValueError, match="wsclean_predict_bw"):
+    with pytest.raises(ValueError, match=option):
         calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+
+def test_calibrate_payload_from_inputs_ignores_wsclean_beam_interval_for_dp3_prediction(
+    tmp_path,
+):
+    input_parms = _dd_image_predict_input_parms()
+    input_parms["wsclean_predict_beam_interval"] = -1.0
+
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    assert "predict_beam_interval_s" not in payload["image_predict"]
 
 
 def test_calibrate_payload_from_inputs_builds_dd_with_slow_payload(tmp_path):
@@ -3132,7 +3173,7 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
     for index in range(2):
         root = f"wsclean_predict_chunk_{index + 1}_band_1"
         assert (tmp_path / f"{root}-term-0.fits").exists() is keep_temporary_files
-        model_link = tmp_path / f"{root}-model.fits"
+        model_link = tmp_path / f"{root}-model-fpb.fits"
         assert (model_link.exists() or model_link.is_symlink()) is keep_temporary_files
         assert (
             tmp_path / f"input_chunk_{index}_wsclean_predict_{index + 1}.ms"
@@ -3159,6 +3200,9 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
         "-predict",
         "-facet-regions",
         str(tmp_path / "predict_field_facets_ds9.reg"),
+        "-apply-facet-beam",
+        "-facet-beam-update",
+        "60.0",
         "-apply-time-frequency-smearing",
         "-model-column",
         "patch1",
@@ -3307,7 +3351,7 @@ def test_run_calibrate_flow_retains_intermediates_on_late_failure(
             for index in range(2):
                 root = f"wsclean_predict_chunk_{index + 1}_band_1"
                 assert (tmp_path / f"{root}-term-0.fits").is_file()
-                assert (tmp_path / f"{root}-model.fits").is_file()
+                assert (tmp_path / f"{root}-model-fpb.fits").is_file()
                 assert (tmp_path / f"input_chunk_{index}_wsclean_predict_{index + 1}.ms").is_dir()
 
 

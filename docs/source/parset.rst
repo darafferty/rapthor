@@ -246,16 +246,22 @@ The available options are described below under their respective sections.
         large sky models. It is mutually exclusive with :term:`use_image_based_predict`;
         if both are enabled, Rapthor keeps ``use_wsclean_predict`` and disables
         ``use_image_based_predict``. Direction-independent solutions are still applied
-        to the data before the solves. Note that DP3 cannot apply the flux-scale
-        normalization to model data columns, so with this option the slow-gain
-        amplitudes absorb the normalization instead; Rapthor logs a warning when this
-        happens.
+        to the data before the solves, as is the flux-scale normalization.
 
     wsclean_predict_bw
         Bandwidth in Hz for each model image drawn during WSClean-based prediction
         (default = ``2e6``). Wide-band data are split into channel groups no wider
         than this value before model images are drawn and predicted into temporary
         model-data columns.
+
+    wsclean_predict_beam_interval
+        Time interval in seconds at which WSClean updates the beam that it applies to
+        the model during WSClean-based prediction (default = ``120``). It must be more
+        than 0; an interval no longer than the integration time of the data updates the
+        beam at every time sample. WSClean always applies the full beam in the direction of
+        each calibration patch, divided by the beam already applied to the data, whatever
+        the setting of :term:`use_array_beam`. It reads the applied beam from the
+        ``DATA`` column, also when :term:`data_colname` names another column.
 
     llssolver
         The linear least-squares solver to use (one of ``qr``, ``svd``, or ``lsmr``;
@@ -280,11 +286,13 @@ The available options are described below under their respective sections.
         also reduce the quality when the patches are large.
 
     use_array_beam
-        Use the DP3 array-factor beam mode during prediction (default = ``True``)? When
-        disabled, DP3 uses the full beam mode. When only the array beam is used, a small
-        beam error remains in the data, caused by not correcting for the differential
-        element beam. Use of the array beam leads to four times faster predict compared to
-        using the full beam.
+        Use the array-factor beam mode when DP3 predicts the calibration model (default =
+        ``True``)? This applies to prediction from the sky model and from model images (see
+        :term:`use_image_based_predict`). When disabled, DP3 uses the full beam mode. When
+        only the array beam is used, a small beam error remains in the data, caused by not
+        correcting for the differential element beam. DP3 predicts about four times faster
+        with the array beam than with the full beam. Prediction with WSClean (see
+        :term:`use_wsclean_predict`) always uses the full beam.
 
     parallelbaselines
         Parallelize model calculation over baselines, instead of parallelizing over

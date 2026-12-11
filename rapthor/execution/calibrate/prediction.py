@@ -245,6 +245,7 @@ def _run_wsclean_predict_for_chunk(
                         channel_range=frequency_chunk["channel_range"],
                         model_storage_manager=WSCLEAN_MODEL_STORAGE_MANAGER,
                         num_threads=int(payload["max_threads"]),
+                        beam_interval_s=float(image_predict["predict_beam_interval_s"]),
                         apply_time_frequency_smearing=time_frequency_smearing,
                         temp_dir=temp_dir,
                     )
@@ -390,10 +391,15 @@ def _frequency_chunks_for_ms(
 
 
 def _ensure_wsclean_model_fits(model_root: str) -> None:
-    """Expose WSClean's drawn term-0 model using the filename predict expects."""
+    """Expose WSClean's drawn term-0 model using the filename predict expects.
+
+    With -apply-facet-beam, WSClean predicts from the true-sky model
+    ``<name>-model-fpb.fits`` instead of ``<name>-model.fits``. The drawn model
+    is a true-sky model, as the sky model fluxes are.
+    """
     root = Path(model_root)
     term_model = root.with_name(f"{root.name}-term-0.fits")
-    predict_model = root.with_name(f"{root.name}-model.fits")
+    predict_model = root.with_name(f"{root.name}-model-fpb.fits")
     require_file(str(term_model), "WSClean predict model image")
 
     if predict_model.exists() or predict_model.is_symlink():

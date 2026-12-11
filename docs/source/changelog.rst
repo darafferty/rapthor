@@ -111,6 +111,16 @@ This release includes the following changes:
       Earlier versions did the direction-independent solves on data not
       corrected by them, so their gains could absorb part of the full-Jones
       solutions, which were then removed a second time.
+    - With :term:`use_image_based_predict` and :term:`use_array_beam` set to
+      ``False``, DP3 now applies the full beam to the model predicted from the
+      model images. Earlier versions applied only the array factor, so the
+      direction-dependent solutions absorbed the element beam.
+    - With :term:`use_wsclean_predict`, WSClean again applies the full beam to
+      the model, divided by the beam already applied to the data, as in version
+      2.2. Version 3.0 predicted the model without the beam, so the
+      direction-dependent solutions absorbed it. The option
+      :term:`wsclean_predict_beam_interval` of version 2.2, which sets how often
+      the beam is updated, is restored. It must now be more than 0.
 
 
 Version 3.0 (unreleased)
@@ -170,9 +180,8 @@ This release includes the following changes:
       applied.
     - ``field-solutions.h5`` now always holds the slow-gain amplitudes when
       the ``slow_gains`` solve is done.
-    - The flux-scale normalization is now applied to the model used in the
-      slow-gain solve. With :term:`use_wsclean_predict`, DP3 cannot apply the
-      normalization to the model and Rapthor logs a warning.
+    - The flux-scale normalization is now applied to the data before the
+      calibration solves, with every kind of model prediction.
     - The prediction before a direction-independent solve can now apply
       a flux-scale normalization when no other solutions are applied.
     - Ensured that for :term:`dde_method` = ``single``, the direction-dependent
