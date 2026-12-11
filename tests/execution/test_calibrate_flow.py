@@ -2141,19 +2141,30 @@ def test_build_calibration_solve_command_thins_after_frequency_averaging(
     ] == expected_thinning
 
 
-def test_build_calibration_solve_command_does_not_average_thinned_channels_with_bda():
-    """DDECal on BDA data places its solution intervals as if the channels were adjacent."""
+@pytest.mark.parametrize("channel_step, expected_frequencybase", [(1, "5000.0"), (4, "0.0")])
+def test_build_calibration_solve_command_averages_thinned_channels_with_bda_in_time_only(
+    channel_step, expected_frequencybase
+):
+    """BDA would average thinned channels as if they were adjacent."""
     command = build_calibration_solve_command(
         _dd_calibration_solve_options(
             steps="[avg,bdaavg,solve1,null]",
             average_freqstep=2,
+            timebase=20000.0,
             frequencybase=5000.0,
-            channel_step=4,
-            first_channel=1,
+            minchannels=8,
+            channel_step=channel_step,
+            first_channel=channel_step // 2,
         )
     )
 
-    assert "steps=[avg,thin,solve1,null]" in command
+    thin = ",thin" if channel_step > 1 else ""
+    assert f"steps=[avg{thin},bdaavg,solve1,null]" in command
+    assert "bdaavg.timebase=20000.0" in command
+    assert f"bdaavg.frequencybase={expected_frequencybase}" in command
+    # Without frequency averaging, a minimum number of channels above the number of
+    # thinned channels would only make DP3 refuse the data
+    assert ("bdaavg.minchannels=8" in command) is (channel_step == 1)
 
 
 @pytest.mark.parametrize(
