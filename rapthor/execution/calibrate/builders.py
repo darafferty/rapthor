@@ -463,6 +463,9 @@ def _validate_image_predict_inputs(
         return
     if mode != "dd":
         raise ValueError("Image-based prediction is only supported for DD calibration")
+    # WSClean applies the beam itself when it predicts the model columns, so the
+    # WSClean path has neither step. On the DP3 path, WSClean only draws the model
+    # images, without the beam, and the predict step does not apply it either
     if uses_dp3_image_predict and ("predict" not in steps or "applybeam" not in steps):
         raise ValueError("DD DP3 image-based prediction requires predict and applybeam steps")
     if uses_wsclean_predict and "avg" in steps:
