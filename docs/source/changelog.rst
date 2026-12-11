@@ -237,6 +237,53 @@ This release includes the following changes:
       of the run. A run whose other operations started without this step, such
       as a full-beam run started with an earlier version, stops with
       instructions to reset it, as its results come from the data as they were.
+    - With :term:`use_wsclean_predict`, the calibration solutions now record the
+      sky position of each calibration patch. DP3 has no position for a model
+      that WSClean predicts, so earlier versions recorded the same position for
+      every patch. The slow-gain normalization therefore did not scale its limit
+      with the distance of each patch from the phase centre (see
+      :term:`scale_normalization_delta`), and, in cycles with only one
+      phase solve, imaging applied the solutions of one patch to every facet.
+      With a single patch, its solutions recorded a placeholder position (RA 0,
+      Dec 90).
+    - With :term:`use_wsclean_predict`, the direction-dependent solves no longer
+      start from the solutions of the previous cycle. DP3 does not know the
+      positions of the model columns that WSClean predicts, so it started every
+      direction from the solutions of the same one, which could make the solves
+      of the other directions converge to wrong phases.
+    - With :term:`use_image_based_predict`, a calibration sky model whose
+      sources have different numbers of spectral indices is now predicted
+      correctly. WSClean drew the higher spectral terms of the sources with
+      fewer indices from values beyond the end of their lists, which made the
+      model wrong by many orders of magnitude. Each source is now drawn with
+      its list padded with zeros, and with an explicit ``LogarithmicSI`` value
+      as DP3 reads it: WSClean read a blank value under a default of ``false``
+      in the ``FORMAT`` line, or a value such as ``False``, as true. With
+      :term:`use_wsclean_predict`, the model images are now drawn from the same
+      copy, so such ordinary polynomial spectra are no longer drawn as
+      logarithmic ones either.
+    - With :term:`use_image_based_predict`, the spectra of the sources now
+      follow the sky model across the whole band. The model images were drawn
+      for 1 MHz around the reference frequency of the sky model, and the
+      polynomial that WSClean fits to a logarithmic spectrum there was
+      extrapolated to the other channels: for a spectral index of -0.8, the
+      model was wrong by 2% at the edges of a 120-168 MHz band, and by about
+      15% at 30 and 80 MHz. The model images are now drawn for the band of the
+      data, with enough spectral terms to follow a logarithmic spectrum of
+      index -0.8 to 0.1% (for example, 4 terms for 110-190 MHz and 6 for 30-80
+      MHz, up to 8, with a warning if 8 terms do not suffice). Each term is one
+      more model image to draw and predict from, so prediction from a sky model
+      with logarithmic spectra takes longer and needs more memory: WSClean
+      keeps every term in memory for each thread that draws them. When the
+      terms of a model image would together exceed 1 GB, its pixels are made
+      no smaller than a third of the imaging cells, as for a model image of
+      more than 16384 pixels on a side. Rapthor now stops with an error before
+      drawing model images that are still too large for WSClean to draw with
+      more than one thread, and draws them with at least two threads, as
+      WSClean 3.7 can hang with one. Sky
+      models with ordinary polynomial spectra, such as those that Rapthor makes
+      after the first cycle, keep their own number of terms. The model images
+      of screen generation are now drawn at the centre of the band.
 
 
 Version 3.0 (unreleased)

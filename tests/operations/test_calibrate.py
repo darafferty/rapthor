@@ -162,12 +162,16 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
             self.parset = parset
             self.calibration_diagnostics = []
             # The longest baselines, of 1e4 wavelengths, are in the second observation.
-            # A w of zero keeps the cell sizes simple.
+            # A w of zero keeps the cell sizes simple. The observations cover 120-144
+            # and 144-168 MHz with channels of 0.1 MHz.
             self.observations = [
                 mocker.NonCallableMagicMock(
-                    **{"get_max_uvw_wavelengths.return_value": (max_uv, 0.0)}
+                    startfreq=startfreq,
+                    endfreq=startfreq + 23.9e6,
+                    channelwidth=0.1e6,
+                    **{"get_max_uvw_wavelengths.return_value": (max_uv, 0.0)},
                 )
-                for max_uv in (5e3, 1e4)
+                for max_uv, startfreq in ((5e3, 120.05e6), (1e4, 144.05e6))
             ]
 
             # Needed for arithmetic in set_input_parameters
@@ -426,17 +430,20 @@ class TestCalibrate:
     @pytest.mark.parametrize("cycle", [1, 2])
     def test_get_model_image_parameters(self, single_source_sky_model, calibrate_field, cycle):
         """The cells suit the longest baselines of all observations, whatever the cells of
-        the imaging: s = 0.4 / 1e4 rad for 1e4 wavelengths, so 8.251 arcsec."""
+        the imaging: s = 0.4 / 1e4 rad for 1e4 wavelengths, so 8.251 arcsec. The images
+        are drawn for the band of all observations, about its centre, with one spectral
+        term for a source without spectral indices."""
         sky_model = single_source_sky_model
         field = calibrate_field
         field.ra, field.dec = sky_model["ra"], sky_model["dec"]
         field.parset["imaging_specific"] = {"cellsize_arcsec": 2}
 
-        frequency_bandwidth, center_coords, size, cellsize = Calibrate(
+        frequency_bandwidth, center_coords, size, cellsize, num_spectral_terms = Calibrate(
             "dd", field, index=cycle
         )._get_model_image_parameters()
 
-        assert frequency_bandwidth == [sky_model["reference_frequency"], 1e6]
+        assert frequency_bandwidth == pytest.approx([144e6, 48e6])
+        assert num_spectral_terms == 1
         assert center_coords == ("0:16:00.000000", "+2.00.00.000000")
         # 64 pixels on each side of the source, for WSClean's sinc window
         assert size == [128, 128]
@@ -453,7 +460,7 @@ class TestCalibrate:
         field.ra, field.dec = single_source_sky_model["ra"], single_source_sky_model["dec"]
         field.sector_bounds_mid_ra, field.sector_bounds_mid_dec = 5.0, 3.5
 
-        _, center_coords, size, _ = Calibrate(
+        _, center_coords, size, _, _ = Calibrate(
             "dd", field, index=cycle
         )._get_model_image_parameters()
 
@@ -499,7 +506,7 @@ class TestCalibrate:
         field = calibrate_field
         field.ra, field.dec = center
 
-        _, _, size, _ = Calibrate("dd", field, index=cycle)._get_model_image_parameters()
+        _, _, size, _, _ = Calibrate("dd", field, index=cycle)._get_model_image_parameters()
 
         assert size == expected_size
 
@@ -518,7 +525,7 @@ class TestCalibrate:
         field.calibration_skymodel_file = str(sky_model)
         field.ra, field.dec = 4.0, 2.0
 
-        _, _, size, _ = Calibrate("dd", field, index=1)._get_model_image_parameters()
+        _, _, size, _, _ = Calibrate("dd", field, index=1)._get_model_image_parameters()
 
         assert size == [168, 568]
 
@@ -1591,6 +1598,72 @@ class TestCalibrate:
         assert calibrate.input_parms["solve3_initialsolutions_h5parm"]["path"] == str(previous_slow)
         assert calibrate.input_parms["applycal_steps"] is None
         assert calibrate.input_parms["applycal_h5parm"] is None
+
+    def test_set_input_parameters_dd_wsclean_predict_does_not_seed_the_solves(
+        self, calibrate_field, tmp_path, caplog
+    ):
+        """DDECal has no sky position for the WSClean model columns.
+
+        It would seed every direction from the h5parm direction nearest to one
+        placeholder position, so the solves start without seeds instead.
+        """
+        calibrate_field.calibration_strategy = {"dd": ["fast_phase", "medium_phase", "slow_gains"]}
+        calibrate_field._calibration_strategy_defaulted = False
+        calibrate_field.use_wsclean_predict = True
+
+        previous_solution_dir = tmp_path / "solutions" / "calibrate_1"
+        previous_solution_dir.mkdir(parents=True)
+        for solve_name in ("fast-phase", "medium1-phase", "slow-gain"):
+            (previous_solution_dir / f"field-solutions-{solve_name}.h5").write_text("h5parm")
+        calibrate_field.fast_phases_h5parm_filename = str(
+            previous_solution_dir / "field-solutions-fast-phase.h5"
+        )
+        calibrate_field.medium1_phases_h5parm_filename = str(
+            previous_solution_dir / "field-solutions-medium1-phase.h5"
+        )
+        calibrate_field.slow_gains_h5parm_filename = str(
+            previous_solution_dir / "field-solutions-slow-gain.h5"
+        )
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=2)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        for slot in (1, 2, 3):
+            assert calibrate.input_parms[f"solve{slot}_initialsolutions_h5parm"] is None
+        assert caplog.text.count("do not start from earlier solutions") == 1
+
+    def test_set_input_parameters_di_keeps_the_seeds_with_wsclean_predict(
+        self, calibrate_field, tmp_path, caplog
+    ):
+        """The DI calibration does not use WSClean prediction: DP3 predicts its model from
+        the sky model, whose positions DDECal knows, so the solves keep their seeds."""
+        calibrate_field.calibration_strategy = {"di": ["fast_phase", "medium_phase", "slow_gains"]}
+        calibrate_field._calibration_strategy_defaulted = False
+        calibrate_field.use_wsclean_predict = True
+
+        previous_solution_dir = tmp_path / "solutions" / "calibrate_di_1"
+        previous_solution_dir.mkdir(parents=True)
+        seeds = [
+            previous_solution_dir / f"di-solutions-{solve_name}.h5"
+            for solve_name in ("fast-phase", "medium1-phase", "slow-gain")
+        ]
+        for path in seeds:
+            path.write_text("h5parm")
+        calibrate_field.di_fast_phases_h5parm_filename = str(seeds[0])
+        calibrate_field.di_medium1_phases_h5parm_filename = str(seeds[1])
+        calibrate_field.di_slow_gains_h5parm_filename = str(seeds[2])
+
+        calibrate = Calibrate("di", field=calibrate_field, index=2)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        assert not calibrate.use_wsclean_predict
+        for slot, path in enumerate(seeds, start=1):
+            assert calibrate.input_parms[f"solve{slot}_initialsolutions_h5parm"]["path"] == str(
+                path
+            )
+        assert "do not start from earlier solutions" not in caplog.text
 
     def test_set_input_parameters_dd_phase_only_reuses_previous_same_solve_initial_solutions(
         self, calibrate_field, tmp_path
