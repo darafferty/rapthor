@@ -54,6 +54,8 @@ def validate_calibrate_payload(payload: Mapping[str, object]) -> CalibratePayloa
         raise ValueError(
             "Only DD solves on a model that DP3 predicts can be split into channel sets"
         )
+    if int(payload.get("solves_per_task", 1)) < 1:
+        raise ValueError("solves_per_task must be at least 1")
     for index, chunk in enumerate(raw_chunks):
         if not isinstance(chunk, Mapping):
             raise ValueError(f"chunks[{index}] must be a mapping")
