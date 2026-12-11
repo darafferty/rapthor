@@ -229,6 +229,14 @@ This release includes the following changes:
       products. Earlier versions skipped it, and so did not write them, when
       the final strategy step matched the last selfcal step and
       :term:`final_data_fraction` equalled ``selfcal_data_fraction``.
+    - With the full beam (:term:`use_array_beam` = ``False``), the beam applied
+      to the input data is now undone whether or not the data are
+      concatenated, so that calibration and prediction do not model the beam
+      on data that are already corrected for it. Earlier versions undid it
+      only in concatenated data. This writes a copy of the data at the start
+      of the run. A run whose other operations started without this step, such
+      as a full-beam run started with an earlier version, stops with
+      instructions to reset it, as its results come from the data as they were.
 
 
 Version 3.0 (unreleased)

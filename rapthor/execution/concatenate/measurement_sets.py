@@ -128,8 +128,10 @@ def concat_freq_command(
 
     # The data is assumed to be corrected for the element beam at the target direction.
     # Therefore, if the array beam is to be used in calibration, we do not have to do
-    # anything. However, if calibration uses the full beam, the array beam should be
-    # undone.
+    # anything. However, if calibration uses the full beam, the beam applied to the data
+    # should be undone: applybeam with beammode=None undoes the beam that the data
+    # column's LOFAR_APPLIED_BEAM_MODE keyword records, and DP3's predict does not
+    # read that keyword itself.
     steps = "[]" if use_array_beam else "[applybeam]"
     command = [
         "DP3",

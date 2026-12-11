@@ -354,7 +354,9 @@ The available options are described below under their respective sections.
         only the array beam is used, a small beam error remains in the data, caused by not
         correcting for the differential element beam. DP3 predicts about four times faster
         with the array beam than with the full beam. Prediction with WSClean (see
-        :term:`use_wsclean_predict`) always uses the full beam.
+        :term:`use_wsclean_predict`) always uses the full beam. With the full
+        beam, the beam applied to the input data (for example by LINC) is undone at the
+        start of the run, which writes a copy of the data (see :ref:`structure`).
 
     parallelbaselines
         Parallelize model calculation over baselines, instead of parallelizing over

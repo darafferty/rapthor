@@ -38,11 +38,23 @@ SUPPORTED_PIPELINE_FEATURES = frozenset(
 )
 
 
+def needs_concatenate_operation(field: object) -> bool:
+    """
+    Return whether the Concatenate operation runs at the start of the pipeline.
+
+    It concatenates the frequency bands of an epoch. With the full beam, it also undoes
+    the beam applied to the input data, which calibration and prediction otherwise
+    leave in place, so it then runs even when no epoch is concatenated.
+    """
+    has_bands = any(len(obs) > 1 for obs in getattr(field, "epoch_observations", []))
+    return has_bands or not getattr(field, "use_array_beam", True)
+
+
 def collect_pipeline_features(field: object, strategy_steps: list[dict], parset: dict) -> set[str]:
     """Return feature names requested by a pipeline run."""
     features = set()
 
-    if any(len(obs) > 1 for obs in getattr(field, "epoch_observations", [])):
+    if needs_concatenate_operation(field):
         features.add("concatenate")
     if parset.get("generate_initial_skymodel"):
         features.add("initial_skymodel")
