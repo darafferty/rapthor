@@ -770,6 +770,11 @@ from the master ports in Part A. Review and integrate the existing implementatio
   count, and `-compound-tasks` for MPI facet imaging without sharing. The
   branch is rebased onto main and reviewed.
 
+The opt-in `calibration_solves_per_node` already runs several DP3 calibration
+solves in one task per node, each with a share of `max_threads`, and limits
+their number by the DP3 memory estimate. It keeps one Dask worker per node, so
+the items below still apply to every other task.
+
 Reconcile the overlapping imaging changes when combining these branches. Use
 the following as an acceptance checklist and implement remaining gaps in
 dependency order:
@@ -829,16 +834,6 @@ Keep Ubuntu 24.04 as the supported container baseline while Ubuntu 26.04's
 reported memory problems are investigated separately.
 
 ### B3. Measured Performance Improvements
-
-First make fallback measurements trustworthy (Medium review). In
-`execution/shell.py`, `_resource_usage_metrics()` uses process-wide
-`RUSAGE_CHILDREN` deltas when GNU `time` is unavailable, so concurrent children
-can contaminate a command's CPU/I/O figures. Its `ru_maxrss` is also a lifetime
-high-water mark, even for sequential commands. Use per-child accounting where
-available or label/omit unsupported metrics; test overlapping commands and a
-small command after a high-memory one. The normal single-task worker policy
-reduces overlap, but does not fix the lifetime memory measurement. Do this
-before using fallback numbers to justify resource/performance changes.
 
 Profile representative real-data runs before choosing changes. Re-measure
 `filter_skymodel` after its environment fixes, then inspect WSClean imaging,
