@@ -189,6 +189,7 @@ def fake_direct_calibrate_helpers(monkeypatch):
         "patch_names_from_region": [],
         "channel_frequencies": [],
         "process_gains": [],
+        "write_padded_skymodel": [],
     }
 
     def fake_adjust_h5parm_source_coordinates(skymodel, h5parm_file, solset_name="sol000"):
@@ -272,6 +273,12 @@ def fake_direct_calibrate_helpers(monkeypatch):
         calls["channel_frequencies"].append(msin)
         return [149625000.0, 149875000.0, 150125000.0, 150375000.0]
 
+    def fake_write_padded_skymodel(skymodel_file, num_terms, output_file):
+        calls["write_padded_skymodel"].append(
+            {"skymodel_file": skymodel_file, "num_terms": num_terms, "output_file": output_file}
+        )
+        Path(output_file).write_text("padded")
+
     monkeypatch.setattr(
         calibrate_collection,
         "adjust_h5parm_source_coordinates",
@@ -303,6 +310,7 @@ def fake_direct_calibrate_helpers(monkeypatch):
         "_measurement_set_channel_frequencies",
         fake_measurement_set_channel_frequencies,
     )
+    monkeypatch.setattr(calibrate_prediction, "_write_padded_skymodel", fake_write_padded_skymodel)
     return calls
 
 
@@ -534,6 +542,7 @@ def _patch_dd_model_metadata(monkeypatch):
             ("12:00:00.0", "+45.00.00.0"),
             (1024, 1024),
             0.001,
+            1,
         ),
     )
 
@@ -3163,7 +3172,7 @@ def test_run_calibrate_flow_supports_dd_preapply(
 
 
 def test_run_calibrate_flow_supports_dd_image_predict(
-    prefect_server, tmp_path, fake_calibrate_shell_operation_cls
+    prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_direct_calibrate_helpers
 ):
     payload = calibrate_payload_from_inputs("dd", _dd_image_predict_input_parms(), tmp_path)
 
@@ -3181,6 +3190,16 @@ def test_run_calibrate_flow_supports_dd_image_predict(
     assert not (tmp_path / "calibration_model-term-0.fits").exists()
     assert not (tmp_path / "calibration_model-term-1.fits").exists()
     assert not (tmp_path / "field_facets_ds9.reg").exists()
+    # The model is drawn from a copy of the sky model with two spectral terms per source
+    padded_skymodel = tmp_path / "calibration_model-skymodel.txt"
+    assert fake_direct_calibrate_helpers["write_padded_skymodel"] == [
+        {
+            "skymodel_file": "/data/calibration.skymodel",
+            "num_terms": 2,
+            "output_file": str(padded_skymodel),
+        }
+    ]
+    assert not padded_skymodel.exists()
 
     commands = [
         shlex.split(instance.kwargs["commands"][-1])
@@ -3193,7 +3212,7 @@ def test_run_calibrate_flow_supports_dd_image_predict(
         "-j",
         "4",
         "-draw-model",
-        "/data/calibration.skymodel",
+        str(padded_skymodel),
         "-draw-spectral-terms",
         "2",
         "-name",
@@ -3348,7 +3367,10 @@ def test_calibrate_cleanup_removes_wsclean_chunk_copies_of_an_earlier_run(tmp_pa
         "pipeline_working_dir": str(tmp_path),
         "wsclean_predict": True,
         "chunks": [{"msin": str(input_ms)}],
-        "image_predict": {"facet_region_path": str(tmp_path / "facets.reg")},
+        "image_predict": {
+            "facet_region_path": str(tmp_path / "facets.reg"),
+            "model_image_root": "calibration_model",
+        },
     }
     payload = {**original_payload, "chunks": [{"msin": str(copies[0])}]}
 
@@ -3613,9 +3635,11 @@ def test_run_calibrate_flow_supports_dd_image_predict_preapply(
     assert "solve2.reusemodel=[predict.*]" in commands[1]
 
 
-def test_run_calibrate_flow_skips_dd_source_adjustment_for_single_direction(
+def test_run_calibrate_flow_adjusts_dd_sources_for_single_direction(
     prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_direct_calibrate_helpers
 ):
+    """DDECal gives a model read from a data column, as on the WSClean path, a placeholder
+    position also when there is one patch."""
     input_parms = _dd_fast_medium_input_parms()
     input_parms["calibrator_patch_names"] = ["patch1"]
     input_parms["calibrator_fluxes"] = [10.0]
@@ -3632,7 +3656,52 @@ def test_run_calibrate_flow_skips_dd_source_adjustment_for_single_direction(
     assert outputs["combined_solutions"] == file_record(
         tmp_path / "combined_fast_medium1_phases.h5parm"
     )
-    assert fake_direct_calibrate_helpers["adjust_h5parm_sources"] == []
+    assert sorted(
+        call["h5parm_file"] for call in fake_direct_calibrate_helpers["adjust_h5parm_sources"]
+    ) == [str(tmp_path / "fast_phases.h5parm"), str(tmp_path / "medium1_phases.h5parm")]
+
+
+def test_run_calibrate_flow_sets_patch_positions_before_processing_dd_solutions(
+    prefect_server,
+    tmp_path,
+    monkeypatch,
+    fake_calibrate_shell_operation_cls,
+    fake_direct_calibrate_helpers,
+):
+    # The fake adjustment writes "adjusted" into the h5parm, so the gain
+    # processing records what it was given
+    processed_contents = []
+
+    def record_process_gain_solutions(h5parmfile, **kwargs):
+        processed_contents.append(Path(h5parmfile).read_text())
+
+    monkeypatch.setattr(
+        calibrate_collection, "process_gain_solutions", record_process_gain_solutions
+    )
+    payload = calibrate_payload_from_inputs("dd", _dd_with_slow_input_parms(), tmp_path)
+
+    outputs = run_flow_for_test(
+        calibrate_flow,
+        payload,
+        execution_config=ExecutionConfig(task_runner="sync"),
+        shell_operation_cls=fake_calibrate_shell_operation_cls,
+    )
+
+    # Every per-solve h5parm is given the patch positions of the calibration sky
+    # model, and the combined h5parms inherit them, so none is adjusted again
+    adjusted = fake_direct_calibrate_helpers["adjust_h5parm_sources"]
+    assert sorted(call["h5parm_file"] for call in adjusted) == sorted(
+        str(tmp_path / filename)
+        for filename in (
+            "fast_phases.h5parm",
+            "medium1_phases.h5parm",
+            "slow_gains.h5parm",
+            "medium2_phases.h5parm",
+        )
+    )
+    assert {call["skymodel"] for call in adjusted} == {payload["sourcedb"]}
+    assert outputs["combined_solutions"] == file_record(tmp_path / "combined_solutions.h5")
+    assert processed_contents == ["adjusted"]
 
 
 @pytest.mark.parametrize("keep_temporary_files", [False, True])
@@ -3974,8 +4043,9 @@ def test_calibrate_dd_fast_medium_operation_run_uses_prefect_flow(
     assert field.dd_h5parm_filename == str(solutions_dir / "field-solutions.h5")
     assert field.fast_phases_h5parm_filename == str(solutions_dir / "field-solutions-fast-phase.h5")
     assert (solutions_dir / "field-solutions.h5").read_text() == "combined"
-    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "collected"
-    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "collected"
+    # The solutions of the single patch are given its position
+    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "adjusted"
+    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "adjusted"
     assert (plots_dir / "phase_solutions.png").is_file()
     assert (plots_dir / "medium1_phase_solutions.png").is_file()
     assert field.calibration_diagnostics == [{"cycle_number": 1, "solution_flagged_fraction": 0.0}]
@@ -4180,7 +4250,7 @@ def test_calibrate_dd_image_predict_operation_run_uses_prefect_flow(
         "-j",
         "4",
         "-draw-model",
-        field.calibration_skymodel_file,
+        str(pipeline_dir / "calibration_model-skymodel.txt"),
         "-draw-spectral-terms",
         "1",
         "-name",
@@ -4301,10 +4371,12 @@ def test_calibrate_dd_slow_source_adjusted_operation_run_uses_prefect_flow(
         solutions_dir / "field-solutions-medium2-phase.h5"
     )
     assert field.slow_gains_h5parm_filename == str(solutions_dir / "field-solutions-slow-gain.h5")
-    assert (solutions_dir / "field-solutions.h5").read_text() == "adjusted"
-    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "collected"
-    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "collected"
-    assert (solutions_dir / "field-solutions-medium2-phase.h5").read_text() == "collected"
+    # The per-solve h5parms are given the patch positions, which the combined
+    # h5parm inherits
+    assert (solutions_dir / "field-solutions.h5").read_text() == "combined"
+    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "adjusted"
+    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "adjusted"
+    assert (solutions_dir / "field-solutions-medium2-phase.h5").read_text() == "adjusted"
     assert (solutions_dir / "field-solutions-slow-gain.h5").read_text() == "processed"
     assert (plots_dir / "phase_solutions.png").is_file()
     assert (plots_dir / "medium1_phase_solutions.png").is_file()

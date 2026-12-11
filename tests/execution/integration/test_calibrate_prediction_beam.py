@@ -10,7 +10,8 @@ prediction task on copies of the small test Measurement Set, for a sky model wit
 a source at the phase centre and one 1.5 degrees away, where the beam differs from
 the beam at the phase centre. Each model is written by the production solve
 command, so the checks also show that the solve does not apply the beam again to
-a model predicted from images.
+a model predicted from images. Further tests check the spectra of the sources in the
+models.
 """
 
 import math
@@ -28,10 +29,13 @@ from rapthor.execution.calibrate.prediction import (
     draw_predict_model_images,
     draw_wsclean_predict_model,
     make_predict_region_file,
+    model_image_frequency_bandwidth,
     model_image_geometry,
     model_image_region_widths,
+    model_image_spectral_terms,
     plan_wsclean_predict_models,
     prepare_wsclean_predict_chunk,
+    write_draw_model_skymodel,
     wsclean_predict_facet_info,
 )
 from rapthor.execution.calibrate.solves import build_calibrate_chunk_command
@@ -64,6 +68,13 @@ IMAGE_SIZE = 2048
 TOLERANCE = 3e-4
 # For Gaussian sources (see the test of the sampled model image)
 GAUSSIAN_TOLERANCE = 5e-3
+# The WSClean path predicts each band with the flux at its centre, which for a
+# spectral index of -0.8 differs from the spectrum by 0.8 * 0.1 MHz / 134 MHz = 6e-4
+# at the edges of the 0.2-MHz band of the test MS (5e-4 measured)
+WSCLEAN_BAND_TOLERANCE = 1e-3
+# The DP3 path represents a logarithmic spectrum across the band to 0.1% (see
+# model_image_spectral_terms)
+WIDE_BAND_TOLERANCE = 1e-3
 
 
 def _solve_slot(workdir, **overrides):
@@ -90,31 +101,43 @@ def _solve_slot(workdir, **overrides):
     return slot
 
 
-def _write_sky_model(test_ms_info, path, offset_fwhm_arcsec=None):
+def _write_sky_model(
+    test_ms_info, path, offset_fwhm_arcsec=None, spectral_indices=None, frequency=None
+):
     """Write the two-source sky model, using the model image centre as positions.
 
-    The offset source is a circular Gaussian if ``offset_fwhm_arcsec`` is given.
+    The offset source is a circular Gaussian if ``offset_fwhm_arcsec`` is given. The
+    sources have flat spectra, or the logarithmic ``spectral_indices`` of each source
+    about ``frequency`` (by default, the mean frequency of the test MS).
     """
     ra, dec = lsmtool.utils.format_coordinates(
         math.degrees(test_ms_info["ra"]), math.degrees(test_ms_info["dec"])
     )
     dec_deg = math.degrees(test_ms_info["dec"])
     _, offset_dec = lsmtool.utils.format_coordinates(0.0, dec_deg + SOURCE_OFFSET_DEG)
-    frequency = float(np.mean(test_ms_info["frequencies"]))
+    frequency = frequency or float(np.mean(test_ms_info["frequencies"]))
+    spectra = (
+        ["[], false"] * len(PATCH_NAMES)
+        if spectral_indices is None
+        else [f"{indices}, true" for indices in spectral_indices]
+    )
     lines = [
         "FORMAT = Name, Type, Patch, Ra, Dec, I, SpectralIndex='[]', LogarithmicSI, "
         f"ReferenceFrequency='{frequency}', MajorAxis, MinorAxis, Orientation",
         "",
     ]
-    for patch, source_dec in zip(PATCH_NAMES, [dec, offset_dec]):
-        shape = "POINT, {patch}, {ra}, {source_dec}, 1.0, [], false, , , , "
+    for patch, source_dec, spectrum in zip(PATCH_NAMES, [dec, offset_dec], spectra):
+        shape = f"POINT, {{patch}}, {{ra}}, {{source_dec}}, 1.0, {spectrum}, , , , "
         if patch == "offset" and offset_fwhm_arcsec is not None:
             fwhm = offset_fwhm_arcsec
-            shape = f"GAUSSIAN, {{patch}}, {{ra}}, {{source_dec}}, 1.0, [], false, , {fwhm}, {fwhm}, 0.0"
+            shape = (
+                f"GAUSSIAN, {{patch}}, {{ra}}, {{source_dec}}, 1.0, {spectrum}, , "
+                f"{fwhm}, {fwhm}, 0.0"
+            )
         lines.append(f" , , {patch}, {ra}, {source_dec}")
         lines.append(f"{patch}_src, " + shape.format(patch=patch, ra=ra, source_dec=source_dec))
     path.write_text("\n".join(lines) + "\n")
-    return {"skymodel": path.as_posix(), "ra_dec": [ra, dec], "frequency": frequency}
+    return {"skymodel": path.as_posix(), "ra_dec": [ra, dec]}
 
 
 @pytest.fixture(scope="module")
@@ -135,6 +158,7 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
         geometry=None,
         sky_model=None,
         center=None,
+        band_mhz=None,
     ):
         cellsize, imsize = geometry or (CELLSIZE_DEG, [IMAGE_SIZE, IMAGE_SIZE])
         sky_model = sky_model or sky
@@ -142,10 +166,15 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
         region_widths = model_image_region_widths(imsize, cellsize)
         workdir = tmp_path / (
             f"{path}_{use_array_beam}_{applied_beam}_{cellsize * 3600:.4f}_"
-            f"{Path(sky_model['skymodel']).stem}_{center[1]}"
+            f"{Path(sky_model['skymodel']).stem}_{center[1]}_{band_mhz and '-'.join(map(str, band_mhz))}"
         )
         workdir.mkdir()
-        msin = _copy_test_ms(test_ms, workdir, applied_beam)
+        msin = _copy_test_ms(test_ms, workdir, applied_beam, band_mhz)
+        # As the calibration operation does
+        frequency_bandwidth = model_image_frequency_bandwidth([Observation(msin)])
+        num_spectral_terms = model_image_spectral_terms(
+            lsmtool.load(sky_model["skymodel"]), frequency_bandwidth
+        )
         payload = {
             "mode": "dd",
             "calibration_kind": "dd_fast_phase",
@@ -180,12 +209,15 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
                 "model_image_ra_dec": center,
                 "model_image_imsize": imsize,
                 "model_image_cellsize": cellsize,
-                "model_image_frequency_bandwidth": [sky_model["frequency"], 1e6],
+                "model_image_frequency_bandwidth": frequency_bandwidth,
                 "max_predict_bandwidth_hz": 2e6,
                 # Update the beam at every time sample, as the reference does
                 "predict_beam_interval_s": 0.0,
-                "num_spectral_terms": 1,
-                "model_images": [(workdir / "calibration_model-term-0.fits").as_posix()],
+                "num_spectral_terms": num_spectral_terms,
+                "model_images": [
+                    (workdir / f"calibration_model-term-{term}.fits").as_posix()
+                    for term in range(num_spectral_terms)
+                ],
                 "ra_mid": math.degrees(test_ms_info["ra"]),
                 "dec_mid": math.degrees(test_ms_info["dec"]),
                 "facet_region_width_ra": region_widths[0],
@@ -202,6 +234,8 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
         }
         config = ExecutionConfig(task_runner="sync")
         region_record = make_predict_region_file(payload)
+        if path != "component":
+            write_draw_model_skymodel(payload)
 
         if path == "wsclean":
             facet_info = wsclean_predict_facet_info(region_record)
@@ -240,13 +274,25 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
     return predict
 
 
-def _copy_test_ms(test_ms, workdir, applied_beam):
+def _copy_test_ms(test_ms, workdir, applied_beam, band_mhz=None):
     """Copy the test MS, optionally applying a beam at the phase centre, as LINC can.
 
-    DP3 records the applied beam in the keywords of the DATA column.
+    DP3 records the applied beam in the keywords of the DATA column. If ``band_mhz`` is
+    given, the channels are spread evenly over that band instead.
     """
     msin = (workdir / "input.ms").as_posix()
     shutil.copytree(test_ms, msin)
+    if band_mhz is not None:
+        with pt.table(f"{msin}::SPECTRAL_WINDOW", readonly=False, ack=False) as table:
+            num_channels = table.getcol("NUM_CHAN")[0]
+            low, high = (frequency * 1e6 for frequency in band_mhz)
+            width = (high - low) / num_channels
+            frequencies = low + width * (np.arange(num_channels) + 0.5)
+            table.putcol("CHAN_FREQ", frequencies[np.newaxis])
+            for column in ("CHAN_WIDTH", "EFFECTIVE_BW", "RESOLUTION"):
+                table.putcol(column, np.full((1, num_channels), width))
+            table.putcol("REF_FREQUENCY", np.array([(low + high) / 2]))
+            table.putcol("TOTAL_BANDWIDTH", np.array([high - low]))
     if applied_beam is not None:
         subprocess.run(
             [
@@ -389,3 +435,69 @@ def test_prediction_places_the_model_image_at_the_phase_centre(predict_model, te
     )
 
     assert _relative_difference(shifted, component) > 1.0
+
+
+@pytest.mark.parametrize(
+    "path, tolerance",
+    [
+        pytest.param("dp3_image", TOLERANCE, id="dp3_image"),
+        pytest.param("wsclean", WSCLEAN_BAND_TOLERANCE, id="wsclean"),
+    ],
+)
+def test_prediction_of_sources_with_different_numbers_of_spectral_terms(
+    predict_model, test_ms_info, tmp_path, path, tolerance
+):
+    """The DP3 path draws as many spectral terms as the source with the most has. WSClean
+    read the terms that the other source lacks past the end of its list, which made the
+    model wrong by a factor of 1e24, so the sources are drawn with lists padded with
+    zeros. The WSClean path draws only the first term."""
+    sky_model = _write_sky_model(
+        test_ms_info, tmp_path / "spectra.skymodel", spectral_indices=["[-0.8]", "[-0.8, -0.3]"]
+    )
+    component = predict_model("component", sky_model=sky_model)
+
+    image_based = predict_model(path, sky_model=sky_model)
+
+    assert _relative_difference(image_based, component) < tolerance
+
+
+# The model images of the wide-band test are sampled for its highest frequency, 190 MHz,
+# at which the longest baselines reach 1.4e4 wavelengths. With these cells the offset
+# source lies exactly 1000 pixels north of the centre.
+WIDE_BAND_GEOMETRY = (0.6 * CELLSIZE_DEG, [3200, 3200])
+
+
+@pytest.mark.parametrize(
+    ("band_mhz", "reference_mhz"),
+    [
+        pytest.param((110, 190), 150, id="hba"),
+        pytest.param((30, 80), 55, id="lba"),
+        # WSClean converts each spectrum from the reference frequency of the sky model
+        # to a polynomial about the centre of the band
+        pytest.param((120, 168), 150, id="hba-reference-off-centre"),
+    ],
+)
+def test_dp3_image_prediction_follows_logarithmic_spectra_across_a_wide_band(
+    predict_model, test_ms_info, tmp_path, band_mhz, reference_mhz
+):
+    """The model images are drawn for the whole band, about its centre, with enough
+    spectral terms that their polynomial follows a logarithmic spectrum of index -0.8
+    to 0.1%. They were drawn over 1 MHz about the reference frequency of the sky model,
+    the band centre in the first two cases, so DP3 extrapolated their polynomial of
+    three terms across the band, and the model differed by up to 0.7% (110-190 MHz) and
+    3.6% (30-80 MHz) of its peak. It now agrees to 4e-4 and 3e-4."""
+    sky_model = _write_sky_model(
+        test_ms_info,
+        tmp_path / "spectra.skymodel",
+        spectral_indices=["[-0.8]", "[-0.8, -0.3]"],
+        frequency=1e6 * reference_mhz,
+    )
+    component = predict_model(
+        "component", sky_model=sky_model, geometry=WIDE_BAND_GEOMETRY, band_mhz=band_mhz
+    )
+
+    image_based = predict_model(
+        "dp3_image", sky_model=sky_model, geometry=WIDE_BAND_GEOMETRY, band_mhz=band_mhz
+    )
+
+    assert _relative_difference(image_based, component) < WIDE_BAND_TOLERANCE
