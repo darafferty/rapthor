@@ -250,10 +250,19 @@ def test_estimation_failure_remains_advisory(monkeypatch, caplog):
     assert "Processing will continue" in caplog.text
 
 
-def test_resolved_dd_check_uses_averaged_data():
+@pytest.mark.parametrize(
+    "use_wsclean_predict",
+    [
+        pytest.param(False, id="dp3"),
+        # The data are averaged when they are copied for WSClean to predict into
+        pytest.param(True, id="wsclean"),
+    ],
+)
+def test_resolved_dd_check_uses_averaged_data(use_wsclean_predict):
     """DD solves work on data averaged to 2 time slots of 4 s and 4 channels."""
     observation = _observation(channels=8, parameters=_resolved_parameters(6, 2, 4))
     field = _field(observations=[observation], calibration_strategy={"dd": ["fast_phase"]})
+    field.use_wsclean_predict = use_wsclean_predict
 
     estimate = check_calibration_memory(field, 2, 4)
 
@@ -267,7 +276,6 @@ def test_resolved_dd_check_uses_averaged_data():
     "calibration_strategy, field_settings, strategy_step",
     [
         pytest.param({"di": ["fast_phase"]}, {}, None, id="di"),
-        pytest.param({"dd": ["fast_phase"]}, {"use_wsclean_predict": True}, None, id="wsclean"),
         pytest.param({"dd": ["fast_phase"]}, {"generate_screens": True}, None, id="screens"),
         # The averaging steps are not known yet, so preflight assumes none
         pytest.param({"dd": ["fast_phase"]}, {}, _step(), id="preflight"),

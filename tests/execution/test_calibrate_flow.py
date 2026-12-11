@@ -2470,12 +2470,6 @@ def test_calibrate_payload_from_inputs_builds_dd_screen_slow_payload(tmp_path):
         (
             "dd",
             _dd_wsclean_predict_input_parms,
-            {"dp3_steps": "[avg,solve1,solve2,null]"},
-            "DD WSClean prediction does not support the avg step",
-        ),
-        (
-            "dd",
-            _dd_wsclean_predict_input_parms,
             {
                 "dp3_steps": "[bdaavg,solve1,solve2,null]",
                 "solve1_solutions_per_direction": [[1, 2], [1, 2]],
@@ -3335,6 +3329,70 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
     assert not any(token.startswith("predict.images=") for token in solve_command)
     assert not any(token.startswith("solve1.sourcedb=") for token in solve_command)
     assert not any(token.startswith("solve1.directions=") for token in solve_command)
+
+
+def test_run_calibrate_flow_averages_the_wsclean_chunk_copies(
+    prefect_server,
+    tmp_path,
+    fake_calibrate_shell_operation_cls,
+    fake_direct_calibrate_helpers,
+):
+    """DP3 cannot average the model columns that WSClean adds, so the data are
+    averaged when they are copied, and the solves read the averaged copies."""
+    input_parms = _use_local_timechunk_dirs(_dd_wsclean_predict_input_parms(), tmp_path)
+    input_parms.update(
+        {
+            "dp3_steps": "[avg,solve1,solve2,null]",
+            "solint_solve1_timestep": [4, 6],
+            "solint_solve1_freqstep": [2, 4],
+            "solint_solve2_timestep": [8, 12],
+            "solint_solve2_freqstep": [4, 4],
+            "average_timestep": [2, 3],
+            "average_freqstep": [2, 2],
+            "wsclean_predict_bw": 250000.0,
+        }
+    )
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    run_flow_for_test(
+        calibrate_flow,
+        payload,
+        execution_config=ExecutionConfig(task_runner="sync"),
+        shell_operation_cls=fake_calibrate_shell_operation_cls,
+    )
+
+    commands = _command_tokens(fake_calibrate_shell_operation_cls)
+    for index, timestep in enumerate([2, 3]):
+        assert commands[index][5:9] == [
+            "steps=[avg]",
+            "avg.type=averager",
+            f"avg.timestep={timestep}",
+            "avg.freqstep=2",
+        ]
+    # The 4 channels of 250 kHz are averaged to 2 channels of 500 kHz, so the bands
+    # of 250 kHz hold one averaged channel each, not one of the 4 channels each
+    draw_bands = []
+    for command in commands:
+        if "-draw-model" in command:
+            frequencies = command.index("-draw-frequencies")
+            draw_bands.append(command[frequencies + 1 : frequencies + 3])
+    assert draw_bands == [["149750000.0", "500000.0"], ["150250000.0", "500000.0"]]
+    predict_commands = [command for command in commands if "-predict" in command]
+    assert all(command[command.index("-channels-out") + 1] == "2" for command in predict_commands)
+
+    solve_commands = [
+        command
+        for command in commands
+        if command[0] == "DP3" and any(token.startswith("solve1.type=") for token in command)
+    ]
+    for index, solve_command in enumerate(solve_commands):
+        arguments = _command_arguments(solve_command)
+        assert arguments["msin"] == str(tmp_path / f"wsclean_predict_chunk_{index + 1}.ms")
+        assert arguments["steps"] == "[solve1,solve2,null]"
+        assert not any(token.startswith("avg.timestep=") for token in solve_command)
+        # The solution intervals are counted in the averaged time slots and channels
+        assert arguments["solve1.solint"] == "2"
+        assert arguments["solve1.nchan"] == ["1", "2"][index]
 
 
 def test_calibrate_cleanup_removes_wsclean_chunk_copies_of_an_earlier_run(tmp_path):

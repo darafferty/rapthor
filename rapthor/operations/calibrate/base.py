@@ -673,23 +673,17 @@ class Calibrate(FlowOperation):
         Return whether the visibilities are averaged before the DD solves.
 
         The field sets averaging steps of one when averaging is not activated.
-        IDGCal screen solves do not use the DP3 steps, and DP3 cannot average the
-        model data columns that WSClean predicts, so neither averages.
+        IDGCal screen solves do not use the DP3 steps, so they do not average. With
+        WSClean prediction, the data are averaged when they are copied for WSClean
+        to predict into, since DP3 cannot average the model data columns that
+        WSClean adds.
         """
         field = self.field
         averaging_steps = [
             *field.get_obs_parameters("calibration_timestep"),
             *field.get_obs_parameters("calibration_freqstep"),
         ]
-        if field.generate_screens or all(step == 1 for step in averaging_steps):
-            return False
-        if self.use_wsclean_predict:
-            self.log.warning(
-                "Visibilities are not averaged before calibration, because DP3 "
-                "cannot average the model data predicted by WSClean"
-            )
-            return False
-        return True
+        return not (field.generate_screens or all(step == 1 for step in averaging_steps))
 
     @staticmethod
     def _solve_plan_has_slow_gain(solve_plan):

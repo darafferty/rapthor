@@ -27,6 +27,7 @@ from rapthor.execution.calibrate.prediction import (
     prediction_intermediate_paths,
     prepare_wsclean_predict_chunk,
     wsclean_predict_facet_info,
+    wsclean_predict_solve_steps,
 )
 from rapthor.execution.calibrate.solves import run_calibrate_chunk, run_calibrate_screen_chunk
 from rapthor.execution.calibrate.validation import validate_calibrate_payload
@@ -198,8 +199,9 @@ def _prepare_prediction_payload_with_tasks(
         facet_info = facet_info_future.result()
         prepared_payload["modeldatacolumn"] = facet_info["modeldatacolumn"]
         prepared_payload["chunks"] = [future.result() for future in prepared_chunk_futures]
-        # The copied chunks hold the data in their DATA column
+        # The copied chunks hold the data, already averaged, in their DATA column
         prepared_payload["data_colname"] = "DATA"
+        prepared_payload["dp3_steps"] = wsclean_predict_solve_steps(payload["dp3_steps"])
 
     assert_serializable_payload(prepared_payload)
     return prepared_payload

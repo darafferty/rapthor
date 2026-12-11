@@ -272,9 +272,10 @@ The available options are described below under their respective sections.
         after the beam and the corrections are applied.
 
         WSClean predicts into an uncompressed copy of the data of each calibration
-        time chunk, which is kept in :term:`dir_working` and removed when the
-        calibration has finished. Each copy also holds one model column per
-        calibration patch, each as large as the data.
+        time chunk, averaged as set by :term:`average_visibilities
+        <average_visibilities (calibration)>`, which is kept in :term:`dir_working`
+        and removed when the calibration has finished. Each copy also holds one
+        model column per calibration patch, each as large as the averaged data.
 
     wsclean_predict_bw
         Bandwidth in Hz for each model image drawn during WSClean-based prediction
@@ -546,20 +547,21 @@ The available options are described below under their respective sections.
 
         Solution intervals that share no common factor can therefore prevent
         averaging altogether. The averaging is done before any other step of the
-        calibration, so image-based prediction (see :term:`use_image_based_predict`)
-        and baseline-dependent averaging (see
+        calibration, so image-based prediction (see :term:`use_image_based_predict`
+        and :term:`use_wsclean_predict`) and baseline-dependent averaging (see
         :term:`bda_timebase <bda_timebase (calibration)>`) work on the averaged
-        data. If :term:`correct_time_frequency_smearing
+        data. With :term:`use_wsclean_predict`, the data are averaged when they are
+        copied for WSClean to predict into, since DP3 cannot average the model
+        data that WSClean adds. If :term:`correct_time_frequency_smearing
         <correct_time_frequency_smearing (calibration)>` is enabled, the model
-        visibilities predicted from the sky model include the smearing caused by
-        the averaging. Image-based prediction does not correct for smearing.
+        visibilities predicted from the sky model, or by WSClean, include the
+        smearing caused by the averaging. The prediction from model images with
+        :term:`use_image_based_predict` does not correct for smearing.
 
         .. note::
 
             The visibilities are not averaged:
 
-            - when :term:`use_wsclean_predict` is enabled, since DP3 cannot
-              average the model data predicted by WSClean (a warning is logged);
             - for direction-independent calibration, which solves against model
               visibilities that were predicted beforehand;
             - for the generation of screens (see :term:`dde_mode`), which does

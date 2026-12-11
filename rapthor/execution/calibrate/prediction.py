@@ -17,8 +17,10 @@ from rapthor.execution.calibrate.commands import (
     build_copy_chunk_command,
     build_draw_model_command,
     build_wsclean_predict_command,
+    parse_steps,
 )
 from rapthor.execution.calibrate.payloads import CalibrateImagePredictPayload, CalibratePayload
+from rapthor.execution.commands import bracketed_list_token
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.outputs import require_directory, require_file
 from rapthor.execution.regions import make_ds9_region_from_skymodel
@@ -93,15 +95,20 @@ def wsclean_predict_facet_info(region_record: Mapping[str, object]) -> dict:
 def plan_wsclean_predict_models(payload: CalibratePayload) -> list[dict]:
     """Plan the WSClean model images, once for each set of channels of the chunks.
 
-    Each model is drawn in narrow bands that all chunks with its channels share.
+    Each model is drawn in narrow bands that all chunks with its channels share. The
+    channels are those of the copy that WSClean predicts into, so after any averaging.
     """
     image_predict = _image_predict_payload(payload)
     max_bandwidth_hz = float(image_predict["max_predict_bandwidth_hz"])
     models = {}
     for index, chunk in enumerate(payload["chunks"]):
+        frequencies = _averaged_channel_frequencies(
+            _measurement_set_channel_frequencies(str(chunk["msin"])),
+            int(chunk.get("average_freqstep", 1)),
+        )
         # WSClean's -channels-out splits the channels in order of frequency, whatever
         # their order in the MS
-        frequencies = tuple(sorted(_measurement_set_channel_frequencies(str(chunk["msin"]))))
+        frequencies = tuple(sorted(frequencies))
         if frequencies not in models:
             name = WSCLEAN_PREDICT_MODEL_ROOT.format(model=len(models) + 1)
             models[frequencies] = {
@@ -155,8 +162,10 @@ def copy_wsclean_predict_chunk(
     """Copy the data of one calibration chunk to a new MS for WSClean to predict into.
 
     WSClean predicts every row of a Measurement Set, and several chunks can share
-    one, so it is given only the rows of the chunk. The returned chunk reads the
-    whole new MS, whose DATA column holds the data that the solves use.
+    one, so it is given only the rows of the chunk. DP3 cannot average the model
+    columns that WSClean adds, so the data are averaged while they are copied. The
+    returned chunk reads the whole new MS, whose DATA column holds the data that the
+    solves use, without averaging it again.
     """
     pipeline_dir = str(payload["pipeline_working_dir"])
     msout = os.path.join(pipeline_dir, WSCLEAN_PREDICT_CHUNK_MS.format(chunk=chunk_index + 1))
@@ -167,6 +176,8 @@ def copy_wsclean_predict_chunk(
             starttime=str(chunk["starttime"]),
             ntimes=int(chunk["ntimes"]),
             msout=msout,
+            average_timestep=int(chunk.get("average_timestep", 1)),
+            average_freqstep=int(chunk.get("average_freqstep", 1)),
         )
     )
     run_external_command(
@@ -176,9 +187,21 @@ def copy_wsclean_predict_chunk(
         shell_operation_cls=shell_operation_cls,
     )
     require_directory(msout, "WSClean prediction chunk MS")
-    copied_chunk = {key: value for key, value in chunk.items() if key != "starttime"}
+    copied_chunk = {
+        key: value
+        for key, value in chunk.items()
+        if key not in ("starttime", "average_timestep", "average_freqstep")
+    }
     copied_chunk.update({"msin": msout, "ntimes": 0})
     return copied_chunk
+
+
+def wsclean_predict_solve_steps(steps: object) -> str:
+    """Return the DP3 steps of the solves on the copies that WSClean predicts into.
+
+    The copies are already averaged, so the averaging step is left out.
+    """
+    return bracketed_list_token([step for step in parse_steps(steps) if step != "avg"])
 
 
 def prepare_wsclean_predict_chunk(
@@ -503,6 +526,23 @@ def _measurement_set_channel_frequencies(msin: str) -> list[float]:
     if len(frequencies) == 0:
         raise ValueError(f"SPECTRAL_WINDOW has no CHAN_FREQ rows: {msin}")
     return [float(value) for value in frequencies[0]]
+
+
+def _averaged_channel_frequencies(frequencies: list[float], freqstep: int) -> list[float]:
+    """Return the channel frequencies after DP3 averages ``freqstep`` channels.
+
+    Like DP3, each averaged channel lies midway between the first and the last of
+    its channels, in their order in the MS.
+    """
+    freqstep = min(freqstep, len(frequencies))
+    if len(frequencies) % freqstep:
+        raise ValueError(
+            f"The {len(frequencies)} channels cannot be averaged in groups of {freqstep}"
+        )
+    return [
+        0.5 * (frequencies[start] + frequencies[start + freqstep - 1])
+        for start in range(0, len(frequencies), freqstep)
+    ]
 
 
 def _frequency_bands(

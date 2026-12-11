@@ -92,6 +92,44 @@ def test_wsclean_prediction_models_are_planned_once_per_set_of_channels(monkeypa
     ]
 
 
+def test_wsclean_prediction_bands_are_planned_for_the_averaged_channels(monkeypatch, tmp_path):
+    """The copy that WSClean predicts into has the channels that DP3 averages to."""
+    monkeypatch.setattr(
+        calibrate_prediction,
+        "_measurement_set_channel_frequencies",
+        lambda _msin: [100.0, 110.0, 120.0, 130.0, 140.0, 150.0],
+    )
+    payload = _wsclean_payload(tmp_path, ["input.ms"])
+    payload["chunks"][0]["average_freqstep"] = 3
+    payload["image_predict"]["max_predict_bandwidth_hz"] = 30.0
+
+    [model] = calibrate_prediction.plan_wsclean_predict_models(payload)
+
+    # DP3 puts the averaged channels at 110 and 140, each 30 wide
+    assert [band["frequency_bandwidth"] for band in model["bands"]] == [
+        [110.0, 30.0],
+        [140.0, 30.0],
+    ]
+
+
+@pytest.mark.parametrize(
+    "frequencies, freqstep, expected",
+    [
+        pytest.param([100.0, 110.0, 120.0], 1, [100.0, 110.0, 120.0], id="not-averaged"),
+        pytest.param([130.0, 120.0, 110.0, 100.0], 2, [125.0, 105.0], id="descending"),
+        # DP3 averages all channels when the step is larger
+        pytest.param([100.0, 110.0], 4, [105.0], id="step-beyond-band"),
+    ],
+)
+def test_averaged_channel_frequencies_match_dp3(frequencies, freqstep, expected):
+    assert calibrate_prediction._averaged_channel_frequencies(frequencies, freqstep) == expected
+
+
+def test_averaged_channel_frequencies_reject_a_step_that_does_not_divide_the_channels():
+    with pytest.raises(ValueError, match="cannot be averaged in groups of 2"):
+        calibrate_prediction._averaged_channel_frequencies([100.0, 110.0, 120.0], 2)
+
+
 @pytest.mark.parametrize(
     ("band_count", "expected_name"),
     [(1, "wsclean_predict_model_1"), (3, "wsclean_predict_model_1-0002")],
@@ -208,6 +246,55 @@ def test_copy_wsclean_predict_chunk_copies_the_chunk_rows_of_the_solve_data_colu
     ]
     # The solves read the whole copy
     assert copied == {"msin": chunk_ms, "ntimes": 0}
+
+
+def test_copy_wsclean_predict_chunk_averages_the_data_it_copies(tmp_path):
+    """WSClean predicts into averaged data, since DP3 cannot average its model columns."""
+    commands = []
+
+    class RecordingShellOperation:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def run(self):
+            command = shlex.split(self.kwargs["commands"][-1])
+            commands.append(command)
+            Path(command[-2].removeprefix("msout=")).mkdir()
+
+    payload = {"pipeline_working_dir": str(tmp_path), "data_colname": "DATA"}
+    chunk = {
+        "msin": "/data/obs.ms",
+        "starttime": "01Jan2026/00:10:00.0",
+        "ntimes": 12,
+        "average_timestep": 3,
+        "average_freqstep": 2,
+    }
+
+    copied = calibrate_prediction.copy_wsclean_predict_chunk(
+        payload, chunk, 0, ExecutionConfig(), shell_operation_cls=RecordingShellOperation
+    )
+
+    chunk_ms = str(tmp_path / "wsclean_predict_chunk_1.ms")
+    assert commands[0][4:9] == [
+        "msin.ntimes=12",
+        "steps=[avg]",
+        "avg.type=averager",
+        "avg.timestep=3",
+        "avg.freqstep=2",
+    ]
+    # The solves read the averaged copy without averaging it again
+    assert copied == {"msin": chunk_ms, "ntimes": 0}
+
+
+@pytest.mark.parametrize(
+    "steps, expected",
+    [
+        ("[avg,applycal,bdaavg,solve1,solve2,null]", "[applycal,bdaavg,solve1,solve2,null]"),
+        ("[solve1,null]", "[solve1,null]"),
+    ],
+)
+def test_wsclean_predict_solve_steps_leave_out_the_averaging_of_the_copy(steps, expected):
+    assert calibrate_prediction.wsclean_predict_solve_steps(steps) == expected
 
 
 @pytest.mark.parametrize(

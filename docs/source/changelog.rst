@@ -21,6 +21,13 @@ This release includes the following changes:
       solves. Earlier versions used only the fast-phase and slow-gain
       intervals, so DP3 stopped when a medium-phase solve had the shortest
       interval.
+    - With :term:`use_wsclean_predict`, the visibilities are now averaged
+      before the direction-dependent calibration solves as well (see
+      :term:`average_visibilities <average_visibilities (calibration)>`). The
+      data are averaged when they are copied for WSClean to predict into, so
+      the copies, the model columns, the WSClean prediction and the solves are
+      all smaller. Earlier versions did not average with this option, and
+      logged a warning.
     - The visibilities can now be averaged before the direction-dependent
       calibration solves, which speeds up calibration and reduces memory usage 
       (see :term:`average_visibilities <average_visibilities (calibration)>`).

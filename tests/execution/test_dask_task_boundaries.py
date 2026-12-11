@@ -855,6 +855,7 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     config = ExecutionConfig(task_runner="sync")
     payload = _calibrate_prediction_payload(representative_calibrate_payload())
     payload["wsclean_predict"] = True
+    payload["dp3_steps"] = "[avg,bdaavg,solve1,null]"
     second_chunk = deepcopy(payload["chunks"][0])
     second_chunk["msin"] = "/data/obs_2.ms"
     second_chunk["starttime"] = "59100.0"
@@ -927,6 +928,8 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     assert prepared_payload["predict_regions"] == "/work/calibrate_1/predict_field_facets_ds9.reg"
     assert prepared_payload["modeldatacolumn"] == "[patch1,patch2]"
     assert prepared_payload["data_colname"] == "DATA"
+    # The copies are already averaged, so the solves do not average them again
+    assert prepared_payload["dp3_steps"] == "[bdaavg,solve1,null]"
     assert [chunk["msin"] for chunk in prepared_payload["chunks"]] == [
         "/work/calibrate_1/predict_0.ms",
         "/work/calibrate_1/predict_1.ms",

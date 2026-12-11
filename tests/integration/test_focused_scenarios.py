@@ -50,6 +50,19 @@ def _disable_calibration_bda(parset_path):
         parset.write(fp)
 
 
+def _set_calibration_averaging(parset_path, average_visibilities):
+    """Turn the averaging before the calibration solves on or off.
+
+    The integration template only sets the imaging average_visibilities option,
+    which update_parset_path would change instead, so the calibration one is set
+    here.
+    """
+    parset = _read_parset(parset_path)
+    parset["calibration"]["average_visibilities"] = str(average_visibilities)
+    with Path(parset_path).open("w") as fp:
+        parset.write(fp)
+
+
 def _image_pipeline_inputs(working_dir, image_name):
     inputs_path = Path(working_dir) / "pipelines" / image_name / "pipeline_inputs.json"
     assert inputs_path.exists(), f"Expected image pipeline inputs at {inputs_path}"
@@ -149,6 +162,70 @@ def _option_value_from_token(command, name):
     ],
     indirect=True,
 )
+def test_rapthor_run_wsclean_predicts_into_averaged_chunk_copies(
+    generated_parset_path,
+    single_loop_strategy_path,
+    tmp_path,
+):
+    """With the default averaging before the calibration solves, the data are
+    averaged when they are copied, WSClean predicts the model into the averaged
+    copies, and the solves read them without averaging again."""
+    updated_parset_path = update_parset_path(
+        generated_parset_path,
+        {
+            "allow_internet_access": "False",
+            "strategy": str(single_loop_strategy_path),
+            "use_wsclean_predict": "True",
+            "reweight": "False",
+        },
+    )
+    _set_calibration_averaging(updated_parset_path, True)
+
+    output = run_rapthor(updated_parset_path)
+
+    assert "Operation calibrate_1 completed" in output
+    working_dir = Path(get_working_dir_from_parset(updated_parset_path))
+    copy_commands = find_command_records(
+        working_dir, operation="calibrate_1", executable="DP3", contains="msout.overwrite=True"
+    )
+    assert len(copy_commands) == 1
+    copy_command = copy_commands[0].command
+    assert "steps=[avg]" in copy_command
+    [freqstep] = _option_value_from_token(copy_command, "avg.freqstep")
+    assert int(freqstep) > 1
+    [chunk_ms] = _option_value_from_token(copy_command, "msout")
+    # WSClean predicts into the averaged copy
+    predict_commands = [
+        record
+        for record in find_command_records(
+            working_dir, operation="calibrate_1", executable="wsclean"
+        )
+        if "-predict" in record.command
+    ]
+    assert predict_commands
+    assert all(record.command[-1] == chunk_ms for record in predict_commands)
+    solve_commands = find_command_records(
+        working_dir, operation="calibrate_1", executable="DP3", contains="solve1.type=ddecal"
+    )
+    assert solve_commands
+    for record in solve_commands:
+        assert "avg" not in _option_value_from_token(record.command, "steps")
+        assert f"msin={chunk_ms}" in record.command
+    assert (working_dir / "solutions" / "calibrate_1" / "field-solutions.h5").is_file()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "generated_parset_path",
+    [
+        (
+            "tests/resources/integration_template.parset",
+            "tests/resources/integration_true_sky.txt",
+            "tests/resources/integration_apparent_sky.txt",
+        )
+    ],
+    indirect=True,
+)
 def test_rapthor_run_wsclean_predicts_multiple_frequency_bands(
     generated_parset_path,
     single_loop_strategy_path,
@@ -169,6 +246,8 @@ def test_rapthor_run_wsclean_predicts_multiple_frequency_bands(
             "reweight": "False",
         },
     )
+    # The calibration would otherwise average the 8 channels into one
+    _set_calibration_averaging(updated_parset_path, False)
 
     output = run_rapthor(updated_parset_path)
 

@@ -254,16 +254,11 @@ def _averaging_steps(
 ) -> tuple[int, int]:
     """Return the time and channel averaging steps of the data reaching the solves.
 
-    As in the Calibrate operation, only the DD solves average, and not with
-    WSClean prediction or screens. A preflight check runs before the steps are
-    known, so it assumes no averaging.
+    As in the Calibrate operation, only the DD solves average, and not for screens.
+    With WSClean prediction, the solves read data averaged when they were copied. A
+    preflight check runs before the steps are known, so it assumes no averaging.
     """
-    if (
-        strategy_step is not None
-        or mode != "dd"
-        or field.generate_screens
-        or field.use_wsclean_predict
-    ):
+    if strategy_step is not None or mode != "dd" or field.generate_screens:
         return 1, 1
     return (
         observation.parameters["calibration_timestep"],

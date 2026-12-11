@@ -181,6 +181,8 @@ class CopyChunkOptions:
     starttime: str
     ntimes: int
     msout: str
+    average_timestep: int = 1
+    average_freqstep: int = 1
 
 
 @dataclass(frozen=True)
@@ -289,18 +291,30 @@ def build_copy_chunk_command(options: CopyChunkOptions) -> list[str]:
     """Build the DP3 command that copies one calibration chunk to a new MS.
 
     The data column that is read becomes the DATA column of the new MS, and DP3
-    copies its record of the beam applied to the data with it.
+    copies its record of the beam applied to the data with it. The data are averaged
+    while they are copied, if requested, so that WSClean predicts the model at the
+    resolution of the data that the solves use.
     """
-    return [
+    command = [
         "DP3",
         f"msin={options.msin}",
         f"msin.datacolumn={options.data_colname}",
         f"msin.starttime={options.starttime}",
         f"msin.ntimes={options.ntimes}",
-        "steps=[]",
-        f"msout={options.msout}",
-        "msout.overwrite=True",
     ]
+    if options.average_timestep > 1 or options.average_freqstep > 1:
+        command.extend(
+            [
+                "steps=[avg]",
+                "avg.type=averager",
+                f"avg.timestep={options.average_timestep}",
+                f"avg.freqstep={options.average_freqstep}",
+            ]
+        )
+    else:
+        command.append("steps=[]")
+    command.extend([f"msout={options.msout}", "msout.overwrite=True"])
+    return command
 
 
 def build_wsclean_predict_command(options: WscleanPredictOptions) -> list[str]:

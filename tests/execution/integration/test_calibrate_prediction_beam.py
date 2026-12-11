@@ -135,6 +135,7 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
         geometry=None,
         sky_model=None,
         center=None,
+        averaging=(1, 1),
     ):
         cellsize, imsize = geometry or (CELLSIZE_DEG, [IMAGE_SIZE, IMAGE_SIZE])
         sky_model = sky_model or sky
@@ -142,7 +143,7 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
         region_widths = model_image_region_widths(imsize, cellsize)
         workdir = tmp_path / (
             f"{path}_{use_array_beam}_{applied_beam}_{cellsize * 3600:.4f}_"
-            f"{Path(sky_model['skymodel']).stem}_{center[1]}"
+            f"{Path(sky_model['skymodel']).stem}_{center[1]}_{averaging[0]}x{averaging[1]}"
         )
         workdir.mkdir()
         msin = _copy_test_ms(test_ms, workdir, applied_beam)
@@ -199,9 +200,14 @@ def predict_model(test_ms, test_ms_info, sky, tmp_path):
             "starttime": test_ms_info["starttime"],
             "ntimes": 0,
             "solve_slots": [_solve_slot(workdir)],
+            "average_timestep": averaging[0],
+            "average_freqstep": averaging[1],
         }
         config = ExecutionConfig(task_runner="sync")
         region_record = make_predict_region_file(payload)
+        if path != "wsclean" and averaging != (1, 1):
+            # Predict on the data averaged as the WSClean path copies them
+            chunk = copy_wsclean_predict_chunk(payload, chunk, 0, config)
 
         if path == "wsclean":
             facet_info = wsclean_predict_facet_info(region_record)
@@ -324,6 +330,45 @@ def test_wsclean_prediction_divides_by_the_applied_element_beam(
 
     assert _relative_difference(wsclean, reference) < TOLERANCE
     assert _relative_difference(predict_model("component", use_array_beam=False), reference) > 0.1
+
+
+def test_wsclean_prediction_into_an_averaged_copy_matches_the_component_prediction(
+    predict_model,
+):
+    """WSClean predicts into the copy averaged in time and frequency, in bands of its
+    averaged channels, as DP3 predicts the sky model on the same averaged data."""
+    averaging = (2, 2)
+    full_beam = predict_model("component", use_array_beam=False, averaging=averaging)
+
+    wsclean = predict_model("wsclean", averaging=averaging)
+
+    assert wsclean.shape == full_beam.shape
+    assert _relative_difference(wsclean, full_beam) < TOLERANCE
+
+
+def test_averaged_wsclean_copy_keeps_the_record_of_the_applied_beam(
+    test_ms, test_ms_info, tmp_path
+):
+    """WSClean divides the model by the beam that the copy records as applied."""
+    msin = _copy_test_ms(test_ms, tmp_path, "element")
+    payload = {"pipeline_working_dir": tmp_path.as_posix(), "data_colname": "DATA"}
+    chunk = {
+        "msin": msin,
+        "starttime": test_ms_info["starttime"],
+        "ntimes": 0,
+        "average_timestep": 2,
+        "average_freqstep": 2,
+    }
+
+    copied = copy_wsclean_predict_chunk(payload, chunk, 0, ExecutionConfig(task_runner="sync"))
+
+    with pt.table(msin, ack=False) as table:
+        applied_beam = table.getcolkeyword("DATA", "LOFAR_APPLIED_BEAM_MODE")
+        channels = table.getcol("DATA", nrow=1).shape[1]
+    with pt.table(copied["msin"], ack=False) as table:
+        assert table.getcolkeyword("DATA", "LOFAR_APPLIED_BEAM_MODE") == applied_beam
+        assert table.getcol("DATA", nrow=1).shape[1] == channels // 2
+    assert applied_beam == "Element"
 
 
 def test_wsclean_prediction_from_model_image_with_small_cells(predict_model):

@@ -275,8 +275,9 @@ task that runs an external command also writes its output to
        facet regions. With ``use_image_based_predict``, ``draw_model`` draws
        the model images that DP3 predicts from. With
        ``use_wsclean_predict``, ``read_predict_facets`` reads the facet names,
-       ``copy_chunk_N`` copies the data of each chunk, ``plan_model_bands``
-       splits the channels into frequency bands no wider than
+       ``copy_chunk_N`` copies the data of each chunk, averaged as the solves
+       need them, ``plan_model_bands`` splits the averaged channels into
+       frequency bands no wider than
        :term:`wsclean_predict_bw`, which can be as narrow as one channel,
        independently of the imaging, ``draw_model_M_band_B``
        draws the model image of each band once, and

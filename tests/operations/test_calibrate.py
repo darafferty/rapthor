@@ -1141,19 +1141,16 @@ class TestCalibrate:
 
         assert parse_dp3(calibrate.input_parms["dp3_steps"]) == ["solve1", "solve2", "null"]
 
-    def test_set_input_parameters_dd_does_not_average_wsclean_model_columns(
-        self, calibrate_field, caplog
-    ):
-        """DP3 cannot average the model data columns that WSClean predicts."""
+    def test_set_input_parameters_dd_averages_with_wsclean_prediction(self, calibrate_field):
+        """The execution averages the data when it copies them for WSClean."""
         self.set_averaging_steps(calibrate_field, [2, 2], [1, 1])
         calibrate_field.use_wsclean_predict = True
 
         calibrate = Calibrate("dd", field=calibrate_field, index=1)
-        with caplog.at_level("WARNING"):
-            calibrate.set_input_parameters()
+        calibrate.set_input_parameters()
 
-        assert "avg" not in parse_dp3(calibrate.input_parms["dp3_steps"])
-        assert "Visibilities are not averaged before calibration" in caplog.text
+        assert parse_dp3(calibrate.input_parms["dp3_steps"])[0] == "avg"
+        assert calibrate.input_parms["average_timestep"] == [2, 2]
 
     def test_set_input_parameters_dd_screens_do_not_average(self, calibrate_field):
         """IDGCal screen solves do not run the DP3 step chain."""
