@@ -44,6 +44,7 @@ from rapthor.execution.prefect_logging import publish_python_logs_to_prefect
 from rapthor.execution.run_names import operation_run_name, task_run_name, task_run_options
 from rapthor.execution.task_metrics import record_task_runtime
 from rapthor.execution.task_runner import run_flow_with_task_runner
+from rapthor.lib.calibration import calibration_solve_task_sizes
 
 
 def calibrate_flow(
@@ -170,7 +171,7 @@ def _solve_chunks(payload: CalibratePayload, config: ExecutionConfig) -> list[di
 def _run_solves(payload: CalibratePayload, config: ExecutionConfig) -> list[dict]:
     """Run the solves of the chunks and of the channel sets of split chunks.
 
-    The solves are run in tasks of solves_per_task solves each, which share the node
+    The solves are spread evenly over solve_tasks tasks, whose solves share the node
     of their task (see run_calibrate_chunks), and the tasks spread over idle workers.
     A task is named after its solves (see _solve_task_name). Returns the records of
     each solve, in order, once all of them have finished, as a failed set would
@@ -185,10 +186,11 @@ def _run_solves(payload: CalibratePayload, config: ExecutionConfig) -> list[dict
             )
         else:
             solves.append(((index + 1, None), chunk))
-    solves_per_task = int(payload.get("solves_per_task", 1))
-    groups = [
-        solves[start : start + solves_per_task] for start in range(0, len(solves), solves_per_task)
-    ]
+    tasks = min(len(solves), payload.get("solve_tasks") or len(solves))
+    groups, start = [], 0
+    for size in calibration_solve_task_sizes(len(solves), tasks):
+        groups.append(solves[start : start + size])
+        start += size
     futures = []
     for group in groups:
         numbers, chunks = zip(*group)

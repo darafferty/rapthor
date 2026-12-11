@@ -860,15 +860,15 @@ def test_calibrate_flow_submits_a_task_per_channel_set_and_a_merge(monkeypatch):
     ]
 
 
-def test_calibrate_flow_submits_the_solves_in_tasks_of_solves_per_task(monkeypatch):
-    """Three solves, two per task, are a task of two plain chunk payloads named after
-    their chunks, and a task of one named after its chunk."""
+def test_calibrate_flow_spreads_the_solves_over_the_solve_tasks(monkeypatch):
+    """Three solves spread over two tasks are a task of the first two plain chunk
+    payloads, named after their chunks, and a task of the third, named after it."""
     config = ExecutionConfig(task_runner="sync")
     payload = representative_calibrate_payload()
     payload["chunks"] = [
         deepcopy(payload["chunks"][0]) | {"msin": f"/data/chunk{index}.ms"} for index in range(3)
     ]
-    payload["solves_per_task"] = 2
+    payload["solve_tasks"] = 2
     calibrate_task, collect_task, *_ = _minimal_calibrate_task_graph(monkeypatch, payload)
     group_task = _CapturedTask(
         lambda index: [
