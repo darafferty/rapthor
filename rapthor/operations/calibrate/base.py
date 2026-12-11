@@ -779,8 +779,8 @@ class Calibrate(FlowOperation):
                 "only evenly spaced channels are thinned",
             )
             return
-        # All observations are split into the same number of sets, which fill only
-        # the solve slots that the time chunks leave idle
+        # All observations are split into the same number of sets, which fill the
+        # solve slots that the time chunks leave idle, or let the nodes hold the solves
         requested = field.max_calibration_channel_sets()
         if requested == 1:
             self.log.info(
@@ -790,7 +790,14 @@ class Calibrate(FlowOperation):
                 field.calibration_solve_slots(),
             )
             return
-        if requested < field.calibration_channel_sets:
+        if field.calibration_channel_sets_for_memory() > field.calibration_channel_sets_for_slots():
+            self.log.info(
+                "The direction-dependent solves are split into up to %s channel sets, so "
+                "that %s solves fit in the memory of a node at once",
+                requested,
+                self.parset["cluster_specific"]["calibration_solves_per_node"],
+            )
+        elif requested < field.calibration_channel_sets:
             self.log.info(
                 "The %s time chunks of this cycle leave room in the %s solve slots for "
                 "%s channel sets each",

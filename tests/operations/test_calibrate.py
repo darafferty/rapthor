@@ -199,6 +199,8 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
             self.max_calibration_channel_sets = mocker.MagicMock(
                 side_effect=lambda: self.calibration_channel_sets
             )
+            self.calibration_channel_sets_for_slots = mocker.MagicMock(return_value=8)
+            self.calibration_channel_sets_for_memory = mocker.MagicMock(return_value=1)
             self.get_source_distances = mocker.MagicMock(return_value=(["src"], [0.1]))
 
             # Remaining attributes accessed in set_input_parameters
@@ -1393,6 +1395,31 @@ class TestCalibrate:
         assert "Up to 2 calibration solves run at the same time on each node, with 2 threads" in (
             caplog.text
         )
+
+    def test_set_input_parameters_dd_logs_channel_sets_that_fit_the_memory(
+        self, calibrate_field, caplog, monkeypatch
+    ):
+        """Sets made so that the solves of a node fit in its memory are logged as such."""
+        obs_parameters = {"calibration_channel_sets": [2, 2]}
+        calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
+        calibrate_field.calibration_channel_sets = 4
+        calibrate_field.max_calibration_channel_sets.side_effect = lambda: 2
+        calibrate_field.calibration_channel_sets_for_slots.return_value = 1
+        calibrate_field.calibration_channel_sets_for_memory.return_value = 2
+        calibrate_field.parset["cluster_specific"]["calibration_solves_per_node"] = 4
+        monkeypatch.setattr(
+            "rapthor.operations.calibrate.base.concurrent_calibration_solves",
+            lambda field, mode, directions, solve_count: 4,
+        )
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=1)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        assert "split into up to 2 channel sets, so that 4 solves fit in the memory" in (
+            caplog.text
+        )
+        assert not [record for record in caplog.records if record.levelname == "WARNING"]
 
     def test_set_input_parameters_dd_logs_that_a_thinned_cycle_is_not_split(
         self, calibrate_field, caplog

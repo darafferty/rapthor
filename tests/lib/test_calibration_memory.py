@@ -369,3 +369,39 @@ def test_concurrent_calibration_solves_run_one_at_a_time_without_a_memory_estima
     with caplog.at_level(logging.WARNING, logger="rapthor"):
         assert calibration_memory.concurrent_calibration_solves(field, "dd", 4, 24) == 1
     assert "could not be estimated: no stations" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "solves_per_node, memory_limit_gb, expected_sets",
+    [
+        pytest.param(1, 700, 1, id="one-fits"),
+        pytest.param(2, 700, 2, id="two-fit-as-halves"),
+        pytest.param(4, 700, 3, id="four-fit-as-thirds"),
+        # A single solve of all channels does not fit, so even it is split
+        pytest.param(1, 300, 2, id="one-does-not-fit"),
+    ],
+)
+def test_channel_sets_to_fit_memory_split_the_solves_of_a_node_to_fit(
+    monkeypatch, solves_per_node, memory_limit_gb, expected_sets
+):
+    """A solve of all 8 channels needs 400 GB. The sets of an earlier cycle (4) do not
+    change the estimate of a solve of all channels."""
+    monkeypatch.setattr(
+        calibration_memory,
+        "estimate_dp3_peak_memory",
+        lambda channels, **_: SimpleNamespace(peak_memory_gb=50.0 * channels),
+    )
+    field = _field(
+        observations=[_observation(channels=8, parameters=_resolved_parameters(2, channel_sets=4))],
+        calibration_strategy={"dd": ["fast_phase"]},
+        memory_limit_gb=memory_limit_gb,
+    )
+    field.parset["cluster_specific"]["calibration_solves_per_node"] = solves_per_node
+
+    assert calibration_memory.channel_sets_to_fit_memory(field, 4) == expected_sets
+
+
+def test_channel_sets_to_fit_memory_do_not_split_without_an_estimate(monkeypatch):
+    field = _concurrency_field(monkeypatch, solves_per_node=4, max_nodes=3, memory_limit_gb=10)
+
+    assert calibration_memory.channel_sets_to_fit_memory(field, None) == 1
