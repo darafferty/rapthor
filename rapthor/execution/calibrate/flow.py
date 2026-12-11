@@ -171,7 +171,7 @@ def _run_solves(payload: CalibratePayload, config: ExecutionConfig) -> list[dict
 
     The solves are run in tasks of solves_per_task solves each, which share the node
     of their task (see run_calibrate_chunks), and the tasks spread over idle workers.
-    A task of one solve is named after its chunk (and set). Returns the records of
+    A task is named after its solves (see _solve_task_name). Returns the records of
     each solve, in order, once all of them have finished, as a failed set would
     otherwise leave its merge pending, which hides the error of the set.
     """
@@ -179,31 +179,67 @@ def _run_solves(payload: CalibratePayload, config: ExecutionConfig) -> list[dict
     for index, chunk in enumerate(payload["chunks"]):
         if "channel_sets" in chunk:
             solves.extend(
-                (task_run_name("solve_chunk", index + 1, "set", set_index + 1), set_chunk)
+                ((index + 1, set_index + 1), set_chunk)
                 for set_index, set_chunk in enumerate(chunk["channel_sets"])
             )
         else:
-            solves.append((task_run_name("solve_chunk", index + 1), chunk))
+            solves.append(((index + 1, None), chunk))
     solves_per_task = int(payload.get("solves_per_task", 1))
     groups = [
         solves[start : start + solves_per_task] for start in range(0, len(solves), solves_per_task)
     ]
     futures = []
-    for number, group in enumerate(groups, start=1):
-        names, chunks = zip(*group)
+    for group in groups:
+        numbers, chunks = zip(*group)
+        options = task_run_options(_solve_task_name(numbers), tags=["dp3"])
         if len(group) == 1:
-            task = calibrate_chunk_task.with_options(**task_run_options(names[0], tags=["dp3"]))
+            task = calibrate_chunk_task.with_options(**options)
             futures.append(task.submit(payload, chunks[0], execution_config=config))
         else:
-            task = calibrate_chunks_task.with_options(
-                **task_run_options("solve_group", number, tags=["dp3"])
-            )
-            futures.append(task.submit(payload, list(chunks), list(names), execution_config=config))
+            # Each solve logs its output under its own label within the task
+            labels = [task_run_name(*_solve_label(*solve_numbers)) for solve_numbers in numbers]
+            task = calibrate_chunks_task.with_options(**options)
+            futures.append(task.submit(payload, list(chunks), labels, execution_config=config))
     records = []
     for group, future in zip(groups, futures):
         result = future.result()
         records.extend(result if len(group) > 1 else [result])
     return records
+
+
+def _solve_label(chunk_number: int, set_number: Optional[int]) -> tuple:
+    """Return the parts of the label of one solve, such as chunk_1 or chunk_1_set_2."""
+    return (
+        ("chunk", chunk_number)
+        if set_number is None
+        else ("chunk", chunk_number, "set", set_number)
+    )
+
+
+def _solve_task_name(numbers: list[tuple[int, Optional[int]]]) -> str:
+    """
+    Return the name of a task of solves, given the chunk and set numbers of its solves.
+
+    A task of one solve is named after it, such as solve_chunk_1 or solve_chunk_1_set_2.
+    A task of consecutive whole chunks is named like solve_chunks_1-3, and one of
+    consecutive sets of a chunk like solve_chunk_1_sets_1-3, joined when it holds several
+    such runs, as in solve_chunk_1_set_4_chunk_2_sets_1-2.
+    """
+    runs = []
+    for chunk_number, set_number in numbers:
+        key = None if set_number is None else chunk_number
+        if runs and runs[-1][0] == key:
+            runs[-1][1].append(set_number or chunk_number)
+        else:
+            runs.append((key, [set_number or chunk_number]))
+    parts = []
+    for chunk_number, run in runs:
+        span = str(run[0]) if len(run) == 1 else f"{run[0]}-{run[-1]}"
+        if chunk_number is None:
+            parts.extend(("chunk" if len(run) == 1 else "chunks", span))
+        else:
+            parts.extend(("chunk", chunk_number, "set" if len(run) == 1 else "sets", span))
+    return task_run_name("solve", *parts)
 
 
 def _cleanup_calibrate_intermediates(original_payload, payload, result) -> None:
