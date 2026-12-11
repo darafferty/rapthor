@@ -1144,6 +1144,18 @@ def test_chunking_full_data(
     assert samples_in_chunks(sample_times, field.observations) == expected_chunks
 
 
+def test_chunking_full_data_fills_the_solve_slots_of_the_nodes(field, make_chunking_observation):
+    """A node that runs several calibration solves at once takes as many chunks."""
+    obs, sample_times = make_chunking_observation(6)
+    field.full_observations = [obs]
+    field.parset["cluster_specific"]["max_nodes"] = 1
+    field.parset["cluster_specific"]["calibration_solves_per_node"] = 3
+
+    chunk_observations(field, steps=[], data_fraction=1.0)
+
+    assert samples_in_chunks(sample_times, field.observations) == [[0, 10], [20, 30], [40, 50]]
+
+
 def test_chunking_full_data_limits_each_observation_to_node_count(field, make_chunking_observation):
     """Both short and long observations split into two chunks for two nodes."""
     short_obs, short_times = make_chunking_observation(6, ms_filename="short.ms")
