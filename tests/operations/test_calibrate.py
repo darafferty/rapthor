@@ -177,6 +177,7 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
 
             # Needed for arithmetic in set_input_parameters
             self.ntimechunks = 2
+            self.num_patches = 2
             self.calibration_skymodel_file = str(single_source_sky_model["path"])
             self.ra = 42.0
             self.dec = -42.0
@@ -1374,6 +1375,36 @@ class TestCalibrate:
         messages = [record.message for record in caplog.records]
         for expected_message in expected_messages:
             assert any(expected_message in message for message in messages), expected_message
+
+    @pytest.mark.parametrize(
+        "mode, obs_parameters, expected_solve_count",
+        [
+            # The two chunks are split into two channel sets each
+            pytest.param("dd", {"calibration_channel_sets": [2, 2]}, 4, id="dd-sets"),
+            pytest.param("di", {}, 2, id="di-chunks"),
+        ],
+    )
+    def test_set_input_parameters_passes_the_solves_per_task(
+        self, calibrate_field, caplog, monkeypatch, mode, obs_parameters, expected_solve_count
+    ):
+        """Each task runs the solves that share a node, which share its threads."""
+        calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
+        calibrate_field.calibration_channel_sets = 2 if obs_parameters else 1
+        counted = []
+        monkeypatch.setattr(
+            "rapthor.operations.calibrate.base.concurrent_calibration_solves",
+            lambda field, solve_mode, directions, solve_count: counted.append(solve_count) or 2,
+        )
+
+        calibrate = Calibrate(mode, field=calibrate_field, index=1)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        assert counted == [expected_solve_count]
+        assert calibrate.input_parms["solves_per_task"] == 2
+        assert "Up to 2 calibration solves run at the same time on each node, with 2 threads" in (
+            caplog.text
+        )
 
     def test_set_input_parameters_dd_logs_that_a_thinned_cycle_is_not_split(
         self, calibrate_field, caplog

@@ -362,6 +362,7 @@ class CalibrateFieldStub:
                 "debug_workflow": False,
                 "keep_temporary_files": False,
                 "max_nodes": 1,
+                "calibration_solves_per_node": 1,
                 "batch_system": "single_machine",
                 "cpus_per_task": 1,
                 "mem_per_node_gb": 0,
@@ -376,6 +377,7 @@ class CalibrateFieldStub:
         }
         self.observations = [CalibrateObservationStub(), CalibrateObservationStub()]
         self.ntimechunks = 2
+        self.num_patches = 2
         self.use_array_beam = True
         self.calibration_diagnostics = []
         self.calibration_skymodel_file = str(tmp_path / "calibration.skymodel")
