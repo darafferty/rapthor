@@ -67,7 +67,8 @@ This release includes the following changes:
       (default 1, no split). Each set is solved as a separate task, which uses
       less memory and runs on a node that the time chunks leave idle, and the
       solutions of the sets are then merged. A cycle is split only as far as
-      its time chunks leave nodes idle. It needs the same DP3 as
+      its time chunks leave nodes idle, or as its solves need to fit in the
+      memory of a node. It needs the same DP3 as
       :term:`selfcal_channel_step`.
     - Several calibration solves can now run at the same time on each node,
       sharing its threads, set by the experimental parset option

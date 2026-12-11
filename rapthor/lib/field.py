@@ -24,6 +24,7 @@ from shapely.geometry import MultiPolygon, Point, Polygon
 
 from rapthor.lib import miscellaneous as misc
 from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA, calibration_channel_reduction
+from rapthor.lib.calibration_memory import channel_sets_to_fit_memory
 from rapthor.lib.observation import Observation, common_channel_step
 from rapthor.lib.sector import Sector
 from rapthor.lib.strategy import default_calibration_strategy
@@ -551,17 +552,36 @@ class Field(object):
         """
         Returns the largest number of channel sets worth splitting each time chunk into
 
-        A split gains time only where the time chunks leave solve slots idle, and the
-        sets of a chunk take one slot each, so a chunk is split into no more sets than
-        the slots per chunk (rounded down), and at most calibration_channel_sets.
+        A chunk is split to fill the solve slots that the time chunks leave idle (see
+        calibration_channel_sets_for_slots), but into at most calibration_channel_sets.
+        When more sets are allowed, it is split into enough of them that each node can
+        hold the solves that it runs at once, as each of S sets needs about 1/S of the
+        memory of a solve of all channels.
 
         Returns
         -------
         channel_sets : int
             The largest number of channel sets
         """
-        slots_per_chunk = self.calibration_solve_slots() // len(self.observations)
-        return max(1, min(self.calibration_channel_sets, slots_per_chunk))
+        for_slots = self.calibration_channel_sets_for_slots()
+        if self.calibration_channel_sets <= max(1, for_slots):
+            return self.calibration_channel_sets
+        for_memory = channel_sets_to_fit_memory(self, getattr(self, "num_patches", None))
+        return max(1, min(self.calibration_channel_sets, max(for_slots, for_memory)))
+
+    def calibration_channel_sets_for_slots(self):
+        """
+        Returns the number of channel sets that fill the solve slots of each time chunk
+
+        The sets of a chunk take one slot each, so a split gains time only where the
+        time chunks leave slots idle: into the slots per chunk, rounded down.
+
+        Returns
+        -------
+        channel_sets : int
+            The number of channel sets
+        """
+        return self.calibration_solve_slots() // len(self.observations)
 
     def get_obs_parameters(self, parameter):
         """
