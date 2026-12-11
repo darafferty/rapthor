@@ -129,6 +129,15 @@ This release includes the following changes:
       earlier solves had already found.
       The same applied to the direction-independent ``["fast_phase",
       "medium_phase", "slow_gains"]`` strategy, which is fixed as well.
+    - With :term:`use_wsclean_predict`, WSClean now predicts the model only for
+      the time range of each calibration chunk, which DP3 copies from the input
+      data. Earlier versions copied the whole Measurement Set for every chunk
+      and predicted all of it. The model image of each frequency band is drawn
+      once, instead of once for every chunk, and WSClean predicts the model of
+      each calibration patch for all bands in one run, reusing the data that it
+      reordered for the first patch. WSClean also now divides the model by the beam
+      applied to the data in :term:`data_colname`, instead of the one applied to
+      the ``DATA`` column.
 
 
 Version 3.0 (unreleased)

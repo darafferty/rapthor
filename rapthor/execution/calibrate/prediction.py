@@ -3,7 +3,6 @@
 import math
 import os
 import shutil
-import stat
 from pathlib import Path
 from typing import Mapping
 
@@ -11,25 +10,29 @@ import numpy as np
 
 from rapthor.execution.calibrate.collection import adjust_h5parm_sources
 from rapthor.execution.calibrate.commands import (
+    CopyChunkOptions,
     DrawModelOptions,
     WscleanPredictOptions,
+    build_copy_chunk_command,
     build_draw_model_command,
     build_wsclean_predict_command,
 )
 from rapthor.execution.calibrate.payloads import CalibrateImagePredictPayload, CalibratePayload
 from rapthor.execution.config import ExecutionConfig
-from rapthor.execution.outputs import require_file
+from rapthor.execution.outputs import require_directory, require_file
 from rapthor.execution.regions import make_ds9_region_from_skymodel
 from rapthor.execution.scratch import task_temporary_directory, temporary_environment
 from rapthor.execution.shell import run_external_command
 from rapthor.lib.records import file_record
 
-WSCLEAN_PREDICT_MAX_BANDWIDTH_HZ = 2.0e6
 WSCLEAN_MODEL_STORAGE_MANAGER = "default"
-WSCLEAN_PREDICT_MODEL_ROOT = "wsclean_predict_chunk_{chunk}_band_{band}"
+WSCLEAN_PREDICT_MODEL_ROOT = "wsclean_predict_model_{model}"
+WSCLEAN_PREDICT_CHUNK_MS = "wsclean_predict_chunk_{chunk}.ms"
+# Holds the reordered data when there is no local scratch directory
+WSCLEAN_PREDICT_CHUNK_TEMP_DIR = "wsclean_predict_chunk_{chunk}_tmp"
 
 
-def prediction_intermediate_paths(original_payload: Mapping, payload: Mapping) -> list:
+def prediction_intermediate_paths(payload: Mapping) -> list:
     """List the prediction products owned by this calibration workflow."""
     image_predict = payload.get("image_predict")
     if not image_predict or not (
@@ -41,11 +44,11 @@ def prediction_intermediate_paths(original_payload: Mapping, payload: Mapping) -
         paths.extend(payload["predict_images"])
     if payload.get("wsclean_predict"):
         root = Path(payload["pipeline_working_dir"])
-        for index, chunk in enumerate(payload["chunks"]):
-            if chunk["msin"] != original_payload["chunks"][index]["msin"]:
-                paths.append(chunk["msin"])
-            pattern = WSCLEAN_PREDICT_MODEL_ROOT.format(chunk=index + 1, band="*")
-            paths.extend(root.glob(f"{pattern}-*.fits"))
+        # The chunk copies, also those left by an earlier failed run with more chunks.
+        # The flow keeps the input MS, even if its name matches
+        paths.extend(root.glob(WSCLEAN_PREDICT_CHUNK_MS.format(chunk="*")))
+        pattern = WSCLEAN_PREDICT_MODEL_ROOT.format(model="*")
+        paths.extend(root.glob(f"{pattern}.fits"))
     return paths
 
 
@@ -77,27 +80,152 @@ def wsclean_predict_facet_info(region_record: Mapping[str, object]) -> dict:
     }
 
 
+def plan_wsclean_predict_models(payload: CalibratePayload) -> list[dict]:
+    """Plan the WSClean model images, once for each set of channels of the chunks.
+
+    Each model is drawn in narrow bands that all chunks with its channels share.
+    """
+    image_predict = _image_predict_payload(payload)
+    max_bandwidth_hz = float(image_predict["max_predict_bandwidth_hz"])
+    models = {}
+    for index, chunk in enumerate(payload["chunks"]):
+        # WSClean's -channels-out splits the channels in order of frequency, whatever
+        # their order in the MS
+        frequencies = tuple(sorted(_measurement_set_channel_frequencies(str(chunk["msin"]))))
+        if frequencies not in models:
+            name = WSCLEAN_PREDICT_MODEL_ROOT.format(model=len(models) + 1)
+            models[frequencies] = {
+                "name": os.path.join(str(payload["pipeline_working_dir"]), name),
+                "bands": _frequency_bands(
+                    list(frequencies),
+                    list(image_predict["model_image_frequency_bandwidth"]),
+                    max_bandwidth_hz=max_bandwidth_hz,
+                ),
+                "chunks": [],
+            }
+        models[frequencies]["chunks"].append(index)
+    return list(models.values())
+
+
+def draw_wsclean_predict_model(
+    payload: CalibratePayload,
+    model: Mapping[str, object],
+    band_index: int,
+    execution_config: ExecutionConfig,
+    shell_operation_cls=None,
+) -> dict:
+    """Draw the model image of one band of a planned WSClean model."""
+    image_predict = _image_predict_payload(payload)
+    bands = list(model["bands"])
+    model_root = _band_model_name(str(model["name"]), band_index, len(bands))
+    command = build_draw_model_command(
+        _wsclean_draw_model_options(
+            payload,
+            image_predict,
+            model_root=model_root,
+            frequency_bandwidth=list(bands[band_index]["frequency_bandwidth"]),
+        )
+    )
+    run_external_command(
+        command,
+        str(payload["pipeline_working_dir"]),
+        execution_config,
+        shell_operation_cls=shell_operation_cls,
+    )
+    return _ensure_wsclean_model_fits(model_root)
+
+
+def copy_wsclean_predict_chunk(
+    payload: CalibratePayload,
+    chunk: Mapping[str, object],
+    chunk_index: int,
+    execution_config: ExecutionConfig,
+    shell_operation_cls=None,
+) -> dict:
+    """Copy the data of one calibration chunk to a new MS for WSClean to predict into.
+
+    WSClean predicts every row of a Measurement Set, and several chunks can share
+    one, so it is given only the rows of the chunk. The returned chunk reads the
+    whole new MS, whose DATA column holds the data that the solves use.
+    """
+    pipeline_dir = str(payload["pipeline_working_dir"])
+    msout = os.path.join(pipeline_dir, WSCLEAN_PREDICT_CHUNK_MS.format(chunk=chunk_index + 1))
+    command = build_copy_chunk_command(
+        CopyChunkOptions(
+            msin=str(chunk["msin"]),
+            data_colname=str(payload["data_colname"]),
+            starttime=str(chunk["starttime"]),
+            ntimes=int(chunk["ntimes"]),
+            msout=msout,
+        )
+    )
+    run_external_command(
+        command,
+        pipeline_dir,
+        execution_config,
+        shell_operation_cls=shell_operation_cls,
+    )
+    require_directory(msout, "WSClean prediction chunk MS")
+    copied_chunk = {key: value for key, value in chunk.items() if key != "starttime"}
+    copied_chunk.update({"msin": msout, "ntimes": 0})
+    return copied_chunk
+
+
 def prepare_wsclean_predict_chunk(
     payload: CalibratePayload,
     chunk: Mapping[str, object],
     chunk_index: int,
     facet_info: Mapping[str, object],
+    model: Mapping[str, object],
     execution_config: ExecutionConfig,
     shell_operation_cls=None,
 ) -> dict:
-    """Prepare one copied Measurement Set with WSClean model columns."""
-    copied_msin = _run_wsclean_predict_for_chunk(
-        payload,
-        _image_predict_payload(payload),
-        chunk,
-        chunk_index,
-        [str(name) for name in facet_info["patch_names"]],
-        execution_config,
-        shell_operation_cls=shell_operation_cls,
+    """Predict the WSClean model column of each facet into the copied MS of one chunk.
+
+    The model images of all bands of ``model`` must have been drawn. Each facet is
+    predicted over the whole band. The first prediction reorders the data and the
+    others reuse them, so the reordered data stay in one temporary directory on the
+    worker.
+    """
+    image_predict = _image_predict_payload(payload)
+    patch_names = [str(name) for name in facet_info["patch_names"]]
+    pipeline_dir = str(payload["pipeline_working_dir"])
+    time_frequency_smearing = bool(
+        payload.get("correctfreqsmearing") or payload.get("correcttimesmearing")
     )
-    prepared_chunk = dict(chunk)
-    prepared_chunk["msin"] = copied_msin
-    return prepared_chunk
+    with task_temporary_directory(
+        execution_config,
+        name=f"wsclean-predict-{chunk_index + 1}",
+        fallback_path=os.path.join(
+            pipeline_dir, WSCLEAN_PREDICT_CHUNK_TEMP_DIR.format(chunk=chunk_index + 1)
+        ),
+    ) as temp_dir:
+        for facet_index, patch_name in enumerate(patch_names):
+            predict_command = build_wsclean_predict_command(
+                WscleanPredictOptions(
+                    msin=str(chunk["msin"]),
+                    region_file=str(image_predict["facet_region_path"]),
+                    model_column=patch_name,
+                    facet=patch_name,
+                    model_root=str(model["name"]),
+                    channels_out=len(model["bands"]),
+                    model_storage_manager=WSCLEAN_MODEL_STORAGE_MANAGER,
+                    num_threads=int(payload["max_threads"]),
+                    beam_interval_s=float(image_predict["predict_beam_interval_s"]),
+                    apply_time_frequency_smearing=time_frequency_smearing,
+                    temp_dir=temp_dir,
+                    reuse_reordered=facet_index > 0,
+                    save_reordered=facet_index < len(patch_names) - 1,
+                )
+            )
+            run_external_command(
+                predict_command,
+                pipeline_dir,
+                execution_config,
+                shell_operation_cls=shell_operation_cls,
+                environment=temporary_environment(temp_dir),
+            )
+    return dict(chunk)
 
 
 def adjust_prediction_normalization_h5parm(payload: CalibratePayload) -> str:
@@ -182,83 +310,9 @@ def _run_draw_model(
     return [require_file(path, "Calibration model image") for path in image_predict["model_images"]]
 
 
-def _run_wsclean_predict_for_chunk(
-    payload: CalibratePayload,
-    image_predict: CalibrateImagePredictPayload,
-    chunk: Mapping[str, object],
-    chunk_index: int,
-    patch_names: list[str],
-    execution_config: ExecutionConfig,
-    shell_operation_cls=None,
-) -> str:
-    """Draw narrow-band WSClean models and predict facets into a copied MS."""
-    pipeline_dir = str(payload["pipeline_working_dir"])
-    copied_msin = _copy_measurement_set_for_wsclean_predict(
-        str(chunk["msin"]),
-        pipeline_dir,
-        chunk_index,
-    )
-    frequency_chunks = _frequency_chunks_for_ms(
-        copied_msin,
-        list(image_predict["model_image_frequency_bandwidth"]),
-        max_bandwidth_hz=float(
-            image_predict.get("max_predict_bandwidth_hz", WSCLEAN_PREDICT_MAX_BANDWIDTH_HZ)
-        ),
-    )
-    time_frequency_smearing = bool(
-        payload.get("correctfreqsmearing") or payload.get("correcttimesmearing")
-    )
-
-    for frequency_index, frequency_chunk in enumerate(frequency_chunks):
-        model_root = os.path.join(
-            pipeline_dir,
-            WSCLEAN_PREDICT_MODEL_ROOT.format(chunk=chunk_index + 1, band=frequency_index + 1),
-        )
-        draw_command = build_draw_model_command(
-            _wsclean_draw_model_options(
-                payload,
-                image_predict,
-                model_root=model_root,
-                frequency_bandwidth=list(frequency_chunk["frequency_bandwidth"]),
-            )
-        )
-        run_external_command(
-            draw_command,
-            pipeline_dir,
-            execution_config,
-            shell_operation_cls=shell_operation_cls,
-        )
-        _ensure_wsclean_model_fits(model_root)
-
-        for patch_name in patch_names:
-            with task_temporary_directory(
-                execution_config,
-                name=f"wsclean-predict-{chunk_index + 1}-{frequency_index + 1}-{patch_name}",
-            ) as temp_dir:
-                predict_command = build_wsclean_predict_command(
-                    WscleanPredictOptions(
-                        msin=copied_msin,
-                        region_file=str(image_predict["facet_region_path"]),
-                        model_column=str(patch_name),
-                        facet=str(patch_name),
-                        model_root=model_root,
-                        channel_range=frequency_chunk["channel_range"],
-                        model_storage_manager=WSCLEAN_MODEL_STORAGE_MANAGER,
-                        num_threads=int(payload["max_threads"]),
-                        beam_interval_s=float(image_predict["predict_beam_interval_s"]),
-                        apply_time_frequency_smearing=time_frequency_smearing,
-                        temp_dir=temp_dir,
-                    )
-                )
-                run_external_command(
-                    predict_command,
-                    pipeline_dir,
-                    execution_config,
-                    shell_operation_cls=shell_operation_cls,
-                    environment=temporary_environment(temp_dir) if temp_dir is not None else None,
-                )
-
-    return copied_msin
+def _band_model_name(model_name: str, band_index: int, band_count: int) -> str:
+    """Return the name of a band's model image, as WSClean's -channels-out reads it."""
+    return model_name if band_count == 1 else f"{model_name}-{band_index:04d}"
 
 
 def _image_predict_payload(payload: CalibratePayload) -> CalibrateImagePredictPayload:
@@ -320,20 +374,6 @@ def _patch_list_token(patch_names: list[str]) -> str:
     return "[" + ",".join(str(name) for name in patch_names) + "]"
 
 
-def _copy_measurement_set_for_wsclean_predict(msin: str, pipeline_dir: str, index: int) -> str:
-    """Copy a source Measurement Set before WSClean adds model columns."""
-    source = Path(msin)
-    if not source.is_dir():
-        raise FileNotFoundError(f"WSClean predict input MS was not found: {source}")
-
-    destination = Path(pipeline_dir) / f"{source.stem}_wsclean_predict_{index + 1}.ms"
-    if destination.exists():
-        shutil.rmtree(destination)
-    shutil.copytree(source, destination)
-    _make_tree_writable(destination)
-    return str(destination)
-
-
 def _measurement_set_channel_frequencies(msin: str) -> list[float]:
     """Read channel centre frequencies from a Measurement Set."""
     import casacore.tables as pt
@@ -345,22 +385,17 @@ def _measurement_set_channel_frequencies(msin: str) -> list[float]:
     return [float(value) for value in frequencies[0]]
 
 
-def _frequency_chunks_for_ms(
-    msin: str,
+def _frequency_bands(
+    frequencies: list[float],
     fallback_frequency_bandwidth: list[object],
     *,
-    max_bandwidth_hz: float = WSCLEAN_PREDICT_MAX_BANDWIDTH_HZ,
+    max_bandwidth_hz: float,
 ) -> list[dict[str, object]]:
-    """Split MS channels into narrow WSClean model-image frequency chunks."""
-    frequencies = _measurement_set_channel_frequencies(msin)
-    if not frequencies:
-        raise ValueError(f"No channel frequencies were found in {msin}")
-
+    """Split channels into narrow WSClean model-image frequency bands."""
     if len(frequencies) == 1:
         return [
             {
                 "frequency_bandwidth": [frequencies[0], float(fallback_frequency_bandwidth[1])],
-                "channel_range": (0, 1),
             }
         ]
 
@@ -370,27 +405,34 @@ def _frequency_chunks_for_ms(
     ]
     channel_width = max(min(channel_widths), 1.0)
     total_bandwidth = abs(max(frequencies) - min(frequencies)) + channel_width
-    chunk_count = max(1, math.ceil(total_bandwidth / max_bandwidth_hz))
-    channels_per_chunk = math.ceil(len(frequencies) / chunk_count)
+    band_count = min(len(frequencies), max(1, math.ceil(total_bandwidth / max_bandwidth_hz)))
 
-    chunks = []
-    for start_channel in range(0, len(frequencies), channels_per_chunk):
-        end_channel = min(start_channel + channels_per_chunk, len(frequencies))
-        chunk_frequencies = frequencies[start_channel:end_channel]
-        bandwidth = abs(max(chunk_frequencies) - min(chunk_frequencies)) + channel_width
-        chunks.append(
+    bands = []
+    for start_channel, end_channel in _wsclean_channel_ranges(len(frequencies), band_count):
+        band_frequencies = frequencies[start_channel:end_channel]
+        bandwidth = abs(max(band_frequencies) - min(band_frequencies)) + channel_width
+        bands.append(
             {
                 "frequency_bandwidth": [
-                    sum(chunk_frequencies) / len(chunk_frequencies),
+                    sum(band_frequencies) / len(band_frequencies),
                     bandwidth,
                 ],
-                "channel_range": (start_channel, end_channel),
             }
         )
-    return chunks
+    return bands
 
 
-def _ensure_wsclean_model_fits(model_root: str) -> None:
+def _wsclean_channel_ranges(channel_count: int, band_count: int) -> list[tuple[int, int]]:
+    """Return the end-exclusive channel ranges of WSClean's ``-channels-out`` bands.
+
+    WSClean starts band ``k`` of ``N`` at channel ``floor(k * n / N)`` for ``n``
+    channels, so a model drawn for each of these ranges matches its band.
+    """
+    edges = [band * channel_count // band_count for band in range(band_count + 1)]
+    return list(zip(edges, edges[1:]))
+
+
+def _ensure_wsclean_model_fits(model_root: str) -> dict:
     """Expose WSClean's drawn term-0 model using the filename predict expects.
 
     With -apply-facet-beam, WSClean predicts from the true-sky model
@@ -408,13 +450,4 @@ def _ensure_wsclean_model_fits(model_root: str) -> None:
         predict_model.symlink_to(term_model.name)
     except OSError:
         shutil.copyfile(term_model, predict_model)
-    require_file(str(predict_model), "WSClean predict model image link")
-
-
-def _make_tree_writable(path: Path) -> None:
-    """Ensure a copied Measurement Set can accept new model-data columns."""
-    for item in [path, *path.rglob("*")]:
-        try:
-            item.chmod(item.stat().st_mode | stat.S_IWUSR)
-        except OSError:
-            pass
+    return require_file(str(predict_model), "WSClean predict model image link")

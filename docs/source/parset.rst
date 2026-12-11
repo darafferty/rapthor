@@ -248,11 +248,16 @@ The available options are described below under their respective sections.
         ``use_image_based_predict``. Direction-independent solutions are still applied
         to the data before the solves, as is the flux-scale normalization.
 
+        WSClean predicts into an uncompressed copy of the data of each calibration
+        time chunk, which is kept in :term:`dir_working` and removed when the
+        calibration has finished. Each copy also holds one model column per
+        calibration patch, each as large as the data.
+
     wsclean_predict_bw
         Bandwidth in Hz for each model image drawn during WSClean-based prediction
         (default = ``2e6``). Wide-band data are split into channel groups no wider
-        than this value before model images are drawn and predicted into temporary
-        model-data columns.
+        than this value, and a model image is drawn for each group. WSClean predicts
+        the model of each calibration patch for all groups at once.
 
     wsclean_predict_beam_interval
         Time interval in seconds at which WSClean updates the beam that it applies to
@@ -260,8 +265,7 @@ The available options are described below under their respective sections.
         than 0; an interval no longer than the integration time of the data updates the
         beam at every time sample. WSClean always applies the full beam in the direction of
         each calibration patch, divided by the beam already applied to the data, whatever
-        the setting of :term:`use_array_beam`. It reads the applied beam from the
-        ``DATA`` column, also when :term:`data_colname` names another column.
+        the setting of :term:`use_array_beam`.
 
     llssolver
         The linear least-squares solver to use (one of ``qr``, ``svd``, or ``lsmr``;
@@ -1113,6 +1117,11 @@ for how these options are used.
         If this parameter is not set, WSClean writes its temporary files to
         :term:`dir_working`, and the other commands use the default temporary
         directory of the node.
+
+        With :term:`use_wsclean_predict`, WSClean keeps the reordered data of a
+        calibration time chunk here while it predicts the model of each
+        calibration patch, which needs space for about one copy of the data of
+        the chunk.
 
         When Rapthor is run on a single machine, the Dask workers that it
         starts also use this directory for their own temporary data. If you

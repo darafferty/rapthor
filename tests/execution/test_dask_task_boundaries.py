@@ -871,14 +871,28 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     facet_task = _CapturedTask(
         lambda index: {"patch_names": ["patch1", "patch2"], "modeldatacolumn": "[patch1,patch2]"}
     )
-    wsclean_task = _CapturedTask(
-        lambda index: payload["chunks"][index] | {"msin": f"/work/calibrate_1/predict_{index}.ms"}
+    copy_task = _CapturedTask(
+        lambda index: (
+            payload["chunks"][index]
+            | {"msin": f"/work/calibrate_1/predict_{index}.ms", "ntimes": 0}
+        )
     )
+    # The chunks have different channels, so each has its own model
+    models = [
+        {"name": "/work/calibrate_1/model_1", "bands": [{}, {}], "chunks": [0]},
+        {"name": "/work/calibrate_1/model_2", "bands": [{}], "chunks": [1]},
+    ]
+    plan_task = _CapturedTask(lambda index: models)
+    model_draw_task = _CapturedTask(lambda index: file_record(f"/work/model_{index}.fits"))
+    wsclean_task = _CapturedTask(lambda index: copy_task.futures[index].result())
     normalization_task = _CapturedTask(lambda index: "/work/calibrate_1/normalize.h5")
     calibrate_task, _, _, _, _, _ = _minimal_calibrate_task_graph(monkeypatch, payload)
     monkeypatch.setattr(calibrate_module, "make_predict_region_task", region_task)
     monkeypatch.setattr(calibrate_module, "draw_predict_model_task", draw_task)
     monkeypatch.setattr(calibrate_module, "wsclean_predict_facet_info_task", facet_task)
+    monkeypatch.setattr(calibrate_module, "copy_chunk_task", copy_task)
+    monkeypatch.setattr(calibrate_module, "plan_wsclean_predict_models_task", plan_task)
+    monkeypatch.setattr(calibrate_module, "draw_wsclean_model_task", model_draw_task)
     monkeypatch.setattr(calibrate_module, "wsclean_predict_chunk_task", wsclean_task)
     monkeypatch.setattr(
         calibrate_module,
@@ -894,24 +908,49 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     assert [submission["options"]["task_run_name"] for submission in facet_task.submissions] == [
         "read_predict_facets",
     ]
+    assert [submission["options"]["task_run_name"] for submission in copy_task.submissions] == [
+        "copy_chunk_1",
+        "copy_chunk_2",
+    ]
+    assert copy_task.submissions[0]["options"]["tags"] == ["dp3"]
+    assert [
+        submission["options"]["task_run_name"] for submission in model_draw_task.submissions
+    ] == ["draw_model_1_band_1", "draw_model_1_band_2", "draw_model_2_band_1"]
+    assert [submission["args"][1:3] for submission in model_draw_task.submissions] == [
+        (models[0], 0),
+        (models[0], 1),
+        (models[1], 0),
+    ]
     assert [submission["options"]["task_run_name"] for submission in wsclean_task.submissions] == [
         "wsclean_predict_chunk_1",
         "wsclean_predict_chunk_2",
+    ]
+    # Each chunk is predicted from the bands of its own model, once they are drawn
+    assert [submission["args"][4] for submission in wsclean_task.submissions] == models
+    assert [submission["kwargs"]["wait_for"] for submission in wsclean_task.submissions] == [
+        model_draw_task.futures[:2],
+        model_draw_task.futures[2:],
     ]
     assert draw_task.submissions == []
     assert normalization_task.submissions == []
     prepared_payload = calibrate_task.submissions[0]["args"][0]
     assert prepared_payload["predict_regions"] == "/work/calibrate_1/predict_field_facets_ds9.reg"
     assert prepared_payload["modeldatacolumn"] == "[patch1,patch2]"
+    assert prepared_payload["data_colname"] == "DATA"
     assert [chunk["msin"] for chunk in prepared_payload["chunks"]] == [
         "/work/calibrate_1/predict_0.ms",
         "/work/calibrate_1/predict_1.ms",
     ]
     _assert_worker_submission_is_serializable(region_task.submissions[0], config)
     _assert_worker_submission_is_serializable(facet_task.submissions[0], config)
+    _assert_worker_submission_is_serializable(copy_task.submissions[0], config)
+    _assert_worker_submission_is_serializable(plan_task.submissions[0], config)
+    _assert_worker_submission_is_serializable(model_draw_task.submissions[0], config)
     _assert_worker_submission_is_serializable(wsclean_task.submissions[0], config)
     assert facet_task.submissions[0]["args"][0] is region_task.futures[0]
     assert facet_task.submissions[0]["args"][1] == payload["pipeline_working_dir"]
+    assert copy_task.submissions[1]["args"][1] is payload["chunks"][1]
+    assert wsclean_task.submissions[1]["args"][1] is copy_task.futures[1]
     assert wsclean_task.submissions[0]["args"][3] is facet_task.futures[0]
 
 
