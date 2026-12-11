@@ -8,6 +8,13 @@ Version 3.1 (unreleased)
 
 This release includes the following changes:
 
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      calibration solves now use baseline-dependent averaging (see
+      :term:`bda_timebase <bda_timebase (calibration)>`), which makes them
+      faster and lowers their memory use. DP3 averages the predicted model with
+      the data, after the beam and the corrections are applied. It was switched
+      off, with a warning, because DP3 6.6 ignores the seed solutions of BDA
+      solves, which DP3 commit 31211497 fixes.
     - The visibilities can now be averaged before the direction-dependent
       calibration solves, which speeds up calibration and reduces memory usage 
       (see :term:`average_visibilities <average_visibilities (calibration)>`).

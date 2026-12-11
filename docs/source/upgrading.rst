@@ -110,7 +110,7 @@ Calibration carried between cycles
     mode. DD seeds need not have the same direction names or count: DP3 uses
     the nearest h5parm direction for each new direction. Seeding the optimizer
     does not apply those solutions as corrections to the data. DP3 builds
-    without commit 0c894f84 ignore the seeds when baseline-dependent averaging
+    without commit 31211497 ignore the seeds when baseline-dependent averaging
     is used in the calibration, which is the default (see
     :term:`bda_timebase <bda_timebase (calibration)>`).
 
@@ -172,13 +172,14 @@ WSClean prediction channels
 
 Baseline-dependent averaging with image-based prediction
     With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
-    calibration solves do not use baseline-dependent averaging, and a warning
-    is logged, until it has been tested with a DP3 build that keeps the seed
-    solutions. The solves therefore take longer and use more memory than with
-    the normal prediction. With :term:`use_wsclean_predict`, the latest CWL
-    version wrote a copy of the data with baseline-dependent averaging, which
-    WSClean predicted into, but then left out the direction-independent
-    corrections without a warning.
+    calibration solves use baseline-dependent averaging, as with the normal
+    prediction: DP3 averages the predicted model with the data, after the beam
+    and the corrections are applied. Earlier versions switched it off with a
+    warning. With :term:`use_wsclean_predict`, the latest CWL version wrote a
+    copy of the data with baseline-dependent averaging, which WSClean predicted
+    into, but then left out the direction-independent corrections without a
+    warning. The solves keep their seed solutions only with a DP3 build that
+    has commit 31211497 (see :term:`bda_timebase <bda_timebase (calibration)>`).
 
     Related documentation: :term:`bda_timebase <bda_timebase (calibration)>`.
 

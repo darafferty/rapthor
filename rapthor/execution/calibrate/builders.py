@@ -469,6 +469,14 @@ def _validate_image_predict_inputs(
         # The DP3 averager does not average the extra data columns that hold
         # the WSClean model, so they would no longer match the averaged data.
         raise ValueError("DD WSClean prediction does not support the avg step")
+    if "bdaavg" in steps and _uses_dd_intervals(steps, input_parms):
+        # DDECal refuses to apply solutions with direction-dependent intervals to
+        # the model that it keeps for the next solve, but BDA DDECal applies the
+        # wrong ones without an error
+        raise ValueError(
+            "DD image-based prediction with BDA does not support direction-dependent "
+            "solution intervals"
+        )
 
     required = [
         "calibration_skymodel_file",
@@ -487,6 +495,22 @@ def _validate_image_predict_inputs(
     missing = [name for name in required if input_parms.get(name) is None]
     if missing:
         raise ValueError("DD image-based prediction requires " + ", ".join(missing))
+
+
+def _uses_dd_intervals(steps: list[str], input_parms: Mapping[str, object]) -> bool:
+    """Return whether a solve has more than one solution interval for a direction."""
+    for step in steps:
+        if not step.startswith("solve"):
+            continue
+        values = input_parms.get(f"{step}_solutions_per_direction") or []
+        for chunk_values in values:
+            if chunk_values is None:
+                continue
+            if not isinstance(chunk_values, (list, tuple)):
+                chunk_values = [chunk_values]
+            if any(int(value) > 1 for value in chunk_values):
+                return True
+    return False
 
 
 def _validate_screen_inputs(mode: str, input_parms: Mapping[str, object]) -> None:

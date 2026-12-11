@@ -2276,6 +2276,30 @@ def test_calibrate_payload_from_inputs_builds_dd_wsclean_predict_payload(tmp_pat
     assert "modeldatacolumns" not in payload["chunks"][0]["solve_slots"][1]
 
 
+@pytest.mark.parametrize(
+    "input_factory, dp3_steps",
+    [
+        pytest.param(
+            _dd_image_predict_input_parms,
+            "[predict,applybeam,bdaavg,solve1,solve2,null]",
+            id="image_based_predict",
+        ),
+        pytest.param(
+            _dd_wsclean_predict_input_parms, "[bdaavg,solve1,solve2,null]", id="wsclean_predict"
+        ),
+    ],
+)
+def test_calibrate_payload_from_inputs_accepts_bda_with_one_interval_per_direction(
+    tmp_path, input_factory, dp3_steps
+):
+    input_parms = input_factory()
+    input_parms.update({"dp3_steps": dp3_steps, "solve1_solutions_per_direction": [[1, 1], [1, 1]]})
+
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    assert payload["dp3_steps"] == dp3_steps
+
+
 def test_calibrate_commands_chain_wsclean_model_through_the_default_dd_solves(tmp_path):
     input_parms = _dd_with_slow_input_parms()
     wsclean_parms = _dd_wsclean_predict_input_parms()
@@ -2448,6 +2472,15 @@ def test_calibrate_payload_from_inputs_builds_dd_screen_slow_payload(tmp_path):
             _dd_wsclean_predict_input_parms,
             {"dp3_steps": "[avg,solve1,solve2,null]"},
             "DD WSClean prediction does not support the avg step",
+        ),
+        (
+            "dd",
+            _dd_wsclean_predict_input_parms,
+            {
+                "dp3_steps": "[bdaavg,solve1,solve2,null]",
+                "solve1_solutions_per_direction": [[1, 2], [1, 2]],
+            },
+            "DD image-based prediction with BDA does not support direction-dependent",
         ),
         (
             "dd",

@@ -211,8 +211,9 @@ def test_disabled_direction_dependent_intervals_keep_the_solver(tmp_path, caplog
         pytest.param("use_wsclean_predict", id="wsclean"),
     ],
 )
-def test_image_based_prediction_switches_off_calibration_bda(tmp_path, caplog, predict_option):
-    """BDA stays off until it is tested with a DP3 that keeps seed solutions on BDA data."""
+def test_image_based_prediction_keeps_calibration_bda(tmp_path, caplog, predict_option):
+    """DP3 averages the predicted model with the data and keeps the seed solutions of
+    BDA solves, so BDA stays on with both image-based prediction methods."""
     with caplog.at_level(logging.WARNING, logger="rapthor:parset"):
         parset = _prepare_run_from_parset(
             tmp_path,
@@ -225,8 +226,6 @@ def test_image_based_prediction_switches_off_calibration_bda(tmp_path, caplog, p
             },
         )
 
-    assert parset["calibration_specific"]["bda_timebase"] == 0
-    assert parset["calibration_specific"]["bda_frequencybase"] == 0
-    assert f"Switching off BDA during calibration, since {predict_option}" in caplog.text
-    # Imaging BDA does not depend on the calibration prediction method
-    assert parset["imaging_specific"]["bda_timebase"] == 20000.0
+    assert parset["calibration_specific"]["bda_timebase"] == 20000.0
+    assert parset["calibration_specific"]["bda_frequencybase"] == 5000.0
+    assert "Switching off BDA" not in caplog.text

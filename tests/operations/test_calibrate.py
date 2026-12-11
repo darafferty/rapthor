@@ -997,47 +997,29 @@ class TestCalibrate:
         )
 
     @pytest.mark.parametrize(
-        "preapply_solutions, expected_steps",
+        "bda, preapply_solutions, expected_steps",
         [
-            (False, ["predict", "applybeam", "solve1", "solve2", "null"]),
-            (True, ["predict", "applybeam", "applycal", "solve1", "solve2", "null"]),
+            (False, False, ["predict", "applybeam", "solve1", "solve2", "null"]),
+            (False, True, ["predict", "applybeam", "applycal", "solve1", "solve2", "null"]),
+            (True, False, ["predict", "applybeam", "bdaavg", "solve1", "solve2", "null"]),
+            (
+                True,
+                True,
+                ["predict", "applybeam", "applycal", "bdaavg", "solve1", "solve2", "null"],
+            ),
         ],
     )
     def test_build_calibration_dp3_steps_image_based_predict(
-        self, preapply_solutions, expected_steps
+        self, bda, preapply_solutions, expected_steps
     ):
+        """The BDA averager averages the predicted model with the data, after the beam
+        and the corrections are applied."""
         assert (
             build_calibration_dp3_steps(
-                0,
-                0,
+                10 if bda else 0,
+                10 if bda else 0,
                 all_channels_regular=True,
                 use_image_based_predict=True,
-                has_slow_gain_solve=False,
-                solve_steps=["solve1", "solve2"],
-                preapply_solutions=preapply_solutions,
-            )
-            == expected_steps
-        )
-
-    @pytest.mark.parametrize(
-        "preapply_solutions, expected_steps",
-        [
-            (False, ["solve1", "solve2", "null"]),
-            # WSClean writes the model columns outside DP3, so the data still
-            # needs the stand-alone applycal; only BDA is skipped.
-            (True, ["applycal", "solve1", "solve2", "null"]),
-        ],
-    )
-    def test_build_calibration_dp3_steps_wsclean_predict_keeps_applycal_without_bda(
-        self, preapply_solutions, expected_steps
-    ):
-        assert (
-            build_calibration_dp3_steps(
-                10,
-                10,
-                all_channels_regular=True,
-                use_image_based_predict=False,
-                use_wsclean_predict=True,
                 has_slow_gain_solve=False,
                 solve_steps=["solve1", "solve2"],
                 preapply_solutions=preapply_solutions,
@@ -1056,7 +1038,13 @@ class TestCalibrate:
                 id="bda_preapply",
             ),
             pytest.param(
-                {"use_wsclean_predict": True, "preapply_solutions": True}, id="wsclean_preapply"
+                {
+                    "use_image_based_predict": True,
+                    "preapply_solutions": True,
+                    "bda_timebase": 10,
+                    "bda_frequencybase": 10,
+                },
+                id="image_based_bda_preapply",
             ),
             pytest.param({"use_image_based_predict": True}, id="image_based"),
             pytest.param(

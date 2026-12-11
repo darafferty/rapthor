@@ -85,6 +85,70 @@ def _option_value(command, option):
     ],
     indirect=True,
 )
+@pytest.mark.parametrize(
+    "predict_option, prediction_steps",
+    [
+        pytest.param("use_image_based_predict", ["predict", "applybeam"], id="dp3_image"),
+        pytest.param("use_wsclean_predict", [], id="wsclean"),
+    ],
+)
+def test_rapthor_run_image_based_prediction_with_calibration_bda(
+    generated_parset_path, calibrate_only_strategy_path, predict_option, prediction_steps
+):
+    """The DD solves average the predicted model with the data, after the beam."""
+    updated_parset_path = update_parset_path(
+        generated_parset_path,
+        {
+            "allow_internet_access": "False",
+            "strategy": str(calibrate_only_strategy_path),
+            predict_option: "True",
+        },
+    )
+    # The template sets only the imaging BDA options, so the calibration uses the
+    # default BDA
+    assert "bda_timebase" not in _read_parset(updated_parset_path)["calibration"]
+
+    output = run_rapthor(updated_parset_path)
+
+    assert "Operation calibrate_1 completed" in output
+    assert "Switching off BDA" not in output
+    working_dir = Path(get_working_dir_from_parset(updated_parset_path))
+    solve_commands = find_command_records(
+        working_dir, operation="calibrate_1", executable="DP3", contains="solve1.type=ddecal"
+    )
+    assert solve_commands
+    for record in solve_commands:
+        # The regular averager, used before the DD solves of the DP3 path, comes first
+        steps = [
+            step for step in _option_value_from_token(record.command, "steps") if step != "avg"
+        ]
+        steps_before_solves = steps[: steps.index("solve1")]
+        assert steps_before_solves[: len(prediction_steps)] == prediction_steps
+        assert steps_before_solves[-1] == "bdaavg"
+    assert_h5parm_has_solutions(
+        working_dir / "solutions" / "calibrate_1" / "field-solutions.h5",
+        expected_soltabs=("phase000",),
+    )
+
+
+def _option_value_from_token(command, name):
+    """Return the list of a DP3 ``name=[a,b]`` argument."""
+    (token,) = [argument for argument in command if argument.startswith(f"{name}=")]
+    return token.split("=", 1)[1].strip("[]").split(",")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "generated_parset_path",
+    [
+        (
+            "tests/resources/integration_template.parset",
+            "tests/resources/integration_true_sky.txt",
+            "tests/resources/integration_apparent_sky.txt",
+        )
+    ],
+    indirect=True,
+)
 def test_rapthor_run_wsclean_predicts_multiple_frequency_bands(
     generated_parset_path,
     single_loop_strategy_path,

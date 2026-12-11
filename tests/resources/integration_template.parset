@@ -32,6 +32,7 @@ slow_freqstep_hz = 1e6
 fast_smoothnessconstraint = 6.0e6
 slow_smoothnessconstraint = 4.0e6
 propagatesolutions = True
+use_image_based_predict = False
 use_wsclean_predict = False
 wsclean_predict_bw = 2e6
 maxiter = 50

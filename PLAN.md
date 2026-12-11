@@ -1,6 +1,6 @@
 # Post-Merge Development Plan
 
-Updated: 2026-12-10.
+Updated: 2026-12-11.
 
 ## Scope and Review Baseline
 
@@ -623,7 +623,14 @@ fragment alone does not establish a regression in these cases.
   document migration and exercise its parsing/required options. Coordinate
   with B4's broader SKA-Low scientific coverage; that coverage alone does not
   resolve the removed configuration interface.
-- [ ] **D05 — Use BDA in the solves with image-based prediction (Medium review).**
+- [x] **D05 — Use BDA in the solves with image-based prediction (Medium review).**
+  **Done by GEC-726** ("Use BDA in the calibration with image-based
+  prediction"), with DP3 master (`31211497` keeps the seeds of BDA solves).
+  `bdaavg` comes after `predict`, `applybeam` and `applycal` on the DP3 path
+  and after `applycal` on the WSClean path. The payload builder rejects BDA
+  with DD intervals on these paths. `test_calibrate_dp3.py` checks that BDA
+  solves keep their seeds and that the WSClean-path solves chain through the
+  averaged model columns. The notes below are the state before it.
   `Parset.__check_and_adjust()` and `build_calibration_dp3_steps()` disable
   time and frequency BDA for both image-based prediction methods; master
   averages the data before the WSClean prediction but then drops the DI
