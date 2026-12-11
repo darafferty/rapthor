@@ -1,5 +1,7 @@
 """Calibration solve chunk execution helpers."""
 
+import contextvars
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Mapping, Optional
 
@@ -32,8 +34,9 @@ def run_calibrate_chunk(
     chunk: CalibrateChunkPayload,
     execution_config: Optional[ExecutionConfig] = None,
     shell_operation_cls=None,
+    log_suffix: Optional[str] = None,
 ) -> dict:
-    """Run one calibration chunk."""
+    """Run one calibration chunk, adding log_suffix to the name of its output log."""
     config = execution_config or ExecutionConfig(task_runner="sync")
     pipeline_working_dir = str(payload["pipeline_working_dir"])
     command = build_calibrate_chunk_command(payload, chunk)
@@ -45,6 +48,7 @@ def run_calibrate_chunk(
         pipeline_working_dir,
         config,
         environment=dp3_environment(),
+        log_suffix=log_suffix,
         shell_operation_cls=shell_operation_cls,
     )
     output_records = solve_output_records(payload, chunk)
@@ -53,6 +57,40 @@ def run_calibrate_chunk(
         for record in output_records.values():
             shift_solution_frequencies(record["path"], offset)
     return output_records
+
+
+def run_calibrate_chunks(
+    payload: CalibratePayload,
+    chunks: list[CalibrateChunkPayload],
+    names: list[str],
+    execution_config: Optional[ExecutionConfig] = None,
+    shell_operation_cls=None,
+) -> list[dict]:
+    """
+    Run several calibration chunks at the same time on one node.
+
+    Each chunk is solved by a DP3 process of its own, with an equal share of the
+    threads, and the output of its command is logged under the task name followed
+    by its own name. All the processes are waited
+    for before an error is raised, so that none is left running.
+    """
+    shared_payload = {**payload, "max_threads": max(1, int(payload["max_threads"]) // len(chunks))}
+    with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
+        # Each thread runs in a copy of the context of the task, so that the commands
+        # are logged to the task
+        futures = [
+            executor.submit(
+                contextvars.copy_context().run,
+                run_calibrate_chunk,
+                shared_payload,
+                chunk,
+                execution_config,
+                shell_operation_cls,
+                name,
+            )
+            for chunk, name in zip(chunks, names, strict=True)
+        ]
+    return [future.result() for future in futures]
 
 
 def solve_output_records(payload: CalibratePayload, chunk: CalibrateChunkPayload) -> dict:

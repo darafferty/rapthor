@@ -38,6 +38,7 @@ from rapthor.execution.calibrate.flow import (
 from rapthor.execution.calibrate.solves import (
     build_calibrate_chunk_command,
     initialsolutions_soltab,
+    run_calibrate_chunks,
     shift_solution_frequencies,
     thinned_solution_frequency_offset,
 )
@@ -2268,6 +2269,14 @@ def test_calibrate_payload_from_inputs_rejects_a_channel_step_without_dp3_dd_sol
         calibrate_payload_from_inputs(mode, input_parms, tmp_path)
 
 
+def test_validate_calibrate_payload_rejects_fewer_than_one_solve_per_task(tmp_path):
+    payload = calibrate_payload_from_inputs("dd", _dd_fast_phase_input_parms(), tmp_path)
+    payload["solves_per_task"] = 0
+
+    with pytest.raises(ValueError, match="solves_per_task must be at least 1"):
+        validate_calibrate_payload(payload)
+
+
 def test_validate_calibrate_payload_accepts_channels_in_decreasing_frequency(tmp_path):
     input_parms = _dd_averaged_input_parms()
     input_parms["dp3_steps"] = "[solve1,solve2,null]"
@@ -4055,6 +4064,70 @@ def test_run_calibrate_flow_solves_and_merges_channel_sets(
     for path in _channel_set_paths(tmp_path):
         assert path.exists() is keep_temporary_files
     assert (tmp_path / "fast_phase_1.h5parm").exists() is keep_temporary_files
+
+
+def test_run_calibrate_flow_runs_several_solves_in_one_task(
+    prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_channel_set_merge
+):
+    """With two solves per task, the first chunk and the first set of the second share a
+    task and the threads of its node, and the second set has a task and the threads of
+    its own; the sets are then merged as when each solve has a task."""
+    input_parms = _use_local_timechunk_dirs(_dd_channel_set_input_parms(), tmp_path)
+    input_parms["solves_per_task"] = 2
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    run_flow_for_test(
+        calibrate_flow,
+        payload,
+        execution_config=ExecutionConfig(task_runner="sync"),
+        shell_operation_cls=fake_calibrate_shell_operation_cls,
+    )
+
+    solve_commands = [
+        _command_arguments(command)
+        for command in _command_tokens(fake_calibrate_shell_operation_cls)
+        if command[0] == "DP3"
+    ]
+    assert sorted(
+        (arguments["solve1.h5parm"], arguments["numthreads"]) for arguments in solve_commands
+    ) == [
+        ("fast_phase_0.h5parm", "2"),
+        ("fast_phase_1_set0.h5parm", "2"),
+        ("fast_phase_1_set1.h5parm", "4"),
+    ]
+    assert [merge[0] for merge in fake_channel_set_merge if merge[0] != "shift"] == [
+        [str(tmp_path / f"{solve}_1_set{set_index}.h5parm") for set_index in range(2)]
+        for solve in ("fast_phase", "medium1_phase")
+    ]
+
+
+def test_run_calibrate_chunks_waits_for_every_solve_before_raising(
+    tmp_path, fake_calibrate_shell_operation_cls
+):
+    """A failed solve does not leave the other solves of its task running."""
+    started = threading.Barrier(2, timeout=10)
+
+    class FailingFirstShellOperation(fake_calibrate_shell_operation_cls):
+        def run(self):
+            # Both solves run at once, so each waits here until the other has started
+            started.wait()
+            if "solve1.h5parm=fast_phase_0.h5parm" in self.kwargs["commands"][-1]:
+                raise RuntimeError("DP3 failed on chunk 1")
+            return super().run()
+
+    payload = calibrate_payload_from_inputs("dd", _dd_fast_phase_input_parms(), tmp_path)
+
+    with pytest.raises(RuntimeError, match="DP3 failed on chunk 1"):
+        run_calibrate_chunks(
+            payload,
+            payload["chunks"],
+            ["solve_chunk_1", "solve_chunk_2"],
+            execution_config=ExecutionConfig(task_runner="sync"),
+            shell_operation_cls=FailingFirstShellOperation,
+        )
+
+    assert len(FailingFirstShellOperation.instances) == 2
+    assert (tmp_path / "fast_phase_1.h5parm").is_file()
 
 
 def test_run_calibrate_flow_reruns_a_failed_channel_set(
