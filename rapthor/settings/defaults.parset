@@ -441,6 +441,12 @@ mem_per_node_gb = 0
 # applicable per-node memory limit (default = False)
 fail_on_calibration_oom_risk = False
 
+# Maximum number of calibration solves that run at the same time on each node,
+# sharing its threads (default = 1). Fewer run at once when they would not fit
+# in the memory of the node or when there are too few to share the nodes.
+# Experimental
+calibration_solves_per_node = 1
+
 # Maximum number of cores and threads per task to use on each node (default = 0
 # = all)
 max_cores = 0

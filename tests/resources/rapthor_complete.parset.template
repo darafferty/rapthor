@@ -125,6 +125,7 @@ max_nodes = 8
 cpus_per_task = 40
 mem_per_node_gb = 256
 fail_on_calibration_oom_risk = False
+calibration_solves_per_node = 2
 max_cores = 32
 max_threads = 64
 filter_skymodel_ncores = 20

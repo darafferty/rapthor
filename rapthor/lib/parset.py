@@ -421,6 +421,7 @@ class Parset:
                     f"The option {opt!r} must be one of {', '.join(map(repr, valid_values))}"
                 )
 
+        _check_whole_number_of_at_least_one(options, "calibration_solves_per_node")
         cpu_count = misc.nproc()
         if not options["cpus_per_task"]:
             options["cpus_per_task"] = cpu_count
