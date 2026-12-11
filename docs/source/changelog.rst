@@ -15,6 +15,12 @@ This release includes the following changes:
       the data, after the beam and the corrections are applied. It was switched
       off, with a warning, because DP3 6.6 ignores the seed solutions of BDA
       solves, which DP3 commit 31211497 fixes.
+    - The baseline-dependent averaging of the calibration (see
+      :term:`bda_timebase <bda_timebase (calibration)>`) now also fits the
+      solution intervals of medium-phase and direction-dependent full-Jones
+      solves. Earlier versions used only the fast-phase and slow-gain
+      intervals, so DP3 stopped when a medium-phase solve had the shortest
+      interval.
     - The visibilities can now be averaged before the direction-dependent
       calibration solves, which speeds up calibration and reduces memory usage 
       (see :term:`average_visibilities <average_visibilities (calibration)>`).

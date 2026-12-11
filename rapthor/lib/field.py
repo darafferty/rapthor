@@ -478,6 +478,13 @@ class Field(object):
         solution_intervals = {
             CALIBRATION_SOLVE_METADATA[solve].solution_interval_family for solve in solves
         }
+        # Only the DD solves can be done on BDA data, so only their intervals limit it
+        dd_solution_intervals = sorted(
+            {
+                CALIBRATION_SOLVE_METADATA[solve].solution_interval_family
+                for solve in strategy.get("dd", [])
+            }
+        )
         applied_solution_spacings = []
         if self.fulljones_h5parm_filename is not None:
             # As for the calibration pre-apply, only a full-Jones file from the
@@ -511,6 +518,7 @@ class Field(object):
                 self.fulljones_timestep_sec,
                 self.target_flux,
                 self.generate_screens,
+                dd_solution_intervals=dd_solution_intervals,
             )
             obs.set_calibration_averaging_parameters(
                 self.parset,

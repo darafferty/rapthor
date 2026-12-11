@@ -238,6 +238,7 @@ class Observation(object):
         target_fulljones_timestep,
         target_flux=None,
         generate_screens=False,
+        dd_solution_intervals=(),
     ):
         """
         Sets the calibration parameters
@@ -262,6 +263,10 @@ class Observation(object):
         generate_screens : bool, optional
             If True, adjust parameters to account for differences in the way
             solving is done for screens (IDGCal)
+        dd_solution_intervals : iterable of str, optional
+            Solution interval families ("fast", "medium", "slow" or "fulljones") of
+            the DD solves. Besides the fast and slow intervals, the BDA limits fit
+            these intervals
         """
         # Get the target solution intervals and maximum factor by which they can
         # be increased when using direction-dependent solution intervals
@@ -315,17 +320,21 @@ class Observation(object):
         # Define the BDA (baseline-dependent averaging) max interval constraints. They
         # are set to the solution intervals *before* adjusting for the DD intervals
         # to ensure that they match the smallest interval used in the solves (since
-        # maxinterval cannot exceed solint in DP3 calibration)
+        # maxinterval cannot exceed solint in DP3 calibration). A DD medium-phase or
+        # full-Jones solve can have the shortest interval, so it limits them too
+        bda_solution_intervals = {"fast", "slow", *dd_solution_intervals}
         min_timestep = min(
-            self.parameters["solint_fast_timestep"],
-            self.parameters["solint_slow_timestep"],
+            # The full-Jones intervals are not adjusted for the DD intervals
+            self.parameters[f"solint_{solve_type}_timestep"]
+            / (1 if solve_type == "fulljones" else solve_max_factor)
+            for solve_type in bda_solution_intervals
         )
-        bda_maxinterval = max(1.0, int(min_timestep / solve_max_factor) * self.timepersample)  # sec
+        bda_maxinterval = max(1.0, int(min_timestep) * self.timepersample)  # sec
         self.parameters["bda_maxinterval"] = bda_maxinterval
 
         min_freqstep = min(
-            self.parameters["solint_fast_freqstep"],
-            self.parameters["solint_slow_freqstep"],
+            self.parameters[f"solint_{solve_type}_freqstep"]
+            for solve_type in bda_solution_intervals
         )
         bda_minchannels = max(1, int(self.numchannels / min_freqstep))  # channels
         self.parameters["bda_minchannels"] = bda_minchannels

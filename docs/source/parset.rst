@@ -484,7 +484,10 @@ The available options are described below under their respective sections.
         calibration, in m (default = 20000). A value of 0 will disable the averaging.
         Depending on the solution time step used during the calibration,
         activating this option may improve the speed of the solve and lower the memory
-        usage during solving.
+        usage during solving. The short baselines are averaged over no more than the
+        shortest solution interval of the direction-dependent solves of the cycle,
+        including any medium-phase or full-Jones solves, and keep at least one
+        channel in each of their solution intervals in frequency.
 
         .. note::
 

@@ -245,6 +245,47 @@ class TestObservation:
         assert params["bda_maxinterval"] == expected_bda_maxinterval
         assert params["bda_minchannels"] == expected_bda_minchannels
 
+    @pytest.mark.parametrize(
+        "dd_solution_intervals, expected_time_factor, expected_freq_factor",
+        [
+            # Without a medium-phase solve, the longer medium intervals are ignored
+            pytest.param([], 3, 2, id="fast-and-slow"),
+            # DP3 stops if the BDA rows are longer than the interval of a solve
+            pytest.param(["fast", "medium", "slow"], 1, 1, id="medium-phase"),
+            # The full-Jones intervals are not multiplied by the DD interval factor
+            pytest.param(["fast", "fulljones"], 2, 1, id="full-jones"),
+        ],
+    )
+    def test_set_calibration_parameters_limits_bda_by_the_dd_solves(
+        self, observation, dd_solution_intervals, expected_time_factor, expected_freq_factor
+    ):
+        time_factor = {"fast": 3, "medium": 1, "slow": 7, "fulljones": 2}
+        freq_factor = {"fast": 2, "medium": 1, "slow": 4, "fulljones": 1}
+        dd_interval_factor = 5
+        parset = {
+            "calibration_specific": {
+                f"{solve_type}_freqstep_hz": factor * observation.channelwidth
+                for solve_type, factor in freq_factor.items()
+            }
+            | {
+                "dd_interval_factor": dd_interval_factor,
+                "dd_smoothness_factor": 1,
+                "fast_smoothnessreffrequency": None,
+                "medium_smoothnessreffrequency": None,
+            }
+        }
+
+        observation.set_calibration_parameters(
+            parset,
+            [1.0],
+            *(time_factor[solve_type] * observation.timepersample for solve_type in time_factor),
+            dd_solution_intervals=dd_solution_intervals,
+        )
+
+        params = observation.parameters
+        assert params["bda_maxinterval"] == expected_time_factor * observation.timepersample
+        assert params["bda_minchannels"] == observation.numchannels / expected_freq_factor
+
     @pytest.mark.parametrize("generate_screens", [True, False])
     def test_set_calibration_parameters_multiple_fluxes(
         self, observation, test_ms, calibration_parset, generate_screens
