@@ -207,6 +207,19 @@ def test_calibration_channel_sets_must_be_a_whole_number_of_at_least_one(parset_
         prepare_run_from_parset(str(parset_scenario.parset))
 
 
+@pytest.mark.parametrize("value", [0, -2, 1.5, "True"])
+def test_calibration_solves_per_node_must_be_a_whole_number_of_at_least_one(parset_scenario, value):
+    _append_to_parset(
+        parset_scenario.parset, f"\n[cluster]\ncalibration_solves_per_node = {value}\n"
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=f"The calibration_solves_per_node parameter is {value}. It must be a whole number",
+    ):
+        prepare_run_from_parset(str(parset_scenario.parset))
+
+
 def test_removed_selfcal_data_fraction_is_invalid_and_ignored(parset_scenario, caplog):
     """Rapthor chooses the data of each selfcal cycle, so the option is ignored."""
     option = "selfcal_data_fraction"
