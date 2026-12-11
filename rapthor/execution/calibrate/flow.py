@@ -30,7 +30,11 @@ from rapthor.execution.calibrate.prediction import (
     write_draw_model_skymodel,
     wsclean_predict_facet_info,
 )
-from rapthor.execution.calibrate.solves import run_calibrate_chunk, run_calibrate_screen_chunk
+from rapthor.execution.calibrate.solves import (
+    run_calibrate_chunk,
+    run_calibrate_chunks,
+    run_calibrate_screen_chunk,
+)
 from rapthor.execution.calibrate.validation import validate_calibrate_payload
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.outputs import cleanup_intermediate_outputs
@@ -95,15 +99,7 @@ def _run_calibrate_prefect_tasks(
             _cleanup_calibrate_intermediates(original_payload, payload, result)
         return result
 
-    chunk_solves = [
-        _submit_chunk_solve(payload, chunk, index, config)
-        for index, chunk in enumerate(payload["chunks"])
-    ]
-    for _, set_futures in chunk_solves:
-        # A failed set leaves the merge pending, which hides the error of the set
-        for set_future in set_futures:
-            set_future.result()
-    solve_records = [records.result() for records, _ in chunk_solves]
+    solve_records = _solve_chunks(payload, config)
     collected_products = [
         collect_h5parms_task.with_options(
             **task_run_options(_solve_task_run_name("collect", solve_slot), tags=["python"])
@@ -146,30 +142,68 @@ def _run_calibrate_prefect_tasks(
     return result
 
 
-def _submit_chunk_solve(
-    payload: CalibratePayload, chunk: CalibrateChunkPayload, index: int, config: ExecutionConfig
-):
-    """Submit the solve of one chunk, or the solves of its channel sets and their merge.
+def _solve_chunks(payload: CalibratePayload, config: ExecutionConfig) -> list[dict]:
+    """Solve every chunk, or the channel sets of a split chunk and then merge them.
 
-    Each set is a task of its own, so that the sets spread over idle workers as
-    the chunks do. The merge returns the records of an unsplit chunk. Returns the
-    future of the records of the chunk and the futures of its sets.
+    Returns the records of each chunk.
     """
-    if "channel_sets" not in chunk:
-        records = calibrate_chunk_task.with_options(
-            **task_run_options("solve_chunk", index + 1, tags=["dp3"])
-        ).submit(payload, chunk, execution_config=config)
-        return records, []
-    set_records = [
-        calibrate_chunk_task.with_options(
-            **task_run_options("solve_chunk", index + 1, "set", set_index + 1, tags=["dp3"])
-        ).submit(payload, set_chunk, execution_config=config)
-        for set_index, set_chunk in enumerate(chunk["channel_sets"])
+    remaining = iter(_run_solves(payload, config))
+    chunk_records = []
+    for index, chunk in enumerate(payload["chunks"]):
+        if "channel_sets" in chunk:
+            set_records = [next(remaining) for _ in chunk["channel_sets"]]
+            chunk_records.append(
+                merge_channel_sets_task.with_options(
+                    **task_run_options("merge_chunk", index + 1, tags=["python"])
+                ).submit(payload, chunk, set_records)
+            )
+        else:
+            chunk_records.append(next(remaining))
+    # The merges run at the same time, so they are waited for only once all are submitted
+    return [
+        record.result() if "channel_sets" in chunk else record
+        for record, chunk in zip(chunk_records, payload["chunks"])
     ]
-    records = merge_channel_sets_task.with_options(
-        **task_run_options("merge_chunk", index + 1, tags=["python"])
-    ).submit(payload, chunk, set_records)
-    return records, set_records
+
+
+def _run_solves(payload: CalibratePayload, config: ExecutionConfig) -> list[dict]:
+    """Run the solves of the chunks and of the channel sets of split chunks.
+
+    The solves are run in tasks of solves_per_task solves each, which share the node
+    of their task (see run_calibrate_chunks), and the tasks spread over idle workers.
+    A task of one solve is named after its chunk (and set). Returns the records of
+    each solve, in order, once all of them have finished, as a failed set would
+    otherwise leave its merge pending, which hides the error of the set.
+    """
+    solves = []
+    for index, chunk in enumerate(payload["chunks"]):
+        if "channel_sets" in chunk:
+            solves.extend(
+                (task_run_name("solve_chunk", index + 1, "set", set_index + 1), set_chunk)
+                for set_index, set_chunk in enumerate(chunk["channel_sets"])
+            )
+        else:
+            solves.append((task_run_name("solve_chunk", index + 1), chunk))
+    solves_per_task = int(payload.get("solves_per_task", 1))
+    groups = [
+        solves[start : start + solves_per_task] for start in range(0, len(solves), solves_per_task)
+    ]
+    futures = []
+    for number, group in enumerate(groups, start=1):
+        names, chunks = zip(*group)
+        if len(group) == 1:
+            task = calibrate_chunk_task.with_options(**task_run_options(names[0], tags=["dp3"]))
+            futures.append(task.submit(payload, chunks[0], execution_config=config))
+        else:
+            task = calibrate_chunks_task.with_options(
+                **task_run_options("solve_group", number, tags=["dp3"])
+            )
+            futures.append(task.submit(payload, list(chunks), list(names), execution_config=config))
+    records = []
+    for group, future in zip(groups, futures):
+        result = future.result()
+        records.extend(result if len(group) > 1 else [result])
+    return records
 
 
 def _cleanup_calibrate_intermediates(original_payload, payload, result) -> None:
@@ -313,6 +347,25 @@ def calibrate_chunk_task(
         return run_calibrate_chunk(
             payload,
             chunk,
+            execution_config=execution_config,
+            shell_operation_cls=shell_operation_cls,
+        )
+
+
+@task(name="chunks")
+def calibrate_chunks_task(
+    payload: CalibratePayload,
+    chunks: list[CalibrateChunkPayload],
+    names: list[str],
+    execution_config: Optional[ExecutionConfig] = None,
+    shell_operation_cls=None,
+) -> list[dict]:
+    """Prefect task wrapper for several calibration chunks solved at once on one node."""
+    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
+        return run_calibrate_chunks(
+            payload,
+            chunks,
+            names,
             execution_config=execution_config,
             shell_operation_cls=shell_operation_cls,
         )

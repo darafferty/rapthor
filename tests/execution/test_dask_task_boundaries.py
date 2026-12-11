@@ -850,11 +850,49 @@ def test_calibrate_flow_submits_a_task_per_channel_set_and_a_merge(monkeypatch):
         for submission in merge_task.submissions
     ] == [("merge_chunk_1", ["python"])]
     assert merge_task.submissions[0]["args"][1] is chunk
-    assert merge_task.submissions[0]["args"][2] == calibrate_task.futures
+    assert merge_task.submissions[0]["args"][2] == [
+        future.result() for future in calibrate_task.futures
+    ]
     for submission in [*calibrate_task.submissions, *merge_task.submissions]:
         _assert_worker_submission_is_serializable(submission, config)
     assert collect_task.submissions[0]["args"][1] == [
         {"solve1": file_record("/work/calibrate_1/solve1.h5")}
+    ]
+
+
+def test_calibrate_flow_submits_the_solves_in_tasks_of_solves_per_task(monkeypatch):
+    """Three solves, two per task, are a task of two plain chunk payloads named after
+    their chunks, and a task of one named after its chunk."""
+    config = ExecutionConfig(task_runner="sync")
+    payload = representative_calibrate_payload()
+    payload["chunks"] = [
+        deepcopy(payload["chunks"][0]) | {"msin": f"/data/chunk{index}.ms"} for index in range(3)
+    ]
+    payload["solves_per_task"] = 2
+    calibrate_task, collect_task, *_ = _minimal_calibrate_task_graph(monkeypatch, payload)
+    group_task = _CapturedTask(
+        lambda index: [
+            {"solve1": file_record(f"/work/calibrate_1/group-solve1-{n}.h5")} for n in (1, 2)
+        ]
+    )
+    monkeypatch.setattr(calibrate_module, "calibrate_chunks_task", group_task)
+
+    calibrate_module._run_calibrate_prefect_tasks(payload, execution_config=config)
+
+    assert [
+        (submission["options"]["task_run_name"], submission["args"][1:])
+        for submission in group_task.submissions
+    ] == [("solve_group_1", (payload["chunks"][:2], ["solve_chunk_1", "solve_chunk_2"]))]
+    assert [
+        (submission["options"]["task_run_name"], submission["args"][1])
+        for submission in calibrate_task.submissions
+    ] == [("solve_chunk_3", payload["chunks"][2])]
+    for submission in [*group_task.submissions, *calibrate_task.submissions]:
+        _assert_worker_submission_is_serializable(submission, config)
+    assert collect_task.submissions[0]["args"][1] == [
+        {"solve1": file_record("/work/calibrate_1/group-solve1-1.h5")},
+        {"solve1": file_record("/work/calibrate_1/group-solve1-2.h5")},
+        {"solve1": file_record("/work/calibrate_1/chunk1-solve1.h5")},
     ]
 
 
