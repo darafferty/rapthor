@@ -421,6 +421,7 @@ def test_set_obs_parameters_splits_the_dd_solves_of_all_observations_alike(
     field.calibration_strategy = {"dd": ["slow_gains", "medium_phase"], "di": ["fast_phase"]}
     field.channel_step = channel_step
     field.calibration_channel_sets = 4
+    field.parset["cluster_specific"]["max_nodes"] = 8
     field.observations = [field.observations[0], field.observations[0].copy()]
     if setting is not None:
         setattr(field, setting, True)
@@ -435,6 +436,34 @@ def test_set_obs_parameters_splits_the_dd_solves_of_all_observations_alike(
 
     assert field.get_obs_parameters("calibration_channel_sets") == [expected_channel_sets] * 2
     assert field.get_obs_parameters("calibration_channel_step") == [channel_step] * 2
+
+
+@pytest.mark.parametrize(
+    "max_nodes, expected_max_channel_sets, expected_channel_sets",
+    [
+        pytest.param(8, 4, 4, id="room-for-all-sets"),
+        # 3 sets fit in the idle nodes, but only 2 divide the solution intervals
+        pytest.param(6, 3, 2, id="room-for-fewer-sets"),
+        pytest.param(3, 1, 1, id="no-room"),
+    ],
+)
+def test_set_obs_parameters_splits_the_time_chunks_into_the_idle_solve_slots(
+    field, monkeypatch, max_nodes, expected_max_channel_sets, expected_channel_sets
+):
+    """The sets of each of the two time chunks take one node each, so the chunks are
+    split only into the nodes that they leave idle, as splitting them further would
+    gain no time."""
+    field.calibration_channel_sets = 4
+    field.parset["cluster_specific"]["max_nodes"] = max_nodes
+    field.observations = [field.observations[0], field.observations[0].copy()]
+    monkeypatch.setattr(
+        Observation, "get_calibration_channel_step_multiple", lambda obs, intervals: 8
+    )
+
+    field.set_obs_parameters()
+
+    assert field.max_calibration_channel_sets() == expected_max_channel_sets
+    assert field.get_obs_parameters("calibration_channel_sets") == [expected_channel_sets] * 2
 
 
 @pytest.mark.parametrize(

@@ -194,6 +194,10 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
             self.scan_h5parms = mocker.MagicMock()
             self.set_obs_parameters = mocker.MagicMock()
             self.get_obs_parameters = mocker.MagicMock(return_value=[1])
+            self.calibration_solve_slots = mocker.MagicMock(return_value=8)
+            self.max_calibration_channel_sets = mocker.MagicMock(
+                side_effect=lambda: self.calibration_channel_sets
+            )
             self.get_source_distances = mocker.MagicMock(return_value=(["src"], [0.1]))
 
             # Remaining attributes accessed in set_input_parameters
@@ -1323,6 +1327,40 @@ class TestCalibrate:
         assert len(messages) == 1
         assert messages[0].levelname == expected_level
         assert expected_message in messages[0].message
+
+    @pytest.mark.parametrize(
+        "max_channel_sets, expected_messages",
+        [
+            pytest.param(
+                1,
+                ["not split into channel sets, as their 2 time chunks leave too few of the 8"],
+                id="no-room",
+            ),
+            pytest.param(
+                2,
+                ["leave room in the 8 solve slots for 2 channel sets each", "split into 2 channel"],
+                id="room-for-fewer-sets",
+            ),
+        ],
+    )
+    def test_set_input_parameters_dd_logs_the_channel_sets_that_fit_the_solve_slots(
+        self, calibrate_field, caplog, max_channel_sets, expected_messages
+    ):
+        """Fewer sets than requested, because the time chunks leave few solve slots idle,
+        are expected and logged as information."""
+        obs_parameters = {"calibration_channel_sets": [max_channel_sets] * 2}
+        calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
+        calibrate_field.calibration_channel_sets = 4
+        calibrate_field.max_calibration_channel_sets.side_effect = lambda: max_channel_sets
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=1)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        assert not [record for record in caplog.records if record.levelname == "WARNING"]
+        messages = [record.message for record in caplog.records]
+        for expected_message in expected_messages:
+            assert any(expected_message in message for message in messages), expected_message
 
     def test_set_input_parameters_dd_logs_that_a_thinned_cycle_is_not_split(
         self, calibrate_field, caplog

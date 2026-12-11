@@ -749,8 +749,25 @@ class Calibrate(FlowOperation):
                 "only evenly spaced channels are thinned",
             )
             return
-        # All observations are split into the same number of sets
-        requested = field.calibration_channel_sets
+        # All observations are split into the same number of sets, which fill only
+        # the solve slots that the time chunks leave idle
+        requested = field.max_calibration_channel_sets()
+        if requested == 1:
+            self.log.info(
+                "The direction-dependent solves are not split into channel sets, as "
+                "their %s time chunks leave too few of the %s solve slots idle",
+                field.ntimechunks,
+                field.calibration_solve_slots(),
+            )
+            return
+        if requested < field.calibration_channel_sets:
+            self.log.info(
+                "The %s time chunks of this cycle leave room in the %s solve slots for "
+                "%s channel sets each",
+                field.ntimechunks,
+                field.calibration_solve_slots(),
+                requested,
+            )
         channel_sets = max(field.get_obs_parameters("calibration_channel_sets"))
         limits = (
             "the number of sets must divide their solution intervals and the number of "

@@ -362,6 +362,8 @@ def test_rapthor_run_splits_the_dd_solves_into_channel_sets(
     parset = configparser.ConfigParser()
     parset.read(updated_parset_path)
     parset["calibration"]["calibration_channel_sets"] = "2"
+    # The single time chunk leaves the second node idle for the second set
+    parset["cluster"]["max_nodes"] = "2"
     with Path(updated_parset_path).open("w") as fp:
         parset.write(fp)
     # Without averaging, the 8-channel solution intervals allow 2 sets of 4 channels
