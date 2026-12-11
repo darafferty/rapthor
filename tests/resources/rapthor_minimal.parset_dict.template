@@ -57,6 +57,7 @@
                       'max_nodes': 1,  # default 0 = 1 for single_machine
                       'max_threads': 8,  # default 0 = number of cores
                       'filter_skymodel_ncores': 8,  # default 0 = max_threads
+                      'calibration_solves_per_node': 1,
                       'fail_on_calibration_oom_risk': False,
                       'mem_per_node_gb': 0,
                       'parallel_gridding_tasks': 0,  # resolved from WSClean's threads when imaging
