@@ -530,9 +530,10 @@ class Field(object):
         Returns
         -------
         slots : int
-            The number of nodes, each of which runs one solve at a time
+            The number of nodes times the number of solves that each runs at once
         """
-        return max(1, self.parset["cluster_specific"]["max_nodes"])
+        cluster = self.parset["cluster_specific"]
+        return max(1, cluster["max_nodes"]) * cluster["calibration_solves_per_node"]
 
     def max_calibration_channel_sets(self):
         """

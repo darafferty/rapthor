@@ -64,18 +64,18 @@ def do_final_pass(field, selfcal_steps, final_step):
 def chunk_observations(field, steps, data_fraction=None, shared_steps=None):
     """
     Chunk observations in time, choosing the data to use and spreading them over the
-    nodes.
+    calibration solve slots (see Field.calibration_solve_slots).
 
     Of each observation, about the requested amount of data is used, in time ranges of
     whole solution intervals of the longest solve of the steps that share their data
     (see shared_steps). When the observation is shorter, or the ranges would cover it,
-    all of it is used, in up to one chunk for each node. Otherwise, time ranges spread
+    all of it is used, in up to one chunk for each slot. Otherwise, time ranges spread
     evenly over the observation are used, each of at least MIN_RANGE_SECONDS: the
     nearest whole number to the requested amount, but at least one. For example, 32
     minutes of 30-minute solves is one range, rather than two. The amount of data, and
     so the imaging time, does not depend on the number of nodes: more nodes calibrate
     the same data sooner, as each range can be split into chunks of whole solution
-    intervals of the steps' own longest solve, as many as there are nodes.
+    intervals of the steps' own longest solve, as many as there are slots.
 
     Parameters
     ----------
@@ -285,8 +285,7 @@ def _chunk_plan(field, steps, data_fraction, shared=True):
     own intervals (see chunk_observations).
     """
     intervals = _solution_intervals(field, steps)
-    # A node count of 0 (unset) can reach here from the execution settings
-    max_nodes = max(1, field.parset["cluster_specific"]["max_nodes"])
+    solve_slots = field.calibration_solve_slots()
     plan = []
     for obs, target_timesteps in zip(
         field.full_observations, _target_timesteps(field, data_fraction)
@@ -296,7 +295,7 @@ def _chunk_plan(field, steps, data_fraction, shared=True):
         if shared:
             range_interval_timesteps = max(interval_timesteps, obs.shared_interval_timesteps)
         chunk_times = _observation_chunk_times(
-            obs, range_interval_timesteps, interval_timesteps, target_timesteps, max_nodes
+            obs, range_interval_timesteps, interval_timesteps, target_timesteps, solve_slots
         )
         plan.extend((obs, times) for times in chunk_times)
     return plan
@@ -325,7 +324,7 @@ def _target_timesteps(field, data_fraction):
 
 
 def _observation_chunk_times(
-    obs, range_interval_timesteps, interval_timesteps, target_timesteps, max_nodes
+    obs, range_interval_timesteps, interval_timesteps, target_timesteps, solve_slots
 ):
     """
     Return the name, start and end time of each chunk of an observation.
@@ -343,10 +342,10 @@ def _observation_chunk_times(
         )
         num_ranges = max(1, math.floor(target_timesteps / range_timesteps + 0.5))
         if num_ranges * range_timesteps < obs.numsamples:
-            # When there are fewer ranges than nodes, each range is split into as many
-            # chunks of whole solution intervals as fit on the nodes at once
+            # When there are fewer ranges than solve slots, each range is split into as
+            # many chunks of whole solution intervals as fit in the slots at once
             chunks_per_range = max(
-                1, min(max_nodes // num_ranges, range_timesteps // interval_timesteps)
+                1, min(solve_slots // num_ranges, range_timesteps // interval_timesteps)
             )
             return obs.range_times(
                 num_ranges,
@@ -354,7 +353,7 @@ def _observation_chunk_times(
                 interval_timesteps=interval_timesteps,
                 chunks_per_range=chunks_per_range,
             )
-    return obs.chunk_times(interval_timesteps, max_chunks=max_nodes)
+    return obs.chunk_times(interval_timesteps, max_chunks=solve_slots)
 
 
 def _log_chunk_plan(plan):
