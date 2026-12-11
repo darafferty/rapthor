@@ -181,7 +181,6 @@ def build_calibration_dp3_steps(
     *,
     all_channels_regular: bool,
     use_image_based_predict: bool,
-    use_wsclean_predict: bool = False,
     has_slow_gain_solve: bool = False,
     solve_steps: Optional[list[str]] = None,
     preapply_solutions: bool = False,
@@ -196,12 +195,12 @@ def build_calibration_dp3_steps(
     else:
         common_steps = list(solve_steps)
 
-    if (
-        (bda_timebase > 0 or bda_frequencybase > 0)
-        and all_channels_regular
-        and not use_image_based_predict
-        and not use_wsclean_predict
-    ):
+    # The BDA averager averages the model with the data, so on the DP3 path it comes
+    # after the predict step that adds the model and after applybeam, which cannot
+    # process BDA data. It also comes after the stand-alone applycal, which DP3 can
+    # run on BDA data too, so that the corrections, which can vary within an
+    # averaging interval, are applied to the unaveraged data
+    if (bda_timebase > 0 or bda_frequencybase > 0) and all_channels_regular:
         common_steps = ["bdaavg", *common_steps]
 
     # WSClean prediction writes the model columns outside DP3, so the data still

@@ -395,6 +395,41 @@ def test_set_obs_parameters_fits_a_supplied_fulljones_file_from_an_earlier_run(f
     assert calls == [(["fast", "fulljones"], [(600.0, 48828.125)])] * len(field.observations)
 
 
+@pytest.mark.parametrize(
+    "calibration_strategy, expected_dd_solution_intervals",
+    [
+        pytest.param(
+            {"dd": ["fast_phase", "medium_phase", "slow_gains"], "di": ["full_jones"]},
+            ["fast", "medium", "slow"],
+            id="di-full-jones",
+        ),
+        pytest.param(
+            {"dd": ["fast_phase", "full_jones"], "di": []},
+            ["fast", "fulljones"],
+            id="dd-full-jones",
+        ),
+    ],
+)
+def test_set_obs_parameters_limits_bda_by_the_dd_solves(
+    field, monkeypatch, calibration_strategy, expected_dd_solution_intervals
+):
+    """Only the DD solves are done on BDA data, so only their intervals limit it."""
+    field.calibration_strategy = calibration_strategy
+    calls = []
+    monkeypatch.setattr(
+        Observation,
+        "set_calibration_parameters",
+        lambda obs, *args, **kwargs: calls.append(kwargs["dd_solution_intervals"]),
+    )
+    monkeypatch.setattr(
+        Observation, "set_calibration_averaging_parameters", lambda *args, **kwargs: None
+    )
+
+    field.set_obs_parameters()
+
+    assert calls == [expected_dd_solution_intervals] * len(field.observations)
+
+
 def test_set_obs_parameters_does_not_average_by_default(field):
     assert field.get_obs_parameters("calibration_timestep") == [1]
     assert field.get_obs_parameters("calibration_freqstep") == [1]

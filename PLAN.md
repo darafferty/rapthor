@@ -1,6 +1,6 @@
 # Post-Merge Development Plan
 
-Updated: 2026-12-10.
+Updated: 2026-12-11.
 
 ## Scope and Review Baseline
 
@@ -123,7 +123,17 @@ multi-node failure. B2 remains the longer-term cluster-service work.
   stand-alone applycal (`d3f236dc`). Since `ba310685` that applycal also applies
   the normalization, correcting the data rather than the model, so it now works
   for every prediction path, including `use_wsclean_predict`
-  (`tests/execution/integration/test_calibrate_dp3.py`).
+  (`tests/execution/integration/test_calibrate_dp3.py`). With image-based or
+  WSClean prediction the normalization h5parm keeps its single direction, which
+  DP3 needs to correct the data (GEC-726).
+- **Follow-up:** the applycal does not scale the weights by the square of the
+  normalization (`updateweights`), so the solves weight the channels
+  differently from a model scaled by it. On data with a normalization rising
+  from 2 to 6 across the band and one slow-gain solution for the band, the
+  amplitudes were 12% off without the weight update and matched the scaled
+  model to 1.2e-7 with it. With frequency smoothing, even the updated weights
+  differ where the normalization changes within the kernel: by 7.4e-5 for a
+  change of 2% across a 3-channel kernel.
 
 #### E02. Resolve the discarded medium-phase result in phase-only DD cycles
 
@@ -613,14 +623,44 @@ fragment alone does not establish a regression in these cases.
   document migration and exercise its parsing/required options. Coordinate
   with B4's broader SKA-Low scientific coverage; that coverage alone does not
   resolve the removed configuration interface.
-- [ ] **D05 — WSClean prediction disables solve BDA (Medium review).**
-  `Parset.__check_and_adjust()` and
-  `build_calibration_dp3_steps()` disable both time/frequency BDA for WSClean
-  prediction; master does not impose that restriction. The WSClean option and
-  upgrade docs omit it, and the warning refers generically to image-based
-  prediction. Establish the supported DP3/model-column combination before
-  removing the guard, or document the limitation and resource consequences.
-  Test explicit BDA requests in each prediction mode. Coordinate with P02/P06.
+- [x] **D05 — Use BDA in the solves with image-based prediction (Medium review).**
+  **Done by GEC-726** ("Use BDA in the calibration with image-based
+  prediction"), with DP3 master (`31211497` keeps the seeds of BDA solves).
+  `bdaavg` comes after `predict`, `applybeam` and `applycal` on the DP3 path
+  and after `applycal` on the WSClean path. The payload builder rejects BDA
+  with DD intervals on these paths. `test_calibrate_dp3.py` checks that BDA
+  solves keep their seeds and that the WSClean-path solves chain through the
+  averaged model columns. The notes below are the state before it.
+  `Parset.__check_and_adjust()` and `build_calibration_dp3_steps()` disable
+  time and frequency BDA for both image-based prediction methods; master
+  averages the data before the WSClean prediction but then drops the DI
+  corrections. The warning names the option, and the parset, prediction and
+  upgrading docs describe the restriction and its cost.
+  - **Blocker:** DDECal ignores `solveN.initialsolutions` on BDA data in DP3
+    6.6 and in the older development build in the test container (6.6-136).
+    A WSClean-path solve seeded with the true phases and one iteration leaves
+    0.64 rad of phase error with BDA, as without seeds, and 1e-7 without BDA.
+    DP3 master fixes this ("Allow initial solutions in ddecal when BDA is
+    enabled", December 2026). DP3 is not pinned: the Dockerfiles default to
+    master and CI builds the DP3 head, so fresh images have the fix. The
+    component path already uses BDA by default, so with older builds its seeds
+    from earlier cycles are lost too.
+  - **Checked with that DP3:** BDAAverager averages every data buffer,
+    including the `extradatacolumns` model columns and the `predict.*`
+    buffers, with the weights and flags of the data. BDA DDECal reuses and
+    keeps the model like DDECal, and applies the solutions to the kept model
+    for scalar, diagonal and full-Jones solves. It supports `datause`, the
+    smoothness and antenna constraints and one solution per direction. DD
+    intervals must stay off: DDECal refuses to correct a kept model with them,
+    and BDA DDECal would apply the wrong sub-solutions to it without an error.
+    On the WSClean path, `[bdaavg,solve1,solve2]` matches the solves without
+    BDA to 2e-5 rad on noiseless data. BDA DDECal rejects BDA rows longer than
+    the solution interval, which `bda_maxinterval` prevents.
+  - **To enable it:** with a DP3 that has the fix, put `bdaavg` after the
+    stand-alone applycal on the WSClean path, and after `predict`,
+    `applybeam` and `applycal` on the DP3 path, so that the corrections are
+    applied before averaging. Test that seeds are used and that the BDA
+    solutions match the solutions without BDA. Coordinate with P06.
 - [ ] **L01 — Shared-facet I/O limits (existing limitation).**
   `tests/integration/test_shared_facet_rw.py` now runs the enabled case with
   three facets and passes with serial WSClean 3.7; the earlier abort did not

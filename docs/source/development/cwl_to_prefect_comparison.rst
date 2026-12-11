@@ -567,7 +567,7 @@ common ancestor.
    * - ``adjust_h5parm_sources``
      - script
      - ``calibrate/h5parm_sources.py``
-     - ``adjust_normalization_h5parm``
+     - ``collect_<solve>``
    * - ``make_region_file``
      - script
      - ``regions.py``

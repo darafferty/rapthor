@@ -35,6 +35,11 @@ EXPECTED_NORMALIZED_AMPLITUDE = 1.0 / np.sqrt(TEST_NORMALIZATION)
 # divides the data by its square, so the solved gains come out at its inverse.
 TEST_DI_AMPLITUDE = 2.0
 EXPECTED_PREAPPLIED_AMPLITUDE = 1.0 / TEST_DI_AMPLITUDE
+# The default baseline-dependent averaging of calibration, in m: on the test MS, it
+# averages the baselines shorter than 20 km in time and those shorter than 5 km in
+# frequency
+BDA_TIMEBASE = 20000.0
+BDA_FREQUENCYBASE = 5000.0
 
 
 def _solve_slot(slot, solve_type, mode, h5parm_path, **overrides):
@@ -293,9 +298,12 @@ def _calibrate_payload(tmp_path, msin, test_ms_info, mode, solves, **options):
     """Return a calibration payload made by the production plan and payload builders.
 
     Every solve covers the whole chunk. ``options`` are ``wsclean_predict``, a
-    ``di_h5parm`` to pre-apply and a ``normalize_h5parm`` to request.
+    ``di_h5parm`` to pre-apply, a ``normalize_h5parm`` to request, ``bda`` to average
+    the data and model with the default baseline-dependent averaging of calibration,
+    ``initialsolutions`` (an h5parm for each slot) to seed the solves and ``maxiter``.
     """
     wsclean_predict = options.get("wsclean_predict", False)
+    bda = options.get("bda", False)
     solve_plan = build_calibration_solve_plan(mode, solves)
     preapply_steps = build_calibration_preapply_steps(
         mode,
@@ -305,11 +313,10 @@ def _calibrate_payload(tmp_path, msin, test_ms_info, mode, solves, **options):
         apply_normalizations=options.get("normalize_h5parm") is not None,
     )
     dp3_steps = build_calibration_dp3_steps(
-        0,
-        0,
+        BDA_TIMEBASE if bda else 0,
+        BDA_FREQUENCYBASE if bda else 0,
         all_channels_regular=True,
         use_image_based_predict=False,
-        use_wsclean_predict=wsclean_predict,
         solve_steps=[solve.step for solve in solve_plan],
         preapply_solutions=bool(preapply_steps),
     )
@@ -325,7 +332,7 @@ def _calibrate_payload(tmp_path, msin, test_ms_info, mode, solves, **options):
         "applycal_h5parm": options.get("di_h5parm"),
         "normalize_h5parm": options.get("normalize_h5parm"),
         "max_threads": 2,
-        "maxiter": 100,
+        "maxiter": options.get("maxiter", 100),
         "llssolver": "qr",
         "propagatesolutions": False,
         "solveralgorithm": "directionsolve",
@@ -345,6 +352,16 @@ def _calibrate_payload(tmp_path, msin, test_ms_info, mode, solves, **options):
         "phase_center_ra": test_ms_info["ra"],
         "phase_center_dec": test_ms_info["dec"],
     }
+    if bda:
+        input_parms.update(
+            {
+                "bda_timebase": BDA_TIMEBASE,
+                "bda_frequencybase": BDA_FREQUENCYBASE,
+                # Up to the whole chunk, the solution interval of every solve
+                "bda_maxinterval": [60.0],
+                "bda_minchannels": [1],
+            }
+        )
     if wsclean_predict:
         # Only the prediction, which this test does without WSClean, reads these.
         input_parms.update(
@@ -377,6 +394,8 @@ def _calibrate_payload(tmp_path, msin, test_ms_info, mode, solves, **options):
                 f"solint_solve{slot}_freqstep": [0],
             }
         )
+        if slot in options.get("initialsolutions", {}):
+            input_parms[f"solve{slot}_initialsolutions_h5parm"] = options["initialsolutions"][slot]
     return calibrate_payload_from_inputs(mode, input_parms, tmp_path.as_posix())
 
 
@@ -426,6 +445,66 @@ def test_wsclean_model_solves_start_from_the_model_with_earlier_solutions_applie
     _assert_phases_match_the_injected_phases(fast, injected_phases, test_ms_info["antennas"][0])
     for phases in medium.values():
         np.testing.assert_allclose(phases, 0.0, atol=0.01)
+
+
+def test_wsclean_model_solves_with_bda_start_from_the_model_with_earlier_solutions_applied(
+    model_columns_ms, test_ms_info, tmp_path
+):
+    """BDA averages the WSClean model columns with the data, so the solves find the
+    same phases as without it, and the second solve finds none left."""
+    _, injected_phases = model_columns_ms
+
+    fast, medium = _run_wsclean_model_solves(model_columns_ms, test_ms_info, tmp_path, bda=True)
+
+    _assert_phases_match_the_injected_phases(fast, injected_phases, test_ms_info["antennas"][0])
+    for phases in medium.values():
+        np.testing.assert_allclose(phases, 0.0, atol=0.01)
+
+
+def _run_dd_fast_phase_solve(model_columns_ms, test_ms_info, tmp_path, **options):
+    """Run a DD fast-phase solve on the model columns, read with the data as on the
+    WSClean path; return the h5parm and its phases."""
+    msin, _ = model_columns_ms
+    tmp_path.mkdir()
+    payload = _calibrate_payload(
+        tmp_path, msin, test_ms_info, "dd", ["fast_phase"], wsclean_predict=True, **options
+    )
+    # The flow names the model columns once WSClean has predicted them.
+    payload["modeldatacolumn"] = "[facet_1,facet_2]"
+    h5parm_path = run_calibrate_chunk(payload, payload["chunks"][0])["solve1"]["path"]
+    return h5parm_path, _relative_solutions(h5parm_path, "phase000", test_ms_info["antennas"][0])
+
+
+def test_bda_solve_starts_from_its_initial_solutions(model_columns_ms, test_ms_info, tmp_path):
+    """A BDA solve of one iteration, seeded with the solutions of a full solve, keeps
+    them. DP3 builds without commit 31211497 ignore the seeds of BDA solves and are
+    left far from the injected phases after one iteration, as the unseeded solve is.
+
+    The model is read with the data, so that BDA averages it: DDECal reads a model
+    named by ``modeldatacolumns`` at the full resolution, and so cannot use it with
+    BDA."""
+    _, injected_phases = model_columns_ms
+    reference = test_ms_info["antennas"][0]
+    seeds, _ = _run_dd_fast_phase_solve(model_columns_ms, test_ms_info, tmp_path / "full")
+
+    _, seeded = _run_dd_fast_phase_solve(
+        model_columns_ms,
+        test_ms_info,
+        tmp_path / "seeded",
+        bda=True,
+        maxiter=1,
+        initialsolutions={1: seeds},
+    )
+    _, unseeded = _run_dd_fast_phase_solve(
+        model_columns_ms, test_ms_info, tmp_path / "unseeded", bda=True, maxiter=1
+    )
+
+    _assert_phases_match_the_injected_phases(seeded, injected_phases, reference)
+    errors = [
+        np.abs(np.angle(np.exp(1j * (unseeded[antenna] - (phase - injected_phases[reference])))))
+        for antenna, phase in injected_phases.items()
+    ]
+    assert np.max(errors) > 0.1
 
 
 def test_wsclean_model_solves_run_when_normalization_is_requested(

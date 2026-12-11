@@ -202,3 +202,30 @@ def test_disabled_direction_dependent_intervals_keep_the_solver(tmp_path, caplog
     assert calibration["dd_interval_factor"] == 1
     assert calibration["solveralgorithm"] == "hybrid"
     assert "Switching off direction-dependent intervals" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "predict_option",
+    [
+        pytest.param("use_image_based_predict", id="dp3-image"),
+        pytest.param("use_wsclean_predict", id="wsclean"),
+    ],
+)
+def test_image_based_prediction_keeps_calibration_bda(tmp_path, caplog, predict_option):
+    """DP3 averages the predicted model with the data and keeps the seed solutions of
+    BDA solves, so BDA stays on with both image-based prediction methods."""
+    with caplog.at_level(logging.WARNING, logger="rapthor:parset"):
+        parset = _prepare_run_from_parset(
+            tmp_path,
+            {
+                "calibration": {
+                    predict_option: "True",
+                    "bda_timebase": "20000.0",
+                    "bda_frequencybase": "5000.0",
+                }
+            },
+        )
+
+    assert parset["calibration_specific"]["bda_timebase"] == 20000.0
+    assert parset["calibration_specific"]["bda_frequencybase"] == 5000.0
+    assert "Switching off BDA" not in caplog.text

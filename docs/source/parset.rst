@@ -247,6 +247,10 @@ The available options are described below under their respective sections.
         phase center, so Rapthor stops with an error if the sky model has sources so far
         from the phase center that the image would reach beyond the horizon.
 
+        Baseline-dependent averaging in the calibration (see :term:`bda_timebase
+        <bda_timebase (calibration)>`) averages the predicted model with the data,
+        after the beam and the corrections are applied.
+
         .. note::
 
             Currently, correction for time and frequency smearing cannot be done
@@ -263,6 +267,9 @@ The available options are described below under their respective sections.
         ``use_image_based_predict``. The model images are made as for
         :term:`use_image_based_predict`. Direction-independent solutions are still applied
         to the data before the solves, as is the flux-scale normalization.
+        Baseline-dependent averaging in the calibration (see :term:`bda_timebase
+        <bda_timebase (calibration)>`) averages the predicted model with the data,
+        after the beam and the corrections are applied.
 
         WSClean predicts into an uncompressed copy of the data of each calibration
         time chunk, which is kept in :term:`dir_working` and removed when the
@@ -477,7 +484,18 @@ The available options are described below under their respective sections.
         calibration, in m (default = 20000). A value of 0 will disable the averaging.
         Depending on the solution time step used during the calibration,
         activating this option may improve the speed of the solve and lower the memory
-        usage during solving.
+        usage during solving. The short baselines are averaged over no more than the
+        shortest solution interval of the direction-dependent solves of the cycle,
+        including any medium-phase or full-Jones solves, and keep at least one
+        channel in each of their solution intervals in frequency.
+
+        .. note::
+
+            DP3 builds without commit 31211497 ("Support initial solutions in
+            the BDA version of DDECal", December 2026), including DP3 6.6,
+            ignore the initial solutions of a solve whenever BDA is used, which
+            is the default. The solves then do not start from the solutions of
+            the earlier cycles.
 
     bda_frequencybase (calibration)
         Maximum baseline used in baseline-dependent frequency averaging (BDA) during the

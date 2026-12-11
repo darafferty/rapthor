@@ -813,23 +813,18 @@ def test_calibrate_flow_submits_image_predict_preparation_tasks(monkeypatch):
     config = ExecutionConfig(task_runner="sync")
     payload = _calibrate_prediction_payload(representative_calibrate_payload())
     payload["image_based_predict"] = True
+    payload["normalize_h5parm"] = "/solutions/normalize.h5"
     region_task = _CapturedTask(lambda index: file_record("/work/calibrate_1/field_facets_ds9.reg"))
     draw_task = _CapturedTask(
         lambda index: [file_record("/work/calibrate_1/calibration_model-term-0.fits")]
     )
     facet_task = _CapturedTask(lambda index: {"patch_names": ["patch1"], "modeldatacolumn": ""})
     wsclean_task = _CapturedTask(lambda index: payload["chunks"][index])
-    normalization_task = _CapturedTask(lambda index: "/work/calibrate_1/normalize.h5")
     calibrate_task, _, _, _, _, finalize_task = _minimal_calibrate_task_graph(monkeypatch, payload)
     monkeypatch.setattr(calibrate_module, "make_predict_region_task", region_task)
     monkeypatch.setattr(calibrate_module, "draw_predict_model_task", draw_task)
     monkeypatch.setattr(calibrate_module, "wsclean_predict_facet_info_task", facet_task)
     monkeypatch.setattr(calibrate_module, "wsclean_predict_chunk_task", wsclean_task)
-    monkeypatch.setattr(
-        calibrate_module,
-        "adjust_prediction_normalization_h5parm_task",
-        normalization_task,
-    )
 
     result = calibrate_module._run_calibrate_prefect_tasks(payload, execution_config=config)
 
@@ -844,10 +839,12 @@ def test_calibrate_flow_submits_image_predict_preparation_tasks(monkeypatch):
     assert draw_task.submissions[0]["options"]["tags"] == ["wsclean"]
     assert facet_task.submissions == []
     assert wsclean_task.submissions == []
-    assert normalization_task.submissions == []
     prepared_payload = calibrate_task.submissions[0]["args"][0]
     assert prepared_payload["predict_regions"] == "/work/calibrate_1/field_facets_ds9.reg"
     assert prepared_payload["predict_images"] == ["/work/calibrate_1/calibration_model-term-0.fits"]
+    # The stand-alone applycal divides the data by the normalization, which DP3
+    # can do only with the single direction of the original h5parm
+    assert prepared_payload["normalize_h5parm"] == "/solutions/normalize.h5"
     _assert_worker_submission_is_serializable(region_task.submissions[0], config)
     _assert_worker_submission_is_serializable(draw_task.submissions[0], config)
     _assert_worker_submission_is_serializable(calibrate_task.submissions[0], config)
@@ -885,7 +882,6 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     plan_task = _CapturedTask(lambda index: models)
     model_draw_task = _CapturedTask(lambda index: file_record(f"/work/model_{index}.fits"))
     wsclean_task = _CapturedTask(lambda index: copy_task.futures[index].result())
-    normalization_task = _CapturedTask(lambda index: "/work/calibrate_1/normalize.h5")
     calibrate_task, _, _, _, _, _ = _minimal_calibrate_task_graph(monkeypatch, payload)
     monkeypatch.setattr(calibrate_module, "make_predict_region_task", region_task)
     monkeypatch.setattr(calibrate_module, "draw_predict_model_task", draw_task)
@@ -894,11 +890,6 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     monkeypatch.setattr(calibrate_module, "plan_wsclean_predict_models_task", plan_task)
     monkeypatch.setattr(calibrate_module, "draw_wsclean_model_task", model_draw_task)
     monkeypatch.setattr(calibrate_module, "wsclean_predict_chunk_task", wsclean_task)
-    monkeypatch.setattr(
-        calibrate_module,
-        "adjust_prediction_normalization_h5parm_task",
-        normalization_task,
-    )
 
     calibrate_module._run_calibrate_prefect_tasks(payload, execution_config=config)
 
@@ -932,7 +923,6 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
         model_draw_task.futures[2:],
     ]
     assert draw_task.submissions == []
-    assert normalization_task.submissions == []
     prepared_payload = calibrate_task.submissions[0]["args"][0]
     assert prepared_payload["predict_regions"] == "/work/calibrate_1/predict_field_facets_ds9.reg"
     assert prepared_payload["modeldatacolumn"] == "[patch1,patch2]"

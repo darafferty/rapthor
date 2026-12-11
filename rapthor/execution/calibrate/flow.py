@@ -19,7 +19,6 @@ from rapthor.execution.calibrate.payloads import (
     CalibratePayload,
 )
 from rapthor.execution.calibrate.prediction import (
-    adjust_prediction_normalization_h5parm,
     copy_wsclean_predict_chunk,
     draw_predict_model_images,
     draw_wsclean_predict_model,
@@ -187,12 +186,6 @@ def _prepare_prediction_payload_with_tasks(
             payload, region_future, config
         )
 
-    normalization_future = None
-    if payload.get("normalize_h5parm"):
-        normalization_future = adjust_prediction_normalization_h5parm_task.with_options(
-            **task_run_options("adjust_normalization_h5parm", tags=["python"])
-        ).submit(payload)
-
     prepared_payload = dict(payload)
     region_record = region_future.result()
     prepared_payload["predict_regions"] = region_record["path"]
@@ -207,9 +200,6 @@ def _prepare_prediction_payload_with_tasks(
         prepared_payload["chunks"] = [future.result() for future in prepared_chunk_futures]
         # The copied chunks hold the data in their DATA column
         prepared_payload["data_colname"] = "DATA"
-
-    if normalization_future is not None:
-        prepared_payload["normalize_h5parm"] = normalization_future.result()
 
     assert_serializable_payload(prepared_payload)
     return prepared_payload
@@ -533,16 +523,6 @@ def wsclean_predict_chunk_task(
             config,
             shell_operation_cls=shell_operation_cls,
         )
-    assert_serializable_payload(result)
-    return result
-
-
-@task(name="adjust_normalization_h5parm")
-def adjust_prediction_normalization_h5parm_task(payload: CalibratePayload) -> str:
-    """Prefect task wrapper for prediction-time normalization h5parm adjustment."""
-    assert_serializable_payload(payload)
-    with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
-        result = adjust_prediction_normalization_h5parm(payload)
     assert_serializable_payload(result)
     return result
 

@@ -8,6 +8,19 @@ Version 3.1 (unreleased)
 
 This release includes the following changes:
 
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      calibration solves now use baseline-dependent averaging (see
+      :term:`bda_timebase <bda_timebase (calibration)>`), which makes them
+      faster and lowers their memory use. DP3 averages the predicted model with
+      the data, after the beam and the corrections are applied. It was switched
+      off, with a warning, because DP3 6.6 ignores the seed solutions of BDA
+      solves, which DP3 commit 31211497 fixes.
+    - The baseline-dependent averaging of the calibration (see
+      :term:`bda_timebase <bda_timebase (calibration)>`) now also fits the
+      solution intervals of medium-phase and direction-dependent full-Jones
+      solves. Earlier versions used only the fast-phase and slow-gain
+      intervals, so DP3 stopped when a medium-phase solve had the shortest
+      interval.
     - The visibilities can now be averaged before the direction-dependent
       calibration solves, which speeds up calibration and reduces memory usage 
       (see :term:`average_visibilities <average_visibilities (calibration)>`).
@@ -152,6 +165,15 @@ This release includes the following changes:
       earlier solves had already found.
       The same applied to the direction-independent ``["fast_phase",
       "medium_phase", "slow_gains"]`` strategy, which is fixed as well.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      calibration no longer fails when a flux-scale normalization is applied and
+      there is more than one calibration patch, and it no longer changes the
+      normalization h5parm, which may be the :term:`input_normalization_h5parm`.
+      Earlier versions gave the file itself one direction per calibration patch,
+      which DP3 cannot use when it divides the data by the normalization, and
+      which imaging and later cycles with a different number of patches could
+      not use either. An :term:`input_normalization_h5parm` that was rewritten in
+      this way should be replaced by the original file.
     - With :term:`use_wsclean_predict`, WSClean now predicts the model only for
       the time range of each calibration chunk, which DP3 copies from the input
       data. Earlier versions copied the whole Measurement Set for every chunk

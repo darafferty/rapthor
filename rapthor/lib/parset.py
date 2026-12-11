@@ -338,15 +338,6 @@ class Parset:
             )
             options["use_image_based_predict"] = False
 
-        if (options["use_image_based_predict"] or options["use_wsclean_predict"]) and (
-            options["bda_timebase"] > 0 or options["bda_frequencybase"] > 0
-        ):
-            log.warning(
-                "Switching off BDA during solving, since image-based prediction is activated."
-            )
-            options["bda_timebase"] = 0
-            options["bda_frequencybase"] = 0
-
         # Imaging options
         options = settings["imaging"]
 

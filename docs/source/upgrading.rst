@@ -109,7 +109,10 @@ Calibration carried between cycles
     Earlier solutions can still seed the same solve in the same calibration
     mode. DD seeds need not have the same direction names or count: DP3 uses
     the nearest h5parm direction for each new direction. Seeding the optimizer
-    does not apply those solutions as corrections to the data.
+    does not apply those solutions as corrections to the data. DP3 builds
+    without commit 31211497 ignore the seeds when baseline-dependent averaging
+    is used in the calibration, which is the default (see
+    :term:`bda_timebase <bda_timebase (calibration)>`).
 
     Related documentation: :ref:`calibration_strategy_details`.
 
@@ -166,6 +169,19 @@ WSClean prediction channels
 
     Related documentation: :term:`wsclean_predict_bw` controls prediction
     frequency grouping.
+
+Baseline-dependent averaging with image-based prediction
+    With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+    calibration solves use baseline-dependent averaging, as with the normal
+    prediction: DP3 averages the predicted model with the data, after the beam
+    and the corrections are applied. Earlier versions switched it off with a
+    warning. With :term:`use_wsclean_predict`, the latest CWL version wrote a
+    copy of the data with baseline-dependent averaging, which WSClean predicted
+    into, but then left out the direction-independent corrections without a
+    warning. The solves keep their seed solutions only with a DP3 build that
+    has commit 31211497 (see :term:`bda_timebase <bda_timebase (calibration)>`).
+
+    Related documentation: :term:`bda_timebase <bda_timebase (calibration)>`.
 
 Model images of several sectors
     When several sectors are imaged, ``field-MFS-model-pb.fits`` and
