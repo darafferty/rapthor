@@ -448,6 +448,11 @@ fail_on_calibration_oom_risk = False
 # Experimental
 calibration_solves_per_node = 1
 
+# Keep each of the calibration solves that share a node on the CPUs of one NUMA
+# node (usually a socket), so that it mostly uses the memory of that NUMA node
+# (default = False). Experimental
+calibration_numa_binding = False
+
 # Maximum number of cores and threads per task to use on each node (default = 0
 # = all)
 max_cores = 0

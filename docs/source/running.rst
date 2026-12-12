@@ -338,7 +338,9 @@ be split into fewer chunks in cycles that solve for slow gains than in cycles
 that solve only for phases. Keep one Dask worker on each node: with
 :term:`calibration_solves_per_node` above 1, Rapthor runs several calibration
 solves at once within one task on a node, and the chunks are planned for that
-many solves on each node. WSClean can also spread the imaging of a sector
+many solves on each node. On nodes with several NUMA nodes (usually one per
+socket, see ``lscpu``), :term:`calibration_numa_binding` keeps each of these
+solves on the processors of one NUMA node. WSClean can also spread the imaging of a sector
 over several nodes if :term:`use_mpi` is set.
 
 .. note::

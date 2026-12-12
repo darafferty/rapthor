@@ -277,7 +277,9 @@ task that runs an external command also writes its output to
        chunk or set solves at once, one DP3 process each with a share of the
        threads, so that only the solves share a node and every other task
        keeps a worker's node to itself; the operation limits their number by
-       the DP3 memory estimate. The task is named after its solves, such as
+       the DP3 memory estimate. With :term:`calibration_numa_binding`, the
+       task keeps each DP3 process on the CPUs of one NUMA node, which it
+       inherits from the thread that starts it. The task is named after its solves, such as
        ``solve_chunks_1-3`` or ``solve_chunk_1_sets_1-3``, and the output of
        each solve is labelled with it, such as ``[chunk_1_set_2]``, in the
        task's log and logged in a file of its own, such as

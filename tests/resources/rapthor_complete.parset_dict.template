@@ -58,6 +58,7 @@
                       'max_threads': 64,
                       'filter_skymodel_ncores': 20,
                       'calibration_solves_per_node': 2,
+                      'calibration_numa_binding': True,
                       'fail_on_calibration_oom_risk': False,
                       'mem_per_node_gb': 256,
                       'parallel_gridding_tasks': 16,

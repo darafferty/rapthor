@@ -137,6 +137,7 @@
         "mem_per_node_gb": 0,
         "fail_on_calibration_oom_risk": false,
         "calibration_solves_per_node": 1,
+        "calibration_numa_binding": false,
         "max_cores": 0,
         "max_threads": 0,
         "filter_skymodel_ncores": 0,

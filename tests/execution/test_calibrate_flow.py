@@ -38,6 +38,7 @@ from rapthor.execution.calibrate.flow import (
 from rapthor.execution.calibrate.solves import (
     build_calibrate_chunk_command,
     initialsolutions_soltab,
+    run_calibrate_chunk,
     run_calibrate_chunks,
     shift_solution_frequencies,
     thinned_solution_frequency_offset,
@@ -45,6 +46,7 @@ from rapthor.execution.calibrate.solves import (
 from rapthor.execution.calibrate.validation import validate_calibrate_payload
 from rapthor.execution.commands import normalize_command
 from rapthor.execution.config import ExecutionConfig
+from rapthor.execution.numa import format_cpu_list
 from rapthor.lib.field import Field as RapthorField
 from rapthor.lib.records import (
     directory_record,
@@ -4148,6 +4150,77 @@ def test_run_calibrate_chunks_waits_for_every_solve_before_raising(
 
     assert len(FailingFirstShellOperation.instances) == 2
     assert (tmp_path / "fast_phase_1.h5parm").is_file()
+
+
+@pytest.mark.parametrize(
+    "binding, expected",
+    [
+        pytest.param(
+            True,
+            [("0-1", 1), ("2-3", 2), ("0-1", 1)],
+            id="bound",
+        ),
+        pytest.param(False, [(None, 2)] * 3, id="not-bound"),
+    ],
+)
+def test_run_calibrate_chunks_binds_the_solves_to_numa_nodes(
+    tmp_path, monkeypatch, caplog, binding, expected
+):
+    """With calibration_numa_binding, the solves of a task take turns over the NUMA
+    nodes, each with no more threads than its NUMA node has CPUs for its solves."""
+    caplog.set_level("INFO", logger="rapthor:calibrate")
+    monkeypatch.setattr(
+        calibrate_solves, "numa_node_cpus", lambda: {0: frozenset({0, 1}), 1: frozenset({2, 3})}
+    )
+    solved = []
+
+    def fake_run_calibrate_chunk(payload, chunk, config, shell_operation_cls, name, cpus):
+        solved.append((name, cpus, payload["max_threads"]))
+        return {}
+
+    monkeypatch.setattr(calibrate_solves, "run_calibrate_chunk", fake_run_calibrate_chunk)
+    payload = calibrate_payload_from_inputs("dd", _dd_fast_phase_input_parms(), tmp_path)
+    payload = {**payload, "max_threads": 6}
+    names = ["chunk_1", "chunk_2", "chunk_3"]
+
+    run_calibrate_chunks(
+        payload,
+        [payload["chunks"][0]] * 3,
+        names,
+        execution_config=ExecutionConfig(task_runner="sync", calibration_numa_binding=binding),
+    )
+
+    assert [
+        (format_cpu_list(cpus) if cpus else None, threads)
+        for _, cpus, threads in sorted(solved, key=lambda solve: solve[0])
+    ] == expected
+    bound_messages = [message for message in caplog.messages if "on NUMA node" in message]
+    assert len(bound_messages) == (3 if binding else 0)
+
+
+def test_run_calibrate_chunk_keeps_dp3_on_the_given_cpus(
+    tmp_path, monkeypatch, fake_calibrate_shell_operation_cls
+):
+    """The CPUs of a solve's NUMA node reach the command that runs DP3."""
+    run_external_command = calibrate_solves.run_external_command
+    bound_cpus = []
+
+    def recording_run_external_command(command, *args, cpus=None, **kwargs):
+        bound_cpus.append((normalize_command(command)[0], cpus))
+        return run_external_command(command, *args, cpus=cpus, **kwargs)
+
+    monkeypatch.setattr(calibrate_solves, "run_external_command", recording_run_external_command)
+    payload = calibrate_payload_from_inputs("dd", _dd_fast_phase_input_parms(), tmp_path)
+
+    run_calibrate_chunk(
+        payload,
+        payload["chunks"][0],
+        ExecutionConfig(task_runner="sync"),
+        fake_calibrate_shell_operation_cls,
+        cpus=frozenset({0, 1}),
+    )
+
+    assert bound_cpus == [("DP3", frozenset({0, 1}))]
 
 
 def test_run_calibrate_flow_reruns_a_failed_channel_set(

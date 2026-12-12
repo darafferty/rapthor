@@ -397,6 +397,32 @@ def test_run_shell_command_labels_the_streamed_output_of_a_command(tmp_path, cap
     assert any("[chunk_1_set_2] first\n[chunk_1_set_2] second" in message for message in messages)
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "sched_setaffinity"), reason="CPU affinity is not supported here"
+)
+def test_run_shell_command_keeps_a_command_on_its_cpus(tmp_path):
+    """A command bound to CPUs, such as those of a NUMA node, runs only on them, and
+    the CPUs are recorded; the thread that starts it is no longer bound afterwards."""
+    allowed = os.sched_getaffinity(0)
+    cpu = min(allowed)
+    pipeline_working_dir = tmp_path / "work" / "pipelines" / "calibrate_1"
+    pipeline_working_dir.mkdir(parents=True)
+
+    run_shell_command(
+        ShellCommand(
+            [sys.executable, "-c", "import os; print(sorted(os.sched_getaffinity(0)))"],
+            working_directory=str(pipeline_working_dir),
+            cpus=frozenset({cpu}),
+        ),
+        ExecutionConfig(stream_output=False),
+    )
+
+    record = json.loads((tmp_path / "work" / "logs" / "commands.jsonl").read_text())
+    assert record["cpus"] == str(cpu)
+    assert f"[{cpu}]" in Path(record["output_log"]).read_text()
+    assert os.sched_getaffinity(0) == allowed
+
+
 def test_run_shell_command_batches_nearby_output_lines(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="rapthor:shell")
 

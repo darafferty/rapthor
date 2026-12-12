@@ -31,6 +31,7 @@ def test_execution_config_defaults_from_empty_parset(monkeypatch):
     assert config.fits_preview_clip_percentile == 99.9
     assert config.batch_system == "single_machine"
     assert config.fail_on_calibration_oom_risk is False
+    assert config.calibration_numa_binding is False
     assert config.local_scratch_dir is None
     assert config.keep_temporary_files is False
 
@@ -59,6 +60,7 @@ def test_execution_config_reads_cluster_specific_values():
                 "cpus_per_task": 32,
                 "mem_per_node_gb": 256,
                 "fail_on_calibration_oom_risk": True,
+                "calibration_numa_binding": True,
                 "use_container": True,
                 "container_type": "singularity",
                 "local_scratch_dir": "/local",
@@ -87,6 +89,7 @@ def test_execution_config_reads_cluster_specific_values():
     assert config.cpus_per_task == 32
     assert config.mem_per_node_gb == 256
     assert config.fail_on_calibration_oom_risk is True
+    assert config.calibration_numa_binding is True
     assert config.use_container is True
     assert config.container_type == "singularity"
     assert config.local_scratch_dir == "/local"

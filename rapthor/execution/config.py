@@ -37,6 +37,7 @@ class ExecutionConfig:
     cpus_per_task: int = 0
     mem_per_node_gb: int = 0
     fail_on_calibration_oom_risk: bool = False
+    calibration_numa_binding: bool = False
     use_container: bool = False
     container_type: Optional[str] = None
     local_scratch_dir: Optional[str] = None
@@ -120,6 +121,9 @@ class ExecutionConfig:
             fail_on_calibration_oom_risk=_as_bool(
                 cluster.get("fail_on_calibration_oom_risk", False),
                 "fail_on_calibration_oom_risk",
+            ),
+            calibration_numa_binding=_as_bool(
+                cluster.get("calibration_numa_binding", False), "calibration_numa_binding"
             ),
             use_container=_as_bool(cluster.get("use_container", False), "use_container"),
             container_type=_optional_str(cluster.get("container_type")),

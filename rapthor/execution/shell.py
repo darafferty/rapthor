@@ -19,6 +19,7 @@ from typing import Mapping, Optional
 from rapthor.execution.commands import CommandInput, command_to_string, normalize_command
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.environments import EnvironmentOverrides
+from rapthor.execution.numa import bound_thread, format_cpu_list
 from rapthor.execution.scratch import task_temporary_directory, temporary_environment
 from rapthor.execution.task_metrics import current_prefect_task_metadata
 
@@ -75,6 +76,8 @@ class ShellCommand:
     name: Optional[str] = None
     # Added to the name of the output log of a task that runs several commands at once
     log_suffix: Optional[str] = None
+    # The CPUs the command is kept on (None for all), such as those of a NUMA node
+    cpus: Optional[frozenset[int]] = None
 
     @property
     def command_string(self) -> str:
@@ -89,6 +92,7 @@ def run_external_command(
     environment: Optional[EnvironmentOverrides] = None,
     name: Optional[str] = None,
     log_suffix: Optional[str] = None,
+    cpus: Optional[frozenset[int]] = None,
     shell_operation_cls=None,
 ):
     """Execute a command with child-only environment overrides (None means unset)."""
@@ -99,6 +103,7 @@ def run_external_command(
             working_directory=working_directory,
             name=name,
             log_suffix=log_suffix,
+            cpus=cpus,
         ),
         execution_config,
         shell_operation_cls=shell_operation_cls,
@@ -282,6 +287,8 @@ def write_command_log_record(
         "command_string": shell_command.command_string,
         "environment": dict(shell_command.environment),
     }
+    if shell_command.cpus:
+        record["cpus"] = format_cpu_list(shell_command.cpus)
     if started_at is not None:
         record["started_at"] = started_at.isoformat()
     if finished_at is not None:
@@ -442,13 +449,15 @@ def _run_captured_shell_command(
         )
 
         process_start_time = time.monotonic()
-        process = subprocess.Popen(
-            process_args,
-            cwd=shell_command.working_directory,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
+        # The process inherits the CPUs of the thread that starts it
+        with bound_thread(shell_command.cpus):
+            process = subprocess.Popen(
+                process_args,
+                cwd=shell_command.working_directory,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            )
 
         _forward_output(process, output_log_handle, command_logger, label=shell_command.log_suffix)
 

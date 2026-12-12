@@ -1,6 +1,7 @@
 """Calibration solve chunk execution helpers."""
 
 import contextvars
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Mapping, Optional
@@ -17,9 +18,12 @@ from rapthor.execution.calibrate.commands import (
 from rapthor.execution.calibrate.payloads import CalibrateChunkPayload, CalibratePayload
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.environments import dp3_environment
+from rapthor.execution.numa import format_cpu_list, numa_node_cpus, spread_over_numa_nodes
 from rapthor.execution.outputs import require_file
 from rapthor.execution.payloads import validate_required_list
 from rapthor.execution.shell import run_external_command
+
+log = logging.getLogger("rapthor:calibrate")
 
 SOLVE_TYPE_LABELS = {
     "fast_phase": "fast phase",
@@ -35,8 +39,12 @@ def run_calibrate_chunk(
     execution_config: Optional[ExecutionConfig] = None,
     shell_operation_cls=None,
     log_suffix: Optional[str] = None,
+    cpus: Optional[frozenset[int]] = None,
 ) -> dict:
-    """Run one calibration chunk, adding log_suffix to the name of its output log."""
+    """Run one calibration chunk, adding log_suffix to the name of its output log.
+
+    The DP3 process is kept on ``cpus`` if given.
+    """
     config = execution_config or ExecutionConfig(task_runner="sync")
     pipeline_working_dir = str(payload["pipeline_working_dir"])
     command = build_calibrate_chunk_command(payload, chunk)
@@ -49,6 +57,7 @@ def run_calibrate_chunk(
         config,
         environment=dp3_environment(),
         log_suffix=log_suffix,
+        cpus=cpus,
         shell_operation_cls=shell_operation_cls,
     )
     output_records = solve_output_records(payload, chunk)
@@ -71,25 +80,42 @@ def run_calibrate_chunks(
 
     Each chunk is solved by a DP3 process of its own, with an equal share of the
     threads, and the output of its command is logged under the task name followed
-    by its own name. All the processes are waited
-    for before an error is raised, so that none is left running.
+    by its own name. With calibration_numa_binding, the processes are spread over
+    the NUMA nodes of the machine and each is kept on the CPUs of its node (see
+    spread_over_numa_nodes). All the processes are waited for before an error is
+    raised, so that none is left running.
     """
-    shared_payload = {**payload, "max_threads": max(1, int(payload["max_threads"]) // len(chunks))}
+    config = execution_config or ExecutionConfig(task_runner="sync")
+    nodes = numa_node_cpus() if config.calibration_numa_binding else {}
+    spread = spread_over_numa_nodes(len(chunks), int(payload["max_threads"]), nodes)
+    if config.calibration_numa_binding and spread[0][0] is None:
+        log.info("Not binding the solves to NUMA nodes, as fewer than two are available")
     with ThreadPoolExecutor(max_workers=len(chunks)) as executor:
-        # Each thread runs in a copy of the context of the task, so that the commands
-        # are logged to the task
-        futures = [
-            executor.submit(
-                contextvars.copy_context().run,
-                run_calibrate_chunk,
-                shared_payload,
-                chunk,
-                execution_config,
-                shell_operation_cls,
-                name,
+        futures = []
+        for chunk, name, (node, threads) in zip(chunks, names, spread, strict=True):
+            cpus = None if node is None else nodes[node]
+            if cpus is not None:
+                log.info(
+                    "Solving %s on NUMA node %d (CPUs %s) with %d threads",
+                    name,
+                    node,
+                    format_cpu_list(cpus),
+                    threads,
+                )
+            # Each thread runs in a copy of the context of the task, so that the
+            # commands are logged to the task
+            futures.append(
+                executor.submit(
+                    contextvars.copy_context().run,
+                    run_calibrate_chunk,
+                    {**payload, "max_threads": threads},
+                    chunk,
+                    execution_config,
+                    shell_operation_cls,
+                    name,
+                    cpus,
+                )
             )
-            for chunk, name in zip(chunks, names, strict=True)
-        ]
     return [future.result() for future in futures]
 
 

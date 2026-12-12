@@ -73,6 +73,8 @@ This release includes the following changes:
       sharing its threads, set by the experimental option
       :term:`calibration_solves_per_node` (default 1). Fewer run at once when
       they would not fit in the memory of the node by the DP3 memory estimate.
+      The experimental option :term:`calibration_numa_binding` keeps each of
+      these solves on the processors of one NUMA node, such as one socket.
     - The selfcal summary in ``logs/diagnostics.txt`` now describes the result
       of selfcal after a final cycle. Earlier versions reported that no selfcal
       was done whenever a final cycle followed it. The summary also no longer

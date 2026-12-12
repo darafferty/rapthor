@@ -1257,6 +1257,33 @@ for how these options are used.
         time. This option is experimental: its gain in speed depends on the node and
         on the solves, and it is still being measured.
 
+    calibration_numa_binding
+        Keep each of the calibration solves that share a node on the processors of
+        one NUMA node (default = ``False``). Many large nodes have two or more
+        NUMA nodes, usually one per socket, each with memory of its own that its
+        processors reach faster than the memory of the others. ``lscpu`` lists
+        them, for example ``NUMA node0 CPU(s): 0-47,96-143``. When this option is
+        set and a node runs several solves at once (see
+        :term:`calibration_solves_per_node`), the solves are spread over the NUMA
+        nodes in turn and each is kept on the processors of its NUMA node, so that
+        it mostly uses the memory of that NUMA node. A solve uses the memory of
+        another NUMA node only when that of its own is full, so this does not
+        lower the memory available to it.
+
+        Each solve gets its share of :term:`max_threads`, but no more threads than
+        its NUMA node has processors for the solves on it. For example, on a node
+        with two NUMA nodes of 96 processors each and ``max_threads = 192``, two
+        solves at once get one NUMA node and 96 threads each, and three solves get
+        48, 64 and 48 threads. Choose :term:`calibration_solves_per_node` as a
+        multiple of the number of NUMA nodes, so that every NUMA node has the same
+        number of solves. Only the processors that the job may use count, so a
+        Slurm job given part of a node uses the NUMA nodes of that part. The NUMA
+        node of each solve is logged and recorded in
+        ``dir_working/logs/commands.jsonl``. A solve that runs alone on a node,
+        and every other command, is not kept on a NUMA node. This option has no
+        effect on macOS. This option is experimental: its gain in speed is still
+        being measured.
+
     max_cores
         Maximum number of cores per task to use on each node (default = 0 = all).
 
