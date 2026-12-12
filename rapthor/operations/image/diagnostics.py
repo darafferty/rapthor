@@ -1,5 +1,26 @@
 """Image diagnostic reporting helpers used by image operation finalizers."""
 
+_SOURCE_FINDER_NAMES = {"bdsf": "PyBDSF", "hebog": "Hebog"}
+
+
+def describe_source_finder(diagnostics_dict):
+    """
+    Return the name of the finder whose sources Rapthor used, and in a dual run
+    a note of how many PyBDSF found and how many of them matched.
+
+    Diagnostics without a source_finding entry come from PyBDSF, the default.
+    """
+    source_finding = diagnostics_dict.get("source_finding") or {}
+    selected = source_finding.get("selected", "bdsf")
+    finder = _SOURCE_FINDER_NAMES.get(selected, selected)
+    comparison = source_finding.get("comparison")
+    if not comparison:
+        return finder, ""
+    return finder, (
+        f" (PyBDSF found {comparison['pybdsf']['source_count']}, "
+        f"{comparison['matched_source_count']} matched)"
+    )
+
 
 def report_sector_diagnostics(sector_name, diagnostics_dict, log):
     """
@@ -55,10 +76,17 @@ def report_sector_diagnostics(sector_name, diagnostics_dict, log):
         ):
             log.warning("The dynamic range is 0, likely indicating a problem with the processing.")
 
-        log.info("    Number of sources found by PyBDSF = %s", diagnostics_dict["nsources"])
+        finder, comparison = describe_source_finder(diagnostics_dict)
+        log.info(
+            "    Number of sources found by %s = %s%s",
+            finder,
+            diagnostics_dict["nsources"],
+            comparison,
+        )
         if diagnostics_dict["nsources"] == 0:
             log.warning(
-                "No sources were found by PyBDSF, possibly indicating a problem with the processing."
+                "No sources were found by %s, possibly indicating a problem with the processing.",
+                finder,
             )
         log.info("    Reference frequency = %.1f MHz", diagnostics_dict["freq"] / 1e6)
         log.info(
