@@ -127,3 +127,46 @@ def test_make_report_describes_the_selfcal_result(
     make_report(field, str(outfile))
 
     assert outfile.read_text().splitlines()[1] == f"  {expected}"
+
+
+def test_make_report_names_the_source_finder_of_each_cycle(tmp_path):
+    """Each cycle's source count says which finder found it, and PyBDSF's in a dual run."""
+    image_diagnostics = {
+        "min_rms_flat_noise": 2.0e-5,
+        "min_rms_true_sky": 2.5e-5,
+        "theoretical_rms": 1.0e-5,
+        "median_rms_flat_noise": 3.0e-5,
+        "median_rms_true_sky": 3.5e-5,
+        "dynamic_range_global_true_sky": 12.0,
+    }
+    sector = SimpleNamespace(
+        name="sector_1",
+        diagnostics=[
+            {**image_diagnostics, "cycle_number": 1, "nsources": 7},
+            {
+                **image_diagnostics,
+                "cycle_number": 2,
+                "nsources": 10,
+                "source_finding": {
+                    "selected": "hebog",
+                    "comparison": {"pybdsf": {"source_count": 9}, "matched_source_count": 8},
+                },
+            },
+        ],
+    )
+    field = SimpleNamespace(
+        selfcal_state=None,
+        selfcal_cycle_number=None,
+        do_final=False,
+        cycle_number=2,
+        calibration_diagnostics=[],
+        imaging_sectors=[sector],
+    )
+    outfile = tmp_path / "diagnostics.txt"
+
+    make_report(field, str(outfile))
+
+    lines = outfile.read_text().splitlines()
+    assert "  Number of sources found:" in lines
+    assert "    cycle 1: 7 by PyBDSF" in lines
+    assert "    cycle 2: 10 by Hebog (PyBDSF found 9, 8 matched)" in lines

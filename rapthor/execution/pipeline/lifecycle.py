@@ -11,6 +11,7 @@ from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA
 from rapthor.lib.observation import Observation
 from rapthor.lib.records import partial_product_path
 from rapthor.lib.strategy import default_calibration_strategy
+from rapthor.operations.image.diagnostics import describe_source_finder
 
 log = logging.getLogger("rapthor")
 
@@ -488,7 +489,7 @@ def _image_report_lines(sector):
     min_rms_lines = ["  Minimum image noise (uJy/beam):\n"]
     median_rms_lines = ["  Median image noise (uJy/beam):\n"]
     dynamic_range_lines = ["  Image dynamic range:\n"]
-    nsources_lines = ["  Number of sources found by PyBDSF:\n"]
+    nsources_lines = ["  Number of sources found:\n"]
     for diagnostics in sector.diagnostics:
         min_rms_lines.append(
             f"    cycle {diagnostics['cycle_number']}: "
@@ -505,8 +506,10 @@ def _image_report_lines(sector):
             f"    cycle {diagnostics['cycle_number']}: "
             f"{diagnostics['dynamic_range_global_true_sky']:.1f}\n"
         )
+        finder, comparison = describe_source_finder(diagnostics)
         nsources_lines.append(
-            f"    cycle {diagnostics['cycle_number']}: {diagnostics['nsources']}\n"
+            f"    cycle {diagnostics['cycle_number']}: {diagnostics['nsources']} "
+            f"by {finder}{comparison}\n"
         )
 
     output_lines.extend(min_rms_lines)

@@ -2083,6 +2083,46 @@ def test_report_sector_diagnostics_returns_best_non_nvss_flux_ratio(mocker):
 
 
 @pytest.mark.parametrize(
+    ("source_finding", "expected"),
+    [
+        pytest.param(None, "Number of sources found by PyBDSF = 10", id="pybdsf"),
+        pytest.param({"selected": "hebog"}, "Number of sources found by Hebog = 10", id="hebog"),
+        pytest.param(
+            {
+                "selected": "hebog",
+                "comparison": {"pybdsf": {"source_count": 9}, "matched_source_count": 8},
+            },
+            "Number of sources found by Hebog = 10 (PyBDSF found 9, 8 matched)",
+            id="dual-run",
+        ),
+    ],
+)
+def test_report_sector_diagnostics_names_the_source_finder(mocker, source_finding, expected):
+    """The source count names the finder whose sources Rapthor used."""
+    diagnostics = {
+        "theoretical_rms": 1.0e-5,
+        "min_rms_flat_noise": 2.0e-5,
+        "median_rms_flat_noise": 3.0e-5,
+        "dynamic_range_global_flat_noise": 10.0,
+        "min_rms_true_sky": 2.5e-5,
+        "median_rms_true_sky": 3.5e-5,
+        "dynamic_range_global_true_sky": 12.0,
+        "nsources": 10,
+        "freq": 150.0e6,
+        "beam_fwhm": [0.001, 0.002, 45.0],
+        "unflagged_data_fraction": 0.9,
+    }
+    if source_finding is not None:
+        diagnostics["source_finding"] = source_finding
+    log = mocker.Mock()
+
+    report_sector_diagnostics("sector_1", diagnostics, log)
+
+    messages = [call.args[0] % call.args[1:] for call in log.info.call_args_list]
+    assert f"    {expected}" in messages
+
+
+@pytest.mark.parametrize(
     ("number", "limit", "expected"),
     [
         (12, 12, 12),
