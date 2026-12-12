@@ -285,8 +285,7 @@ def test_dual_run_retains_separate_products_and_selects_hebog(tmp_path):
 
 
 @pytest.mark.prefect
-@pytest.mark.parametrize("daemon,executor", [(False, "processes"), (True, "threads")])
-def test_native_prefect_task_on_single_threaded_dask_worker(tmp_path, daemon, executor):
+def test_native_prefect_task_on_single_threaded_dask_worker(tmp_path):
     """The real production task runs Hebog's tasks on worker processes it starts.
 
     Dask starts daemonic workers by default, which cannot start processes.
@@ -314,7 +313,7 @@ def test_native_prefect_task_on_single_threaded_dask_worker(tmp_path, daemon, ex
 
     with (
         prefect_test_harness(server_startup_timeout=None),
-        dask.config.set({"distributed.worker.daemon": daemon}),
+        dask.config.set({"distributed.worker.daemon": False}),
         LocalCluster(
             n_workers=1, threads_per_worker=1, memory_limit=8e9, dashboard_address=None
         ) as cluster,
@@ -325,7 +324,7 @@ def test_native_prefect_task_on_single_threaded_dask_worker(tmp_path, daemon, ex
         )()
     summary = json.loads(Path(result["diagnostics"]["path"]).read_text())
     assert summary["nsources"] == 1
-    assert summary["source_finding"]["executor"] == executor
+    assert summary["source_finding"]["executor"] == "processes"
     assert summary["source_finding"]["cores"] == 2
 
 
@@ -366,18 +365,16 @@ def test_dask_worker_runs_the_tasks_on_worker_processes(tmp_path, monkeypatch):
     assert Table.read(processes[5]["path"]).pformat() == Table.read(threads[5]["path"]).pformat()
 
 
-def test_daemonic_dask_worker_keeps_threads_and_warns(tmp_path, monkeypatch, caplog):
-    """A daemonic process cannot start worker processes, so the step runs slower."""
+def test_daemonic_dask_worker_fails_the_step_and_names_the_setting(tmp_path, monkeypatch):
+    """A daemonic process cannot start worker processes; threads would be far slower."""
     from types import SimpleNamespace
 
     sector, inputs = sector_inputs(tmp_path)
     on_dask_worker(monkeypatch)
     monkeypatch.setattr(hebog_filter, "current_process", lambda: SimpleNamespace(daemon=True))
-    result = invoke(tmp_path, sector, inputs, task_runner="external_dask")
-    summary = json.loads(Path(result[2]["path"]).read_text())["source_finding"]
-    assert summary["executor"] == "threads"
-    assert summary["worker_process_bytes"] == 0
-    assert "distributed.worker.daemon" in caplog.text
+    with pytest.raises(RuntimeError, match="DASK_DISTRIBUTED__WORKER__DAEMON=False"):
+        invoke(tmp_path, sector, inputs, task_runner="external_dask")
+    assert not list(tmp_path.glob("*.image_diagnostics.json"))
 
 
 def test_one_core_runs_on_one_thread(tmp_path, monkeypatch):

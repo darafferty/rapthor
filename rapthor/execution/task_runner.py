@@ -136,7 +136,7 @@ def start_local_dask_cluster(
     # Rapthor's tasks may start processes of their own, such as the worker
     # processes of native Hebog source finding, which a daemonic process
     # cannot. Dask reads this as each worker process starts, so a worker its
-    # nanny restarts later is daemonic again and runs Hebog on threads.
+    # nanny restarts later is daemonic again and fails native Hebog's step.
     import dask
 
     with dask.config.set({"distributed.worker.daemon": False}):

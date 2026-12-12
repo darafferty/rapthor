@@ -266,7 +266,7 @@ Rapthor checks that the scheduler can be reached and that it has at least one
 worker before the run starts. Each worker should run one task at a time, so
 start the workers with ``--nthreads 1``. Start them non-daemonic, as above, so
 that tasks such as native Hebog source finding can start worker processes of
-their own; on a daemonic worker Hebog runs on threads, about half as fast.
+their own; on a daemonic worker Hebog's filter step fails.
 
 
 .. _running_on_cluster:
