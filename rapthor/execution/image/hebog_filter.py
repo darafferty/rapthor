@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -201,6 +202,18 @@ def _native_filter(
 ) -> tuple[RapthorSourceFindingResult, dict]:
     _require_sky_models(inputs)
     budget, worker_processes = _memory_budget(config, ncores)
+    header = fits.getheader(inputs.detection_image)
+    logger.info(
+        "Hebog: finding sources in %s (%d x %d pixels) with the %s profile and %s "
+        "background on %d %s",
+        inputs.detection_image.name,
+        header["NAXIS1"],
+        header["NAXIS2"],
+        compatibility.profile,
+        compatibility.background,
+        ncores,
+        "worker processes" if worker_processes else "threads",
+    )
     request = RapthorSourceFindingRequest(
         true_sky_image_path=inputs.detection_image,
         flat_noise_image_path=inputs.flat_noise_image,
@@ -210,14 +223,48 @@ def _native_filter(
     # The image's peaks bound what Hebog publishes; peeled bright sources
     # are already subtracted from it and hold no analysis memory.
     memory = sector_memory(request, compatibility, budget, worker_processes=worker_processes)
+    logger.info(
+        "Hebog: memory budget %.1f GB: %.1f GB for the analysis of about %d expected "
+        "sources, %.1f GB for worker processes and %.1f GB for tile tasks",
+        budget / 1e9,
+        memory.analysis_bytes / 1e9,
+        memory.expected_sources,
+        memory.worker_process_bytes / 1e9,
+        memory.task_bytes / 1e9,
+    )
+    timings = {}
+    if worker_processes:
+        logger.info("Hebog: starting %d worker processes", worker_processes)
+    started = time.perf_counter()
     # Safe on the supported layout: this Prefect task occupies the worker's
     # only task slot. Restore the process-wide native limits on every exit.
     with (
         threadpool_limits(limits=1),
         _executor(ncores, worker_processes, memory.task_bytes) as executor,
     ):
+        if worker_processes:
+            timings["worker_start_seconds"] = time.perf_counter() - started
+            logger.info(
+                "Hebog: started %d worker processes in %.1f s",
+                worker_processes,
+                timings["worker_start_seconds"],
+            )
+        started = time.perf_counter()
         result = find_sector_sources(request, compatibility, executor)
+        timings["source_finding_seconds"] = time.perf_counter() - started
+        logger.info(
+            "Hebog: found %d sources in %d islands in %.1f s",
+            result.source_count,
+            result.island_count,
+            timings["source_finding_seconds"],
+        )
+        started = time.perf_counter()
         _filter_products(inputs, result, filter_by_mask)
+        timings["sky_model_filtering_seconds"] = time.perf_counter() - started
+        logger.info(
+            "Hebog: filtered the sky model with LSMTool in %.1f s",
+            timings["sky_model_filtering_seconds"],
+        )
     target_mask = RapthorSectorProducts.named(inputs.output_root, inputs.true_sky_image).mask_path
     if result.mask_path != target_mask:
         result.mask_path.replace(target_mask)
@@ -232,6 +279,7 @@ def _native_filter(
         "task_memory_bytes": memory.task_bytes,
         "profile": compatibility.profile,
         "background": compatibility.background,
+        **timings,
     }
 
 
@@ -241,6 +289,17 @@ def _diagnostics(root: Path, nsources: int, source_finding: dict) -> None:
     path.write_text(
         json.dumps({"nsources": nsources, "source_finding": source_finding}), encoding="utf-8"
     )
+
+
+def _run_dual_reference(
+    inputs: FilterInputs, run_reference: Callable[[Path], None]
+) -> tuple[Path, float]:
+    """Run PyBDSF beside Hebog's dual-run products; return its root and seconds."""
+    reference_root = inputs.output_root.parent.parent / "bdsf" / inputs.output_root.name
+    reference_root.parent.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
+    run_reference(reference_root)
+    return reference_root, time.perf_counter() - started
 
 
 def _select_products(source: FilterInputs, target: FilterInputs) -> None:
@@ -294,6 +353,10 @@ def run_hebog_filter(
     try:
         result, details = _native_filter(inputs, config, compatibility, ncores, filter_by_mask)
     except RapthorBlankedImageError:
+        logger.info(
+            "Hebog: every pixel of %s is blanked; writing empty products",
+            inputs.detection_image.name,
+        )
         _write_blank_filter_outputs(
             str(inputs.flat_noise_image),
             str(inputs.true_sky_image),
@@ -303,9 +366,7 @@ def run_hebog_filter(
         )
         details = {"selected": "hebog", "status": "blanked"}
         if dual_run:
-            reference_root = inputs.output_root.parent.parent / "bdsf" / inputs.output_root.name
-            reference_root.parent.mkdir(parents=True, exist_ok=True)
-            run_reference(reference_root)
+            _, details["pybdsf_seconds"] = _run_dual_reference(inputs, run_reference)
             details["comparison_unavailable"] = "blanked: no Hebog mask or measurable RMS"
         _diagnostics(inputs.output_root, 0, details)
     except (SourceFinderError, ExecutorAdmissionError) as error:
@@ -324,15 +385,24 @@ def run_hebog_filter(
         return
     else:
         if dual_run:
-            reference_root = inputs.output_root.parent.parent / "bdsf" / inputs.output_root.name
-            reference_root.parent.mkdir(parents=True, exist_ok=True)
-            run_reference(reference_root)
+            reference_root, details["pybdsf_seconds"] = _run_dual_reference(inputs, run_reference)
             report = compare_sector_products(
                 result,
                 RapthorSectorProducts.named(reference_root, inputs.true_sky_image),
                 Path(f"{inputs.output_root}.image_diagnostics.json"),
             )
             details["comparison"] = report.model_dump(mode="json")
+            logger.info(
+                "Hebog: ran PyBDSF for comparison in %.1f s: %d Hebog and %d PyBDSF sources, "
+                "%d matched; the masks share %d of %d and %d pixels",
+                details["pybdsf_seconds"],
+                report.hebog.source_count,
+                report.pybdsf.source_count,
+                report.matched_source_count,
+                report.shared_mask_pixel_count,
+                report.hebog_mask_pixel_count,
+                report.pybdsf_mask_pixel_count,
+            )
         _diagnostics(inputs.output_root, result.source_count, details)
     if dual_run:
         _select_products(inputs, original)

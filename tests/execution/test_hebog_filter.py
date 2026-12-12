@@ -1,6 +1,7 @@
 """Native Hebog filtering on Rapthor's current one-task-per-worker layout."""
 
 import json
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -101,6 +102,33 @@ def test_hebog_filter_runs_in_process_and_returns_rapthor_products(tmp_path, mon
     assert diagnostics["source_finding"]["analysis_memory_bytes"] > 0
 
 
+def test_progress_is_logged_and_timed(tmp_path, caplog):
+    """The task log says what Hebog runs on and how long each part takes.
+
+    Rapthor's console handler colours each record, so messages are matched
+    anywhere in the text. Without a beam the flat image is the detection image.
+    """
+    caplog.set_level(logging.INFO, logger="rapthor:image")
+    sector, inputs = sector_inputs(tmp_path)
+    result = invoke(tmp_path, sector, inputs)
+    start = next(
+        record.getMessage()
+        for record in caplog.records
+        if "Hebog: finding sources" in record.getMessage()
+    )
+    assert "flat.fits (97 x 81 pixels)" in start
+    assert "continuum profile" in start and "on 2 threads" in start
+    for expected in (
+        "Hebog: memory budget",
+        "Hebog: found 1 sources in 1 islands in ",
+        "Hebog: filtered the sky model with LSMTool in ",
+    ):
+        assert expected in caplog.text
+    summary = json.loads(Path(result[2]["path"]).read_text())["source_finding"]
+    for timing in ("source_finding_seconds", "sky_model_filtering_seconds"):
+        assert summary[timing] >= 0
+
+
 def invoke(directory, sector, inputs, *, mem_per_node_gb=4, task_runner="sync", **config_options):
     return outputs.filter_skymodel_products(
         sector,
@@ -172,7 +200,8 @@ def test_empty_sector_writes_lsmtool_dummy(tmp_path):
 
 
 @pytest.mark.parametrize("value", [np.nan, 0.0])
-def test_blanked_sector_keeps_existing_empty_contract(tmp_path, monkeypatch, value):
+def test_blanked_sector_keeps_existing_empty_contract(tmp_path, monkeypatch, value, caplog):
+    caplog.set_level(logging.INFO, logger="rapthor:image")
     sector, inputs = sector_inputs(tmp_path)
     (tmp_path / "true.fits.mask.fits").write_bytes(b"stale normalized mask")
     for image in inputs[:2]:
@@ -188,6 +217,7 @@ def test_blanked_sector_keeps_existing_empty_contract(tmp_path, monkeypatch, val
     summary = json.loads(Path(result[2]["path"]).read_text())
     assert summary["nsources"] == 0
     assert summary["source_finding"]["status"] == "blanked"
+    assert any("is blanked" in record.getMessage() for record in caplog.records)
     assert Path(result[0]["path"]).read_text().count("\n") == 1
     np.testing.assert_equal(fits.getdata(result[3]["path"]), fits.getdata(inputs[0]["path"]))
 
@@ -260,17 +290,24 @@ def test_insufficient_memory_falls_back_to_pybdsf(tmp_path):
     assert not (tmp_path / "sector.hebog").exists()
 
 
-def test_dual_run_retains_separate_products_and_selects_hebog(tmp_path):
+def test_dual_run_retains_separate_products_and_selects_hebog(tmp_path, caplog):
     """Exercise the actual PyBDSF subprocess as well as the in-process path."""
     import hashlib
 
+    caplog.set_level(logging.INFO, logger="rapthor:image")
     sector, inputs = sector_inputs(tmp_path)
     sector["hebog_dual_run"] = True
     result = invoke(tmp_path, sector, inputs, command_profile="off")
     summary = json.loads(Path(result[2]["path"]).read_text())
     comparison = summary["source_finding"]["comparison"]
     assert summary["source_finding"]["selected"] == "hebog"
+    assert summary["source_finding"]["pybdsf_seconds"] > 0
     assert comparison["matched_source_count"] == 1
+    assert any(
+        "Hebog: ran PyBDSF for comparison in " in record.getMessage()
+        and "1 Hebog and 1 PyBDSF sources, 1 matched" in record.getMessage()
+        for record in caplog.records
+    )
     for finder in ("hebog", "pybdsf"):
         for kind in ("source_catalog", "true_sky_rms", "flat_noise_rms", "mask"):
             identity = comparison[finder][kind]
@@ -339,8 +376,9 @@ def on_dask_worker(monkeypatch, memory_limit=4e9):
     monkeypatch.setattr(hebog_filter, "get_worker", lambda: worker)
 
 
-def test_dask_worker_runs_the_tasks_on_worker_processes(tmp_path, monkeypatch):
+def test_dask_worker_runs_the_tasks_on_worker_processes(tmp_path, monkeypatch, caplog):
     """A step of several cores escapes the interpreter lock; products do not change."""
+    caplog.set_level(logging.INFO, logger="rapthor:image")
     sector, inputs = sector_inputs(tmp_path / "threads")
     threads = invoke(tmp_path / "threads", sector, inputs)
     sector, inputs = sector_inputs(tmp_path / "processes")
@@ -352,6 +390,9 @@ def test_dask_worker_runs_the_tasks_on_worker_processes(tmp_path, monkeypatch):
     summary = json.loads(Path(processes[2]["path"]).read_text())["source_finding"]
     assert summary["executor"] == "processes"
     assert summary["cores"] == 2
+    assert summary["worker_start_seconds"] > 0
+    assert "Hebog: starting 2 worker processes" in caplog.text
+    assert "Hebog: started 2 worker processes in " in caplog.text
     assert summary["worker_process_bytes"] == 2 * WORKER_PROCESS_BYTES
     assert (
         0
