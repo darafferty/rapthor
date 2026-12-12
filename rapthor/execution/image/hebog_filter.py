@@ -2,9 +2,9 @@
 
 The filter task owns the executor of Hebog's tile tasks: on a Dask worker with
 several cores, a local cluster of single-threaded worker processes it starts
-and closes; otherwise a thread pool. Hebog divides the task's memory between
-the analysis, sized from the image's estimated source count, the worker
-processes and the tile tasks. A worker too small for them runs PyBDSF
+and closes, which needs a non-daemonic Dask worker; otherwise a thread pool.
+Hebog divides the task's memory between the analysis, sized from the image's
+estimated source count, the worker processes and the tile tasks. A worker too small for them runs PyBDSF
 instead. The scientific package knows no Prefect or LSMTool objects.
 """
 
@@ -108,12 +108,12 @@ def _memory_budget(config: ExecutionConfig, ncores: int) -> tuple[int, int]:
         if worker.memory_manager.memory_limit:
             limits.append(worker.memory_manager.memory_limit)
         if ncores > 1 and current_process().daemon:
-            logger.warning(
-                "Hebog runs its tasks on threads, about half as fast: this Dask worker is "
-                "daemonic and cannot start worker processes. Start the workers with "
-                "distributed.worker.daemon set to False."
+            raise RuntimeError(
+                "Native Hebog cannot start its worker processes: this Dask worker is "
+                "daemonic. Start Rapthor's Dask workers with "
+                "DASK_DISTRIBUTED__WORKER__DAEMON=False."
             )
-        elif ncores > 1:
+        if ncores > 1:
             worker_processes = ncores
     if not limits:
         raise ValueError("Native Hebog requires a finite worker or mem_per_node_gb memory budget")

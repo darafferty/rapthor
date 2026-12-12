@@ -1564,8 +1564,9 @@ start the workers yourself, set this before ``dask worker``:
 
     $ export DASK_DISTRIBUTED__WORKER__DAEMON=False
 
-On a daemonic worker the task logs a warning and runs Hebog's tasks on
-threads.
+On a daemonic worker the filter step fails with an error naming this
+setting, rather than running Hebog's tasks on threads, which would be many
+times slower.
 
 The budget is the smaller of the worker's memory limit and a nonzero
 ``mem_per_node_gb``, less the task process's current RSS. In synchronous
