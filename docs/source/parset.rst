@@ -1604,6 +1604,16 @@ transfers component names. A no-island result uses LSMTool's negligible dummy
 component; an all-blank image uses Rapthor's existing header-only models and
 placeholder RMS copies.
 
+The filter task's log says which image Hebog searches, on how many worker
+processes or threads, how it divides its memory budget, and how long starting
+the workers, finding sources and LSMTool's filtering take; a dual run adds
+PyBDSF's time and a one-line comparison. The same times, in seconds, are in
+the ``source_finding`` entry of the image diagnostics:
+``worker_start_seconds``, ``source_finding_seconds``,
+``sky_model_filtering_seconds`` and, for a dual run, ``pybdsf_seconds``.
+While Hebog runs, its working files are in a hidden ``.<root>.hebog.*``
+directory, which becomes ``<root>.hebog`` when it finishes.
+
 A typed Hebog ``SourceFinderError`` or ``ExecutorAdmissionError`` invokes the
 PyBDSF subprocess and records its reason in the image diagnostics. Missing
 dependencies, missing configured peeled-source models, an invalid worker
