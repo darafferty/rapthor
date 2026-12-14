@@ -320,8 +320,10 @@ use_clean_mask = False
 # operation workspace under dir_working.
 use_mpi = False
 
-# Enable shared reads and writes for imaging when working with facets. This flag
-# often speeds up the imaging, particularly in multi-node runs.
+# Enable shared reads and writes during facet imaging. This flag often speeds
+# up the imaging, particularly in multi-node runs. Used only with at least
+# two facets and unless sharing would more than halve the number of parallel
+# gridding tasks (see parallel_gridding_tasks).
 shared_facet_rw = True
 
 # Reweight the visibility data before imaging (default = False)
