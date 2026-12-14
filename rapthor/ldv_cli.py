@@ -54,7 +54,7 @@ def parse_inputs(input_file: Path, error_file: Path) -> (Path, dict[str, Any]):
 
 def untar_input_dataproducts(input_data: Sequence[str], tmp_dir: Path):
     """Untar input data products"""
-    os.makedirs(tmp_dir, exist_ok=True)
+    os.makedirs(tmp_dir / "input_data", exist_ok=True)
 
     # Iterate over each item in input_data
     for item in input_data:
@@ -62,10 +62,10 @@ def untar_input_dataproducts(input_data: Sequence[str], tmp_dir: Path):
         if item.endswith(".tar"):
             # Open the tar file and extract its contents
             with tarfile.open(item, "r") as tar:
-                tar.extractall(path=tmp_dir)
+                tar.extractall(path=tmp_dir / "input_data")
         else:
             # Copy the file to the temp directory
-            shutil.copy2(item, tmp_dir)
+            shutil.copy2(item, tmp_dir / "input_data")
 
 
 def copy_prefetched_skymodels(inputs: dict[str, Any], tmp_dir: Path) -> dict[str, Any]:
@@ -132,7 +132,7 @@ def make_rapthor_parset(
             rapthor_inputs[section] = {}
 
     # Add path to untarred input data
-    rapthor_inputs["global"]["input_ms"] = str(tmp_dir / "*.ms")
+    rapthor_inputs["global"]["input_ms"] = str(tmp_dir / "input_data" / "*")
 
     # Add path to working directory
     rapthor_inputs["global"]["dir_working"] = str(tmp_dir)
