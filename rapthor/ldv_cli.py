@@ -14,6 +14,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+from astropy.io import fits as pyfits
+
 ALLOWED_RAPTHOR_SECTIONS = ["global", "calibration", "imaging", "cluster"]
 
 
@@ -49,25 +52,20 @@ def parse_inputs(input_file: Path, error_file: Path) -> (Path, dict[str, Any]):
         raise
 
 
-def untar_input_dataproducts(input_data: Sequence[str], tmp_dir: Path) -> Sequence[Path]:
+def untar_input_dataproducts(input_data: Sequence[str], tmp_dir: Path):
     """Untar input data products"""
     os.makedirs(tmp_dir, exist_ok=True)
 
     # Iterate over each item in input_data
-    output_data = []
     for item in input_data:
         # Check if the item is a tar file
         if item.endswith(".tar"):
             # Open the tar file and extract its contents
             with tarfile.open(item, "r") as tar:
-                output_data.extend([tmp_dir / Path(filename) for filename in tar.getnames()])
                 tar.extractall(path=tmp_dir)
         else:
             # Copy the file to the temp directory
-            output_data.append(tmp_dir / Path(item))
             shutil.copy2(item, tmp_dir)
-
-    return output_data
 
 
 def copy_prefetched_skymodels(inputs: dict[str, Any], tmp_dir: Path) -> dict[str, Any]:
@@ -106,7 +104,7 @@ def copy_prefetched_skymodels(inputs: dict[str, Any], tmp_dir: Path) -> dict[str
 
 
 def make_rapthor_parset(
-    inputs: dict[str, Any], input_data: Sequence[Path], tmp_dir: Path, error_file: Path
+    inputs: dict[str, Any], tmp_dir: Path, error_file: Path
 ) -> Path:
     """Make a Rapthor-compatible JSON parset file from the inputs"""
     if "settings" in inputs:
@@ -134,9 +132,7 @@ def make_rapthor_parset(
             rapthor_inputs[section] = {}
 
     # Add path to untarred input data
-    rapthor_inputs["global"]["input_ms"] = (
-        f"[{', '.join([str(filename) for filename in input_data])}]"
-    )
+    rapthor_inputs["global"]["input_ms"] = str(tmp_dir / "*.ms")
 
     # Add path to working directory
     rapthor_inputs["global"]["dir_working"] = str(tmp_dir)
@@ -242,9 +238,57 @@ def run_pipeline(
     return primary_output_data, ancillary_output_data
 
 
-def create_image_dataproduct_structure(key, location):
-    """Create the required json output structure for a single dataproduct (filename)"""
+def get_image_noise(
+    imagefile: Path, niter: int = 1000, eps: float = None, sampling: int = 4
+) -> float:
+    """
+    Calculate the noise (rms) of all the pixels in an image
+
+    Parameters
+    ----------
+    niter : float, optional
+        Maximum number of iterations to perform for robust rms estimation
+    eps : float, optional
+        Fractional improvement in rms used to determine convergency. If None, a
+        value of 0.1% of the initial rms is used
+    sampling : int, optional
+        Sampling interval to use to speed up the noise calculation (e.g.,
+        sampling = 4 means use every forth pixel)
+    """
+    with pyfits.open(imagefile) as hdu_list:
+        img_data = hdu_list[0].data[0, 0, :, :]
+
+    if eps is None:
+        eps = np.nanstd(img_data) * 1e-3
+    sampling = int(sampling)
+    if sampling < 1:
+        sampling = 1
+    data = img_data[::sampling]
+    data = data[np.isfinite(data)]
+    oldrms = 1.0
+    for i in range(niter):
+        rms = np.nanstd(data)
+        if np.abs(oldrms - rms) / rms < eps:
+            noise = float(rms)
+            break
+        else:
+            data = data[np.abs(data) < 3 * rms]
+            oldrms = rms
+
+    return noise
+
+
+def create_image_dataproduct_structure(key: str, location: Path) -> dict[str, Any]:
+    """Create the required json output structure for a single image dataproduct (filename)"""
     filename = location.name
+
+    # Get the image header
+    try:
+        with pyfits.open(location) as hdu_list:
+            header = hdu_list[0].header
+    except OSError:
+        # Not a valid FITS image
+        return {}
 
     # Add pipeline metadata
     structure = {
@@ -272,33 +316,50 @@ def create_image_dataproduct_structure(key, location):
             "dataProduct": {
                 "size": os.path.getsize(location),
                 "_type": "SkyImageDataProduct",
-                "numberofaxes": "4",
-                "numberCoordinates": "1",
+                "numberofaxes": str(header["NAXIS"]),
+                "numberCoordinates": "3",
                 "locationFrame": "LSRK",
                 "observationPointing": {
                     "equinox": "J2000",
-                    "rightAscension": "-101.15",
-                    "declination": "57.41",
+                    "rightAscension": str(header["CRVAL1"]),
+                    "declination": str(header["CRVAL2"]),
                 },
-                "restoringBeamMajor": "0.00167",
-                "restoringBeamMinor": "0.00167",
+                "restoringBeamMajor": str(header["BMAJ"]),
+                "restoringBeamMinor": str(header["BMIN"]),
                 "DirectionCoordinate": {
                     "equinox": "J2000",
                     "raDecSystem": "FK5",
-                    "projection": "SIN",
+                    "projection": header["CTYPE1"].split("---")[1],
                     "raAxis": {
-                        "increment": "-0.000416",
-                        "referencePixel": "8000.0",
-                        "referenceValue": "-101.15",
+                        "increment": str(header["CDELT1"]),
+                        "referencePixel": str(header["CRPIX1"]),
+                        "referenceValue": str(header["CRVAL1"]),
                     },
                     "decAxis": {
-                        "increment": "0.000416",
-                        "referencePixel": "8000.0",
-                        "referenceValue": "57.41",
+                        "increment": str(header["CDELT2"]),
+                        "referencePixel": str(header["CRPIX2"]),
+                        "referenceValue": str(header["CRVAL2"]),
                     },
                 },
-                "rmsNoise": "100.0",
-                "imagerIntegrationTime": "8",
+                "SpectralCoordinate": {
+                    "spectralQuantityType": "frequency",
+                    "spectralQuantityValue": str(header["CRVAL3"]),
+                    "spectralAxis": {
+                        "increment": str(header["CDELT3"]),
+                        "referencePixel": str(header["CRPIX3"]),
+                        "referenceValue": str(header["CRVAL3"]),
+                    },
+                },
+                "PolarizationCoordinate": {
+                    "polarization": ["stokes"],
+                    "stokes": "I",
+                    "polarizationTabularAxis": {
+                        "increment": str(header["CDELT4"]),
+                        "referencePixel": str(header["CRPIX4"]),
+                        "referenceValue": str(header["CRVAL4"]),
+                    },
+                },
+                "rmsNoise": str(get_image_noise(location)),
                 "dataProductType": "Sky Image",
                 "fileName": filename,
                 "md5checksum": "0",
@@ -308,7 +369,7 @@ def create_image_dataproduct_structure(key, location):
     return structure
 
 
-def create_location_structure(location, i):
+def create_location_structure(location: Path, i: int) -> dict[str, Any]:
     """Create the required json output structure for a single dataproduct (location)"""
     filename = location.name
 
@@ -324,7 +385,7 @@ def create_location_structure(location, i):
     return structure
 
 
-def create_ancillary_structure(location, i):
+def create_ancillary_structure(location: Path, i: int) -> dict[str, Any]:
     """Encapsulate the ancillary file in its required json structure"""
     filename = location.name
 
@@ -351,7 +412,8 @@ def create_outputs_metadata(
     ingest = []
     for location in primary_output_data:
         primary_dataproduct = create_image_dataproduct_structure(key, location)
-        ingest.append(primary_dataproduct)
+        if primary_dataproduct:
+            ingest.append(primary_dataproduct)
     outputs["ingest"] = ingest
 
     # Construct the quality section
@@ -396,10 +458,10 @@ def main(input_file: Path, output_file: Path, error_file: Path, singularity_file
 
     # Copy the input dataproducts from a shared location and update inputs
     # so that Rapthor can find the untarred files
-    input_data = untar_input_dataproducts(inputs["data"], tmp_dir)
+    untar_input_dataproducts(inputs["data"], tmp_dir)
 
     # Make the Rapthor parset
-    rapthor_parset = make_rapthor_parset(inputs, input_data, tmp_dir, error_file)
+    rapthor_parset = make_rapthor_parset(inputs, tmp_dir, error_file)
 
     # Run the pipeline
     output_sas_id = inputs.get("output_sas_id")
