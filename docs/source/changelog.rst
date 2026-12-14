@@ -242,19 +242,17 @@ This release includes the following changes:
       of the run. A run whose other operations started without this step, such
       as a full-beam run started with an earlier version, stops with
       instructions to reset it, as its results come from the data as they were.
-    - Self calibration now uses a set time of each observation: 30 minutes
-      by default (see :term:`selfcal_data_minutes`), or 20% of the
-      observation if that is more. The ``selfcal_data_fraction`` option is
-      ignored with a warning. A shorter observation is used in full.
-      Otherwise, the time is taken in ranges spread evenly over the
-      observation. Each range is the fewest whole solution intervals (of the
-      longest solve of the selfcal cycles) that last at least 10 minutes, so
-      that the data are not cut into many short pieces. The number of ranges
-      is the one that gives the time nearest to the one requested, but at
-      least one. A :term:`final_data_fraction` below 1 is rounded in the same
-      way. The time used does not depend on the number of nodes: more nodes
-      calibrate the same data sooner, as each range is split into chunks of
-      whole solution intervals, which can be shorter than 10 minutes.
+    - Self calibration now uses a minimum time of each observation, set by
+      :term:`min_selfcal_data_minutes` (30 minutes by default), or 20% of the
+      observation if that is longer, rather than a fraction. The
+      ``selfcal_data_fraction`` option is ignored with a warning. A shorter
+      observation is used in full. Otherwise, the time is taken in ranges
+      spread evenly over the observation. Each range is the fewest whole
+      solution intervals (of the longest solve of the selfcal cycles) that last
+      at least 10 minutes, so that the data are not cut into many short pieces.
+      The number of ranges is the time to use divided by the length of a range,
+      rounded to the nearest whole number, but at least one. A
+      :term:`final_data_fraction` below 1 is rounded in the same way.
     - The data are chunked in time for each selfcal cycle, using the longest
       solution interval of the solves done in that cycle (now including the
       medium-phase solve). Earlier versions used the longest fast-phase,

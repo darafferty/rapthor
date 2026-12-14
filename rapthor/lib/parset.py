@@ -235,10 +235,10 @@ class Parset:
         """
         # Global options
         options = settings["global"]
-        selfcal_data_minutes = options["selfcal_data_minutes"]
-        if not selfcal_data_minutes > 0:
+        min_selfcal_data_minutes = options["min_selfcal_data_minutes"]
+        if not min_selfcal_data_minutes > 0:
             raise ValueError(
-                f"The selfcal_data_minutes parameter is {selfcal_data_minutes}. It must be > 0"
+                f"The min_selfcal_data_minutes parameter is {min_selfcal_data_minutes}. It must be > 0"
             )
         final_data_fraction = options["final_data_fraction"]
         if not 0.0 < final_data_fraction <= 1.0:

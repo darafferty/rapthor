@@ -52,16 +52,18 @@ regroup_input_skymodel = True
 # - user-supplied file: full path to Python file defining custom strategy
 strategy = selfcal
 
-# Time in minutes of each observation to use for self calibration (default =
-# 30), or 20% of the observation if that is more, or all of a shorter one. Time
-# ranges of whole solution intervals, spaced out evenly over the full time
-# range, are used: the number nearest to the requested amount, whatever the
-# number of nodes
-selfcal_data_minutes = 30
+# Minimum time in minutes of each observation to use for self calibration
+# (default = 30). Rapthor uses this time or 20% of the observation, whichever
+# is longer, or all of an observation that is shorter. The time is taken in
+# ranges spread evenly over the observation, each a whole number of solution
+# intervals and at least 10 minutes long. The number of ranges is the time
+# divided by the length of a range, rounded to the nearest whole number (but
+# at least one), whatever the number of nodes
+min_selfcal_data_minutes = 30
 
 # Fraction of data to process in the final pass, i.e., after selfcal finishes
 # (default = 1.0). If less than one, time ranges are used as for self
-# calibration, nearest to the requested fraction
+# calibration, and their number is rounded in the same way
 final_data_fraction = 1.0
 
 # Number of times to repeat the final cycle, if done (default = 0). Setting this

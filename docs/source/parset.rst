@@ -128,25 +128,21 @@ The available options are described below under their respective sections.
 
     selfcal_data_fraction
         No longer used: if it is set, Rapthor logs a warning and ignores it. Use
-        :term:`selfcal_data_minutes` instead.
+        :term:`min_selfcal_data_minutes` instead.
 
-    selfcal_data_minutes
-        Time in minutes of each observation to use for self calibration (default = 30).
-        At least 20% of each observation is used, the default data fraction of earlier
-        versions (96 minutes of an 8-hour observation, for example), and all of an
-        observation shorter than the requested time. When only part of an observation
-        is used, it is used in time ranges spaced out evenly over the observation,
-        preferring its high-elevation part. Each range is the fewest whole solution
-        intervals of the longest solve of all selfcal cycles (see
-        :term:`calibration_strategy`) that last at least 10 minutes, so that short
-        solves do not cut the data into many short pieces: one 20-minute interval, for
-        example, or nineteen 32-second ones. The number of ranges is the one that gives
-        the time nearest to the one requested, but at least one: with 10-minute solves,
-        for example, 96 minutes (20%) of an 8-hour observation are ten ranges, and 30
-        minutes of a 2-hour observation are three. When the observation is shorter, or
-        the ranges would cover it, all of it is used. The time used does not depend on
-        the number of nodes (see :term:`max_nodes`), so that more nodes do not image
-        more data, but calibrate the same data sooner (see below).
+    min_selfcal_data_minutes
+        Minimum time in minutes of each observation to use for self calibration
+        (default = 30). Rapthor uses this time or 20% of the observation, whichever is
+        longer, or all of an observation that is shorter. 
+
+        When only part of an observation is used, it is taken in time ranges spread
+        evenly over the observation, preferring its high-elevation part. Each range is
+        the fewest whole solution intervals of the longest solve of all selfcal cycles
+        (see :term:`calibration_strategy`) that last at least 10 minutes, so that short
+        solves do not cut the data into many short pieces. The number of ranges is the
+        time to use divided by the length of a range, rounded to the nearest whole number,
+        but at least one. With 10-minute solves, for example, 96 minutes (20%) of an 8-hour
+        observation are ten ranges, and 30 minutes of a 2-hour observation are three.
 
         All selfcal cycles use the same data, so that the convergence check compares
         images of the same data: the ranges are chosen with the longest solution
@@ -163,9 +159,8 @@ The available options are described below under their respective sections.
     final_data_fraction
         Fraction of the data to use in the final processing pass, i.e., after selfcal
         finishes (default = 1.0). When it is less than one, time ranges are used as in
-        self calibration (see :term:`selfcal_data_minutes`), with the number of ranges
-        nearest to the requested fraction, so that the fraction used can differ from
-        the requested one.
+        self-calibration (see :term:`min_selfcal_data_minutes`), and their number is
+        rounded in the same way, so the fraction used can differ from the requested one.
 
     ntimes_to_repeat_final_cycle
         Number of times to repeat the final cycle, if done (default = 0). Setting this
@@ -1057,7 +1052,7 @@ for how these options are used.
         When all of an observation is used, it is split into up to this many
         balanced chunks; when only part of it is used, each of its time ranges
         is a chunk, or is split into several when there are fewer ranges than
-        nodes (see :term:`selfcal_data_minutes`). Each chunk holds a whole
+        nodes (see :term:`min_selfcal_data_minutes`). Each chunk holds a whole
         number of the longest calibration solution intervals of the cycle and
         at least two samples, so cycles that solve only for phases can use more
         chunks than cycles that also solve for slow gains. All selfcal cycles

@@ -15,7 +15,7 @@ from rapthor.lib.strategy import default_calibration_strategy
 log = logging.getLogger("rapthor")
 
 # The smallest fraction of each observation that selfcal uses (as the default data
-# fraction of earlier versions), when selfcal_data_minutes is less, so that the
+# fraction of earlier versions), when min_selfcal_data_minutes is less, so that the
 # selfcal images of long observations are about as deep as before
 MIN_SELFCAL_DATA_FRACTION = 0.2
 
@@ -74,16 +74,18 @@ def chunk_observations(field, steps, data_fraction=None, shared_steps=None):
     Chunk observations in time, choosing the data to use and spreading them over the
     nodes.
 
-    Of each observation, about the requested amount of data is used, in time ranges of
-    whole solution intervals of the longest solve of the steps that share their data
-    (see shared_steps). When the observation is shorter, or the ranges would cover it,
-    all of it is used, in up to one chunk for each node. Otherwise, time ranges spread
-    evenly over the observation are used, each of at least MIN_RANGE_SECONDS: the
-    nearest whole number to the requested amount, but at least one. For example, 32
-    minutes of 30-minute solves is one range, rather than two. The amount of data, and
-    so the imaging time, does not depend on the number of nodes: more nodes calibrate
-    the same data sooner, as each range can be split into chunks of whole solution
-    intervals of the steps' own longest solve, as many as there are nodes.
+    Of each observation, about the requested amount of data is used, in time ranges
+    spread evenly over the observation. Each range is the fewest whole solution
+    intervals of the longest solve of the steps that share their data (see
+    shared_steps) that last at least MIN_RANGE_SECONDS. The number of ranges is the
+    requested amount divided by the length of a range, rounded to the nearest whole
+    number, but at least one: for example, 32 minutes of 30-minute solves is one range,
+    rather than two. When the observation is shorter than the requested amount, or the
+    ranges would cover it, all of it is used, in up to one chunk for each node. The
+    amount of data, and so the imaging time, does not depend on the number of nodes:
+    more nodes calibrate the same data sooner, as each range can be split into chunks
+    of whole solution intervals of the steps' own longest solve, as many as there are
+    nodes.
 
     Parameters
     ----------
@@ -93,7 +95,7 @@ def chunk_observations(field, steps, data_fraction=None, shared_steps=None):
         The strategy steps whose solution intervals set the chunks
     data_fraction : float, optional
         The fraction of each observation to use. If None, selfcal's amount is used:
-        the selfcal_data_minutes of each observation, or MIN_SELFCAL_DATA_FRACTION of
+        the min_selfcal_data_minutes of each observation, or MIN_SELFCAL_DATA_FRACTION of
         it if that is more, or all of a shorter one
     shared_steps : list of dict, optional
         The strategy steps that use the same data, chosen with their longest solution
@@ -343,10 +345,10 @@ def _target_timesteps(field, data_fraction):
     """
     Return the amount of data to use of each observation, in time slots.
 
-    If data_fraction is None, selfcal's amount is returned: the selfcal_data_minutes of
-    each observation, or MIN_SELFCAL_DATA_FRACTION of it if that is more. The chunks
-    round it to whole solution intervals, and use all of an observation that is
-    shorter.
+    If data_fraction is None, selfcal's amount is returned: the
+    min_selfcal_data_minutes of each observation, or MIN_SELFCAL_DATA_FRACTION of it
+    if that is longer. The chunks round it to whole solution intervals, and use all of
+    an observation that is shorter.
     """
     # The amounts are chosen for all the observations together, so that a rule over
     # their combined data (such as one reaching a target noise) can replace this one
@@ -354,7 +356,7 @@ def _target_timesteps(field, data_fraction):
         return [data_fraction * obs.numsamples for obs in field.full_observations]
     return [
         max(
-            field.parset["selfcal_data_minutes"] * 60 / obs.timepersample,
+            field.parset["min_selfcal_data_minutes"] * 60 / obs.timepersample,
             MIN_SELFCAL_DATA_FRACTION * obs.numsamples,
         )
         for obs in field.full_observations
@@ -371,10 +373,11 @@ def _observation_chunk_times(
     and chunked in whole solution intervals of interval_timesteps (no longer).
     """
     if target_timesteps < obs.numsamples:
-        # Ranges of whole solution intervals, of at least MIN_RANGE_SECONDS: the nearest
-        # whole number (rounding a half up), but at least one. The number does not
-        # depend on the number of nodes, so that more nodes do not use (and image) more
-        # data, but calibrate the same data sooner
+        # Ranges of whole solution intervals and at least MIN_RANGE_SECONDS. Their
+        # number is the target divided by the length of a range, rounded to the
+        # nearest whole number (a half up), but at least one. It does not depend on
+        # the number of nodes, so that more nodes do not use (and image) more data, but
+        # calibrate the same data sooner
         range_timesteps = range_interval_timesteps * math.ceil(
             MIN_RANGE_SECONDS / (range_interval_timesteps * obs.timepersample)
         )

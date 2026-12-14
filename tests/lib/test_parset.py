@@ -174,11 +174,11 @@ def test_max_peak_smearing_out_of_range(parset_scenario, section, value):
 
 
 @pytest.mark.parametrize("value", [0, -5])
-def test_selfcal_data_minutes_must_be_positive(parset_scenario, value):
-    _append_to_parset(parset_scenario.parset, f"\nselfcal_data_minutes = {value}\n")
+def test_min_selfcal_data_minutes_must_be_positive(parset_scenario, value):
+    _append_to_parset(parset_scenario.parset, f"\nmin_selfcal_data_minutes = {value}\n")
 
     with pytest.raises(
-        ValueError, match=f"The selfcal_data_minutes parameter is {value}. It must be > 0"
+        ValueError, match=f"The min_selfcal_data_minutes parameter is {value}. It must be > 0"
     ):
         prepare_run_from_parset(str(parset_scenario.parset))
 

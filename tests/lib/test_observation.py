@@ -1501,12 +1501,12 @@ def test_selfcal_uses_about_96_minutes_whatever_the_number_of_nodes(
 def test_selfcal_uses_the_minutes_or_20_percent_if_more(
     field, make_chunking_observation, num_samples, minutes, max_nodes, expected_ranges
 ):
-    """Selfcal uses selfcal_data_minutes of each observation, or 20% if that is more:
+    """Selfcal uses min_selfcal_data_minutes of each observation, or 20% if that is more:
     30 minutes of a 2-hour observation, but 96 minutes of an 8-hour one, in 10-minute
     ranges of the 10-minute solves, on any number of nodes."""
     obs, sample_times = make_chunking_observation(num_samples, timepersample=60)
     field.full_observations = [obs]
-    field.parset["selfcal_data_minutes"] = minutes
+    field.parset["min_selfcal_data_minutes"] = minutes
     field.parset["cluster_specific"]["max_nodes"] = max_nodes
 
     chunk_observations(field, [_full_jones_step(600)])
@@ -1572,7 +1572,7 @@ def test_selected_ranges_hold_whole_solves_of_at_least_10_minutes(field, make_ch
 
 
 @pytest.mark.parametrize(
-    "selfcal_data_minutes, max_nodes, first_sizes, second_sizes",
+    "min_selfcal_data_minutes, max_nodes, first_sizes, second_sizes",
     [
         pytest.param(96, 1, [30] * 3, [30] * 3, id="96_minutes_on_one_node"),
         pytest.param(96, 3, [30] * 3, [30] * 3, id="96_minutes_on_three_nodes"),
@@ -1583,7 +1583,7 @@ def test_selected_ranges_hold_whole_solves_of_at_least_10_minutes(field, make_ch
     ],
 )
 def test_selfcal_cycles_use_the_same_data_in_chunks_of_their_own_solves(
-    field, make_chunking_observation, selfcal_data_minutes, max_nodes, first_sizes, second_sizes
+    field, make_chunking_observation, min_selfcal_data_minutes, max_nodes, first_sizes, second_sizes
 ):
     """In a 2-hour observation, the data are chosen in 30-minute ranges of the longest
     (30-minute) solves of any cycle, three for 96 minutes and one for 30, so that the
@@ -1594,7 +1594,7 @@ def test_selfcal_cycles_use_the_same_data_in_chunks_of_their_own_solves(
     The slow-gain cycle chunks the same data again when they differ."""
     obs, sample_times = make_chunking_observation(120, timepersample=60)
     field.full_observations = [obs]
-    field.parset["selfcal_data_minutes"] = selfcal_data_minutes
+    field.parset["min_selfcal_data_minutes"] = min_selfcal_data_minutes
     field.parset["cluster_specific"]["max_nodes"] = max_nodes
     steps = [_full_jones_step(120), _full_jones_step(1800)]
 

@@ -7,8 +7,8 @@ Processing a subset of the data
     To speed up processing, Rapthor uses only part of the data for self calibration:
     by default, about 30 minutes of each observation, or 20% if that is more (96
     minutes of a typical 8-hour observation), or all of a shorter one, rounded to
-    whole solution intervals. The time can be set with the
-    :term:`selfcal_data_minutes` parameter. Once self calibration converges,
+    whole solution intervals. The minimum time can be set with the
+    :term:`min_selfcal_data_minutes` parameter. Once self-calibration converges,
     Rapthor will by default perform a final cycle using 100% of the input data (the
     final fraction can be set using the :term:`final_data_fraction` parameter).
 
