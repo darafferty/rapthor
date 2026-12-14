@@ -491,7 +491,7 @@ def _check_concatenation_runs_first(working_dir: str) -> None:
         raise ValueError(
             f"Operations have already run in {working_dir} without the Concatenate "
             f"operation, which must run first: {', '.join(started)}. It runs when the "
-            "frequency bands of an epoch are joined and, since this version, also when "
+            "frequency bands of an epoch are joined and also when "
             "the full beam is used (use_array_beam = False), to undo the beam applied to "
             "the input data. To redo the run with it, reset its first operation "
             f"({started[0]}) with 'rapthor -r', or start a new run in a new working "
