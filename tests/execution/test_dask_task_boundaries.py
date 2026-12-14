@@ -815,6 +815,9 @@ def test_calibrate_flow_submits_image_predict_preparation_tasks(monkeypatch):
     payload["image_based_predict"] = True
     payload["normalize_h5parm"] = "/solutions/normalize.h5"
     region_task = _CapturedTask(lambda index: file_record("/work/calibrate_1/field_facets_ds9.reg"))
+    skymodel_task = _CapturedTask(
+        lambda index: file_record("/work/calibrate_1/calibration_model-skymodel.txt")
+    )
     draw_task = _CapturedTask(
         lambda index: [file_record("/work/calibrate_1/calibration_model-term-0.fits")]
     )
@@ -822,6 +825,7 @@ def test_calibrate_flow_submits_image_predict_preparation_tasks(monkeypatch):
     wsclean_task = _CapturedTask(lambda index: payload["chunks"][index])
     calibrate_task, _, _, _, _, finalize_task = _minimal_calibrate_task_graph(monkeypatch, payload)
     monkeypatch.setattr(calibrate_module, "make_predict_region_task", region_task)
+    monkeypatch.setattr(calibrate_module, "write_draw_skymodel_task", skymodel_task)
     monkeypatch.setattr(calibrate_module, "draw_predict_model_task", draw_task)
     monkeypatch.setattr(calibrate_module, "wsclean_predict_facet_info_task", facet_task)
     monkeypatch.setattr(calibrate_module, "wsclean_predict_chunk_task", wsclean_task)
@@ -837,6 +841,11 @@ def test_calibrate_flow_submits_image_predict_preparation_tasks(monkeypatch):
         "draw_model",
     ]
     assert draw_task.submissions[0]["options"]["tags"] == ["wsclean"]
+    # The model images are drawn from the copy of the sky model, once it is written
+    assert [submission["options"]["task_run_name"] for submission in skymodel_task.submissions] == [
+        "write_draw_skymodel",
+    ]
+    assert draw_task.submissions[0]["kwargs"]["wait_for"] == skymodel_task.futures
     assert facet_task.submissions == []
     assert wsclean_task.submissions == []
     prepared_payload = calibrate_task.submissions[0]["args"][0]
@@ -846,6 +855,7 @@ def test_calibrate_flow_submits_image_predict_preparation_tasks(monkeypatch):
     # can do only with the single direction of the original h5parm
     assert prepared_payload["normalize_h5parm"] == "/solutions/normalize.h5"
     _assert_worker_submission_is_serializable(region_task.submissions[0], config)
+    _assert_worker_submission_is_serializable(skymodel_task.submissions[0], config)
     _assert_worker_submission_is_serializable(draw_task.submissions[0], config)
     _assert_worker_submission_is_serializable(calibrate_task.submissions[0], config)
     assert finalize_task.submissions[0]["args"][0] is prepared_payload
@@ -863,6 +873,9 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     payload["chunks"].append(second_chunk)
     region_task = _CapturedTask(
         lambda index: file_record("/work/calibrate_1/predict_field_facets_ds9.reg")
+    )
+    skymodel_task = _CapturedTask(
+        lambda index: file_record("/work/calibrate_1/calibration_model-skymodel.txt")
     )
     draw_task = _CapturedTask(lambda index: [])
     facet_task = _CapturedTask(
@@ -884,6 +897,7 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
     wsclean_task = _CapturedTask(lambda index: copy_task.futures[index].result())
     calibrate_task, _, _, _, _, _ = _minimal_calibrate_task_graph(monkeypatch, payload)
     monkeypatch.setattr(calibrate_module, "make_predict_region_task", region_task)
+    monkeypatch.setattr(calibrate_module, "write_draw_skymodel_task", skymodel_task)
     monkeypatch.setattr(calibrate_module, "draw_predict_model_task", draw_task)
     monkeypatch.setattr(calibrate_module, "wsclean_predict_facet_info_task", facet_task)
     monkeypatch.setattr(calibrate_module, "copy_chunk_task", copy_task)
@@ -912,6 +926,14 @@ def test_calibrate_flow_submits_wsclean_predict_chunk_tasks(monkeypatch):
         (models[0], 1),
         (models[1], 0),
     ]
+    # The bands are drawn from the copy of the sky model, once it is written
+    assert [submission["options"]["task_run_name"] for submission in skymodel_task.submissions] == [
+        "write_draw_skymodel",
+    ]
+    assert all(
+        submission["kwargs"]["wait_for"] == skymodel_task.futures
+        for submission in model_draw_task.submissions
+    )
     assert [submission["options"]["task_run_name"] for submission in wsclean_task.submissions] == [
         "wsclean_predict_chunk_1",
         "wsclean_predict_chunk_2",

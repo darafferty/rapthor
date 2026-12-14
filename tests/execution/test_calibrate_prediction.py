@@ -2,27 +2,28 @@ import math
 import os
 import shlex
 from pathlib import Path
+from types import SimpleNamespace
 
 import lsmtool
 import pytest
 
 import rapthor.execution.calibrate.prediction as calibrate_prediction
+import rapthor.execution.draw_model as draw_model
 from rapthor.execution.config import ExecutionConfig
 
 
 @pytest.mark.parametrize(
-    ("frequencies", "fallback_bandwidth", "max_bandwidth", "expected_bands"),
+    ("frequencies", "max_bandwidth", "expected_bands"),
     [
+        # A single channel is given the widest band
         pytest.param(
             [150_000_000.0],
-            1_000_000.0,
             2_000_000.0,
-            [[150_000_000.0, 1_000_000.0]],
+            [[150_000_000.0, 2_000_000.0]],
             id="single-channel",
         ),
         pytest.param(
             [100.0, 110.0, 120.0, 130.0],
-            40.0,
             20.0,
             [[105.0, 20.0], [125.0, 20.0]],
             id="exact-division",
@@ -30,7 +31,6 @@ from rapthor.execution.config import ExecutionConfig
         # Channels 0-1, 2-4 and 5-7, as WSClean's -channels-out 3 splits them
         pytest.param(
             [100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0],
-            80.0,
             30.0,
             [[105.0, 20.0], [130.0, 30.0], [160.0, 30.0]],
             id="uneven-division",
@@ -38,7 +38,6 @@ from rapthor.execution.config import ExecutionConfig
         # WSClean splits the channels in order of frequency, whatever their order
         pytest.param(
             [170.0, 160.0, 150.0, 140.0, 130.0, 120.0, 110.0, 100.0],
-            80.0,
             30.0,
             [[105.0, 20.0], [130.0, 30.0], [160.0, 30.0]],
             id="descending-frequencies",
@@ -49,7 +48,6 @@ def test_wsclean_prediction_bands_match_wsclean_output_channels(
     monkeypatch,
     tmp_path,
     frequencies,
-    fallback_bandwidth,
     max_bandwidth,
     expected_bands,
 ):
@@ -60,10 +58,6 @@ def test_wsclean_prediction_bands_match_wsclean_output_channels(
         lambda _msin: frequencies,
     )
     payload = _wsclean_payload(tmp_path, ["input.ms"])
-    payload["image_predict"]["model_image_frequency_bandwidth"] = [
-        frequencies[0],
-        fallback_bandwidth,
-    ]
     payload["image_predict"]["max_predict_bandwidth_hz"] = max_bandwidth
 
     [model] = calibrate_prediction.plan_wsclean_predict_models(payload)
@@ -114,6 +108,7 @@ def test_draw_wsclean_predict_model_names_the_band_image_as_wsclean_reads_it(
             Path(f"{command[command.index('-name') + 1]}-term-0.fits").write_text("model")
 
     payload = _wsclean_payload(tmp_path, ["input.ms"])
+    skymodel = _write_draw_skymodel(tmp_path, payload)
     model = {
         "name": str(tmp_path / "wsclean_predict_model_1"),
         "bands": [{"frequency_bandwidth": [100.0 + 10 * band, 10.0]} for band in range(band_count)],
@@ -130,12 +125,112 @@ def test_draw_wsclean_predict_model_names_the_band_image_as_wsclean_reads_it(
 
     [command] = commands
     assert command[command.index("-name") + 1] == str(tmp_path / expected_name)
+    # The bands are drawn from the copy of the sky model that the DP3 path draws from
+    assert command[command.index("-draw-model") + 1] == skymodel
     assert command[command.index("-draw-frequencies") + 1 :][:2] == [
         str(100.0 + 10 * (band_count - 1)),
         "10.0",
     ]
     assert record["path"] == str(tmp_path / f"{expected_name}-model-fpb.fits")
     assert Path(record["path"]).read_text() == "model"
+
+
+def test_dp3_model_images_are_drawn_with_every_spectral_term_of_every_source(tmp_path):
+    """WSClean reads spectral term k of each source for the image of term k, also past the
+    end of a shorter list, so the sources of the copy it draws from all have the drawn
+    terms, padded with zeros. A list equal to the default of the FORMAT line, which
+    WSClean ignores, is written too."""
+    skymodel = tmp_path / "calibration.skymodel"
+    skymodel.write_text(
+        "FORMAT = Name, Type, Ra, Dec, I, SpectralIndex='[0.0, 0.0]', LogarithmicSI, "
+        "ReferenceFrequency='144e6'\n"
+        "short, POINT, 10.0, 0.0, 1.0, [-0.8], true\n"
+        "long, POINT, 10.0, 0.5, 1.0, [-0.8, -0.3], true\n"
+        "default, POINT, 10.0, 1.0, 1.0, [0.0, 0.0], false\n"
+    )
+    commands = []
+
+    class RecordingShellOperation:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def run(self):
+            commands.append(shlex.split(self.kwargs["commands"][-1]))
+            for path in payload["image_predict"]["model_images"]:
+                Path(path).write_text("model")
+
+    payload = _wsclean_payload(tmp_path, ["input.ms"])
+    payload["image_predict"].update(
+        {
+            "skymodel": str(skymodel),
+            "model_image_root": "calibration_model",
+            "num_spectral_terms": 3,
+            "model_images": [str(tmp_path / f"calibration_model-term-{k}.fits") for k in range(3)],
+        }
+    )
+
+    calibrate_prediction.write_draw_model_skymodel(payload)
+    calibrate_prediction.draw_predict_model_images(
+        payload, ExecutionConfig(), shell_operation_cls=RecordingShellOperation
+    )
+
+    [command] = commands
+    drawn = Path(command[command.index("-draw-model") + 1])
+    assert drawn == tmp_path / "calibration_model-skymodel.txt"
+    spectral_indices = {
+        line.split(",")[0]: line[line.index("[") : line.index("]") + 1]
+        for line in drawn.read_text().splitlines()
+        if "POINT" in line
+    }
+    assert spectral_indices == {
+        "short": "[-0.8, 0.0]",
+        "long": "[-0.8, -0.3]",
+        "default": "[0.0, 0.0]",
+    }
+    for path in ("image_based_predict", "wsclean_predict"):
+        assert drawn.as_posix() in calibrate_prediction.prediction_intermediate_paths(
+            {**payload, path: True, "predict_images": []}
+        )
+
+
+def test_drawn_sky_model_gives_every_source_the_logarithmic_si_that_dp3_reads(tmp_path):
+    """WSClean reads every LogarithmicSI value but a lower-case false as true, also a blank
+    one under a default of false in the FORMAT line, whereas DP3 reads a value by its first
+    character and a blank one as the default. So the copy that WSClean draws from gives
+    every source an explicit true or false, as DP3 reads it, without a default."""
+    skymodel = tmp_path / "calibration.skymodel"
+    skymodel.write_text(
+        "FORMAT = Name, Type, Ra, Dec, I, SpectralIndex, LogarithmicSI='false', "
+        "ReferenceFrequency='144e6'\n"
+        "blank, POINT, 10.0, 0.0, 1.0, [-0.8], \n"
+        "upper, POINT, 10.0, 0.5, 1.0, [-0.8], False\n"
+        "lower, POINT, 10.0, 1.0, 1.0, [-0.8], true\n"
+        "yes, POINT, 10.0, 1.5, 1.0, [-0.8], Y\n"
+        "zero, POINT, 10.0, 2.0, 1.0, [-0.8], 0\n"
+    )
+    drawn = tmp_path / "drawn.skymodel"
+
+    calibrate_prediction._write_padded_skymodel(str(skymodel), 2, str(drawn))
+
+    lines = drawn.read_text().splitlines()
+    assert "LogarithmicSI," in lines[0]
+    assert {
+        line.split(",")[0]: line.rsplit(",", 1)[1].strip() for line in lines if "POINT" in line
+    } == {
+        "blank": "false",
+        "upper": "false",
+        "lower": "true",
+        "yes": "true",
+        "zero": "false",
+    }
+
+
+def _write_draw_skymodel(tmp_path, payload):
+    """Write the copy of a one-source sky model that the model images are drawn from."""
+    skymodel = tmp_path / "calibration.skymodel"
+    skymodel.write_text("FORMAT = Name, Type, Ra, Dec, I\na, POINT, 10.0, 0.0, 1.0\n")
+    payload["image_predict"]["skymodel"] = str(skymodel)
+    return calibrate_prediction.write_draw_model_skymodel(payload)["path"]
 
 
 def _wsclean_payload(workdir, msins):
@@ -146,6 +241,8 @@ def _wsclean_payload(workdir, msins):
         "image_predict": {
             "skymodel": "model.txt",
             "facet_region_path": "facets.reg",
+            "model_image_root": "calibration_model",
+            "num_spectral_terms": 1,
             "model_image_ra_dec": ["12:00:00.0", "+45.00.00.0"],
             "model_image_frequency_bandwidth": [150_000_000.0, 1_000_000.0],
             "max_predict_bandwidth_hz": 2_000_000.0,
@@ -298,6 +395,192 @@ def _sky_model(tmp_path, *sources, columns="Name, Type, Ra, Dec, I"):
     return lsmtool.load(str(path))
 
 
+def test_model_images_are_drawn_for_the_band_of_all_observations():
+    """The band reaches from the lower edge of the lowest channel to the upper edge of
+    the highest, here 120-168 MHz."""
+    observations = [
+        SimpleNamespace(startfreq=144.05e6, endfreq=167.95e6, channelwidth=0.1e6),
+        SimpleNamespace(startfreq=120.05e6, endfreq=143.95e6, channelwidth=0.1e6),
+    ]
+
+    frequency_bandwidth = calibrate_prediction.model_image_frequency_bandwidth(observations)
+
+    assert frequency_bandwidth == pytest.approx([144e6, 48e6])
+
+
+SPECTRAL_COLUMNS = "Name, Type, Ra, Dec, I, SpectralIndex, LogarithmicSI, ReferenceFrequency"
+
+
+@pytest.mark.parametrize(
+    ("spectral_indices", "logarithmic", "band_mhz", "expected_terms"),
+    [
+        pytest.param(None, None, (110, 190), 1, id="no-spectral-indices"),
+        # WSClean converts an ordinary polynomial exactly, whatever the band
+        pytest.param(["[-0.8]", "[-0.8, 0.1]"], "false", (30, 80), 3, id="ordinary-polynomial"),
+        # A logarithmic spectrum needs more terms the wider the band, as WSClean fits it
+        # through as many frequencies spread across the band
+        pytest.param(["[-0.8]", "[]"], "true", (134.3, 134.5), 2, id="logarithmic-0.2-MHz"),
+        pytest.param(["[-0.8]", "[]"], "true", (120, 168), 4, id="logarithmic-hba-48-MHz"),
+        pytest.param(["[-0.8]", "[]"], "true", (110, 190), 4, id="logarithmic-hba-80-MHz"),
+        pytest.param(["[-0.8]", "[]"], "true", (30, 80), 6, id="logarithmic-lba-30-80-MHz"),
+        pytest.param(["[-0.8]", "[]"], "true", (10, 90), 8, id="logarithmic-at-most-8-terms"),
+        # A source with more terms keeps them all
+        pytest.param(
+            ["[-0.8, 0.1, 0.0, 0.0, 0.0]", "[]"], "true", (120, 168), 6, id="logarithmic-own-terms"
+        ),
+    ],
+)
+def test_model_images_have_the_spectral_terms_to_follow_the_source_spectra_across_the_band(
+    tmp_path, spectral_indices, logarithmic, band_mhz, expected_terms
+):
+    """A logarithmic spectrum of index -0.8 stays within 0.1% of the polynomial that
+    represents it across the band."""
+    if spectral_indices is None:
+        skymodel = _sky_model(tmp_path, "a, POINT, 10.0, 0.0, 1.0")
+    else:
+        skymodel = _sky_model(
+            tmp_path,
+            *(
+                f"{name}, POINT, 10.0, 0.0, 1.0, {indices}, {logarithmic}, 144e6"
+                for name, indices in zip("ab", spectral_indices)
+            ),
+            columns=SPECTRAL_COLUMNS,
+        )
+    low, high = (frequency * 1e6 for frequency in band_mhz)
+
+    num_terms = calibrate_prediction.model_image_spectral_terms(
+        skymodel, [(low + high) / 2, high - low]
+    )
+
+    assert num_terms == expected_terms
+
+
+@pytest.mark.parametrize(
+    ("columns", "logarithmic", "expected_terms"),
+    [
+        pytest.param(SPECTRAL_COLUMNS, "False", 2, id="upper-case-false"),
+        pytest.param(SPECTRAL_COLUMNS, "0", 2, id="zero"),
+        pytest.param(SPECTRAL_COLUMNS, "", 6, id="blank"),
+        pytest.param(
+            SPECTRAL_COLUMNS.replace("LogarithmicSI", "LogarithmicSI='false'"),
+            "",
+            2,
+            id="blank-under-default-false",
+        ),
+    ],
+)
+def test_model_image_spectral_terms_read_logarithmic_si_as_dp3_does(
+    tmp_path, columns, logarithmic, expected_terms
+):
+    """DP3 reads a LogarithmicSI value by its first character and a blank value as the
+    default of the FORMAT line, or true, and the sources are drawn so (see
+    _write_padded_skymodel)."""
+    skymodel = _sky_model(
+        tmp_path, f"a, POINT, 10.0, 0.0, 1.0, [-0.8], {logarithmic}, 144e6", columns=columns
+    )
+
+    num_terms = calibrate_prediction.model_image_spectral_terms(skymodel, [55e6, 50e6])
+
+    assert num_terms == expected_terms
+
+
+@pytest.mark.parametrize(
+    ("band_mhz", "warned"),
+    [pytest.param((30, 80), False, id="30-80-MHz"), pytest.param((10, 90), True, id="10-90-MHz")],
+)
+def test_model_images_drawn_with_the_most_spectral_terms_are_reported(
+    tmp_path, caplog, band_mhz, warned
+):
+    """At 10-90 MHz, 8 terms follow a spectral index of -0.8 to 1.5% only."""
+    skymodel = _sky_model(
+        tmp_path, "a, POINT, 10.0, 0.0, 1.0, [-0.8], true, 144e6", columns=SPECTRAL_COLUMNS
+    )
+    low, high = (frequency * 1e6 for frequency in band_mhz)
+
+    with caplog.at_level("WARNING", logger="rapthor:calibrate"):
+        num_terms = calibrate_prediction.model_image_spectral_terms(
+            skymodel, [(low + high) / 2, high - low]
+        )
+
+    assert num_terms == (8 if warned else 6)
+    assert ("drawn with 8 spectral terms" in caplog.text) is warned
+    if warned:
+        assert "to 1.47% across the band of 10.0-90.0 MHz" in caplog.text
+
+
+@pytest.mark.parametrize("path", ["dp3_image", "wsclean"])
+@pytest.mark.parametrize(
+    ("memory_bytes", "expected_threads"),
+    [
+        pytest.param(None, "2", id="at-least-two-threads"),
+        # Three 16 x 16 images of 1024 bytes for each of two threads fit in half of
+        # 12288 bytes, but not of 12287
+        pytest.param(12288, "2", id="two-threads-fit"),
+        pytest.param(12287, None, id="one-thread-only"),
+    ],
+)
+def test_calibration_model_images_are_drawn_with_at_least_two_threads(
+    tmp_path, monkeypatch, path, memory_bytes, expected_threads
+):
+    """WSClean 3.7 -draw-model hangs with one thread. WSClean keeps every drawn term for
+    each thread, and uses fewer threads when they do not fit in half of the memory."""
+    commands = []
+
+    class RecordingShellOperation:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        def run(self):
+            command = shlex.split(self.kwargs["commands"][-1])
+            commands.append(command)
+            root = command[command.index("-name") + 1]
+            for term in range(int(command[command.index("-draw-spectral-terms") + 1])):
+                (tmp_path / f"{Path(root).name}-term-{term}.fits").write_text("model")
+
+    monkeypatch.setattr(draw_model, "physical_memory_bytes", lambda: memory_bytes)
+    payload = _wsclean_payload(tmp_path, ["input.ms"])
+    _sky_model(tmp_path, "a, POINT, 10.0, 0.0, 1.0, [-0.8], true, 144e6", columns=SPECTRAL_COLUMNS)
+    payload["image_predict"].update(
+        {
+            "skymodel": str(tmp_path / "sky.txt"),
+            "model_image_root": "calibration_model",
+            "num_spectral_terms": 3,
+            "model_images": [str(tmp_path / f"calibration_model-term-{k}.fits") for k in range(3)],
+        }
+    )
+    calibrate_prediction.write_draw_model_skymodel(payload)
+    if path == "dp3_image":
+
+        def draw():
+            calibrate_prediction.draw_predict_model_images(
+                payload, ExecutionConfig(), shell_operation_cls=RecordingShellOperation
+            )
+
+    else:
+        # The WSClean path draws one term of each band, so three bands need as much
+        # memory as three terms
+        payload["image_predict"]["model_image_imsize"] = [16, 48]
+        model = {
+            "name": str(tmp_path / "wsclean_predict_model_1"),
+            "bands": [{"frequency_bandwidth": [150e6, 2e6]}],
+            "chunks": [0],
+        }
+
+        def draw():
+            calibrate_prediction.draw_wsclean_predict_model(
+                payload, model, 0, ExecutionConfig(), shell_operation_cls=RecordingShellOperation
+            )
+
+    if expected_threads is None:
+        with pytest.raises(RuntimeError, match="calibration model image .* too large"):
+            draw()
+        assert commands == []
+    else:
+        draw()
+        [command] = commands
+        assert command[command.index("-j") + 1] == expected_threads
+
+
 # Baselines of up to 1e4 wavelengths need cells of 0.4 / 1e4 rad (8.251 arcsec), so
 # that they reach 0.4 cycles per pixel
 MAX_UV_WAVELENGTHS = 1e4
@@ -386,6 +669,21 @@ def test_model_image_geometry_warns_about_a_large_image(tmp_path, caplog):
     assert f"model image is {size[0]} x {size[1]} pixels" in caplog.text
 
 
+def test_model_image_geometry_warns_about_a_large_image_of_many_spectral_terms(tmp_path, caplog):
+    """Each spectral term is one more image that WSClean keeps for each thread that draws
+    them: here 8 images of 1.2e8 pixels, of 0.45 GB each."""
+    # Baselines of 1e6 wavelengths need cells of 0.08 arcsec: 44000 pixels per degree
+    skymodel = _sky_model(tmp_path, "a, POINT, 10.125, 0.125, 1.0")
+
+    with caplog.at_level("WARNING", logger="rapthor:calibrate"):
+        _, size = calibrate_prediction.model_image_geometry(
+            skymodel, (10.0, 0.0), 1e6, 0.0, num_terms=8
+        )
+
+    assert max(size) < calibrate_prediction.MAX_MODEL_IMAGE_SIZE
+    assert "with 8 spectral term(s) (3.6 GB)" in caplog.text
+
+
 @pytest.mark.parametrize(
     "source, distance",
     [
@@ -450,6 +748,23 @@ def test_model_image_geometry_ignores_the_imaging_cells_for_an_image_that_is_not
     )
 
     assert cellsize == pytest.approx(CELLSIZE_DEG)
+
+
+def test_model_image_geometry_limits_the_cells_of_an_image_of_many_large_spectral_terms(
+    tmp_path, caplog
+):
+    """The 8 terms of 0.45 GB each together exceed 1 GB, so the image gets cells of a
+    third of the 1.5 arcsec imaging cells."""
+    skymodel = _sky_model(tmp_path, "a, POINT, 10.125, 0.125, 1.0")
+
+    with caplog.at_level("WARNING", logger="rapthor:calibrate"):
+        cellsize, _ = calibrate_prediction.model_image_geometry(
+            skymodel, (10.0, 0.0), 1e6, 0.0, num_terms=8, imaging_cellsize=1.5 / 3600
+        )
+
+    assert cellsize * 3600 == pytest.approx(0.5)
+    assert "with its 8 spectral term(s), 1 GB, so its cells are 1/3" in caplog.text
+    assert "model image is" not in caplog.text
 
 
 @pytest.mark.parametrize(

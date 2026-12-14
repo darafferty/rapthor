@@ -575,7 +575,7 @@ common ancestor.
    * - ``wsclean_draw_model``
      - WSClean
      - ``build_draw_model_command``
-     - ``draw_model``, ``draw_model_M_band_B``
+     - ``write_draw_skymodel``, ``draw_model``, ``draw_model_M_band_B``
    * - ``wsclean_predict``, ``wsclean_predict_readpatches`` †
      - ``wsclean_predict.py``
      - ``build_wsclean_predict_command``, ``calibrate/prediction.py``
