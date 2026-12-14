@@ -1,6 +1,7 @@
 import copy
 import json
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -797,18 +798,40 @@ def _finished_operations(parset, *names):
         (pipelines_dir / name / ".done").touch()
 
 
-def test_run_pipeline_refuses_to_undo_the_beam_after_other_operations_ran():
-    """A run started without the Concatenate operation, by an earlier version or with
-    the array beam, has results made from the data that the operation would change."""
+@pytest.mark.parametrize(
+    ("finished_operations", "refused"),
+    [
+        (["calibrate_1", "predict_1", "image_1"], True),
+        (["concatenate_1", "calibrate_1"], False),
+    ],
+    ids=["started-without-concatenate", "concatenate-finished-first"],
+)
+def test_run_pipeline_resumes_a_full_beam_run_only_if_concatenate_finished_first(
+    finished_operations, refused
+):
+    """A full-beam run is resumed in a working directory with finished operations.
+
+    If Concatenate did not finish there, the run was started without it, by an earlier
+    version of Rapthor or with the array beam, so the finished operations used the data
+    with the beam still applied, which Concatenate would change. Rapthor then stops
+    before running anything and names them. If Concatenate finished, the run resumes:
+    as on any resumed run, every operation is called in turn, and the finished ones,
+    here concatenate_1 and calibrate_1, only reload their outputs.
+    """
     parset = _pipeline_parset()
-    _finished_operations(parset, "calibrate_1", "predict_1", "image_1")
+    _finished_operations(parset, *finished_operations)
     lifecycle = RecordingPipelineLifecycle(
         parset=parset,
         strategy_steps=[_image_step()],
         field_updates={"use_array_beam": False},
     )
+    expectation = (
+        pytest.raises(ValueError, match=rf"{', '.join(finished_operations)}.*rapthor -r")
+        if refused
+        else nullcontext()
+    )
 
-    with pytest.raises(ValueError, match=r"calibrate_1, predict_1, image_1.*rapthor -r"):
+    with expectation:
         run_pipeline(
             "input.parset",
             operation_factories=RECORDING_FACTORIES,
@@ -816,26 +839,8 @@ def test_run_pipeline_refuses_to_undo_the_beam_after_other_operations_ran():
             execution_config=ExecutionConfig(task_runner="sync"),
         )
 
-    assert not any(event["operation"] == "concatenate" for event in lifecycle.field.events)
-
-
-def test_run_pipeline_resumes_after_the_concatenate_operation():
-    parset = _pipeline_parset()
-    _finished_operations(parset, "concatenate_1", "calibrate_1")
-    lifecycle = RecordingPipelineLifecycle(
-        parset=parset,
-        strategy_steps=[_image_step()],
-        field_updates={"use_array_beam": False},
-    )
-
-    field = run_pipeline(
-        "input.parset",
-        operation_factories=RECORDING_FACTORIES,
-        lifecycle_hooks=lifecycle.hooks(),
-        execution_config=ExecutionConfig(task_runner="sync"),
-    )
-
-    assert any(event["operation"] == "concatenate" for event in field.events)
+    concatenated = any(event["operation"] == "concatenate" for event in lifecycle.field.events)
+    assert concatenated is not refused
 
 
 def test_run_pipeline_preflight_supports_shared_facet_rw():
