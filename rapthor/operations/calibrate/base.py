@@ -16,7 +16,11 @@ from rapthor.execution.calibrate.prediction import (
     model_image_spectral_terms,
 )
 from rapthor.lib import miscellaneous as misc
-from rapthor.lib.calibration import calibration_channel_reduction, calibration_solve_tasks
+from rapthor.lib.calibration import (
+    calibration_channel_reduction,
+    calibration_solve_task_sizes,
+    calibration_solve_tasks,
+)
 from rapthor.lib.calibration_memory import concurrent_calibration_solves
 from rapthor.lib.records import DirectoryRecord, FileRecord
 from rapthor.operations.calibrate.plan import (
@@ -449,15 +453,22 @@ class Calibrate(FlowOperation):
         solves_per_task = concurrent_calibration_solves(
             field, self.mode, field.num_patches, solve_count
         )
-        self.input_parms["solve_tasks"] = calibration_solve_tasks(
-            solve_count, self.parset["cluster_specific"]["max_nodes"], solves_per_task
-        )
-        if solves_per_task > 1:
+        nodes = self.parset["cluster_specific"]["max_nodes"]
+        tasks = calibration_solve_tasks(solve_count, nodes, solves_per_task)
+        self.input_parms["solve_tasks"] = tasks
+        # Log the tasks as they run: the solves are spread evenly over the tasks, so a
+        # task can run fewer than solves_per_task, each with a larger share of the threads
+        sizes = sorted(set(calibration_solve_task_sizes(solve_count, tasks)), reverse=True)
+        if sizes[0] > 1:
+            max_threads = self.input_parms["max_threads"]
             self.log.info(
-                "Up to %s calibration solves run at the same time on each node, with %s "
-                "threads each",
-                solves_per_task,
-                max(1, self.input_parms["max_threads"] // solves_per_task),
+                "The %s calibration solves run as %s tasks over %s node(s); each task runs "
+                "%s solves at the same time on its node, with %s threads each",
+                solve_count,
+                tasks,
+                max(1, nodes),
+                " or ".join(str(size) for size in sizes),
+                " or ".join(str(max(1, max_threads // size)) for size in sizes),
             )
 
     def _requested_calibration_solves(self):

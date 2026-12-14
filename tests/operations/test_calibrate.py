@@ -1357,15 +1357,30 @@ class TestCalibrate:
             assert any(expected_message in message for message in messages), expected_message
 
     @pytest.mark.parametrize(
-        "mode, obs_parameters, expected_solve_count",
+        "mode, obs_parameters, expected_solve_count, expected_message",
         [
             # The two chunks are split into two channel sets each
-            pytest.param("dd", {"calibration_channel_sets": [2, 2]}, 4, id="dd-sets"),
-            pytest.param("di", {}, 2, id="di-chunks"),
+            pytest.param(
+                "dd",
+                {"calibration_channel_sets": [2, 2]},
+                4,
+                "The 4 calibration solves run as 2 tasks over 2 node(s); each task runs 2 "
+                "solves at the same time on its node, with 2 threads each",
+                id="dd-sets",
+            ),
+            # One solve per task: none share a node, so nothing is logged
+            pytest.param("di", {}, 2, None, id="di-chunks"),
         ],
     )
     def test_set_input_parameters_passes_the_solve_tasks(
-        self, calibrate_field, caplog, monkeypatch, mode, obs_parameters, expected_solve_count
+        self,
+        calibrate_field,
+        caplog,
+        monkeypatch,
+        mode,
+        obs_parameters,
+        expected_solve_count,
+        expected_message,
     ):
         """Each task runs the solves that share a node, which share its threads, and the
         tasks are spread over the two nodes."""
@@ -1383,9 +1398,35 @@ class TestCalibrate:
 
         assert counted == [expected_solve_count]
         assert calibrate.input_parms["solve_tasks"] == 2
-        assert "Up to 2 calibration solves run at the same time on each node, with 2 threads" in (
-            caplog.text
+        if expected_message is None:
+            assert "calibration solves run as" not in caplog.text
+        else:
+            assert expected_message in caplog.text
+
+    def test_set_input_parameters_logs_the_uneven_solve_tasks(
+        self, calibrate_field, caplog, monkeypatch
+    ):
+        """The log gives the solves that each task runs, not the most a node may run: 24
+        solves of up to 4 per node on 5 nodes are 10 tasks of 3 or 2 solves."""
+        obs_parameters = {"calibration_channel_sets": [24]}
+        calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
+        calibrate_field.calibration_channel_sets = 2
+        calibrate_field.parset["cluster_specific"]["max_nodes"] = 5
+        calibrate_field.parset["cluster_specific"]["max_threads"] = 192
+        monkeypatch.setattr(
+            "rapthor.operations.calibrate.base.concurrent_calibration_solves",
+            lambda field, mode, directions, solve_count: 4,
         )
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=1)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        assert calibrate.input_parms["solve_tasks"] == 10
+        assert (
+            "The 24 calibration solves run as 10 tasks over 5 node(s); each task runs 3 or 2 "
+            "solves at the same time on its node, with 64 or 96 threads each"
+        ) in caplog.text
 
     def test_set_input_parameters_dd_logs_channel_sets_that_fit_the_memory(
         self, calibrate_field, caplog, monkeypatch
