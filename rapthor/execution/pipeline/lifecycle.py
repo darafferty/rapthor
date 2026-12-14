@@ -33,8 +33,9 @@ def do_final_pass(field, selfcal_steps, final_step):
 
     A final pass is needed when selfcal was not done, when the final strategy step
     differs from the last selfcal step, or when the final cycle would use other data,
-    switch to screens (in hybrid mode) or make products that only a final pass makes
-    (QUV images, image cubes or residual visibilities).
+    switch to screens (in hybrid mode), do the final WSClean major iteration that
+    selfcal skipped (skip_final_major_iteration) or make products that only a final
+    pass makes (QUV images, image cubes or residual visibilities).
     """
     if not selfcal_steps:
         return True
@@ -47,11 +48,14 @@ def do_final_pass(field, selfcal_steps, final_step):
         return False
 
     if final_step == selfcal_steps[field.cycle_number - 1]:
-        # In hybrid mode, the final cycle switches to screens, so it is not a repeat. The
+        # In hybrid mode, the final cycle switches to screens, so it is not a repeat.
+        # Likewise, it never skips the final WSClean major iteration, which selfcal
+        # cycles skip by default and without which the image is slightly degraded. The
         # QUV images, image cubes and residual visibilities are made only in a final
         # pass (see run_pipeline_steps)
         if (
             field.dde_mode == "hybrid"
+            or field.parset["imaging_specific"]["skip_final_major_iteration"]
             or field.make_quv_images
             or field.save_image_cube
             or field.save_residual_visibilities
