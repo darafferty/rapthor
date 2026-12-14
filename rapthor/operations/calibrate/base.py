@@ -494,6 +494,7 @@ class Calibrate(FlowOperation):
         self.input_parms["has_slow_gain_solve"] = self._solve_plan_has_slow_gain(solve_plan)
 
         seen_slow_gain = False
+        unseeded_solves = False
         slot_map = {solve.slot: solve for solve in solve_plan}
         for slot in range(1, 5):
             solve = slot_map.get(slot)
@@ -526,7 +527,14 @@ class Calibrate(FlowOperation):
             self.input_parms[type_key] = solve.solve_type
             self.input_parms[label_key] = solve.solution_label
             self.input_parms[medium_index_key] = solve.medium_index
-            self.input_parms[initial_key] = self._solve_initial_solution_record(solve)
+            initial_record = self._solve_initial_solution_record(solve)
+            if initial_record is not None and self.use_wsclean_predict:
+                # DDECal has no sky position for the model columns that WSClean
+                # predicts, so it would seed every direction from the same
+                # h5parm direction: an unseeded solve is safer
+                unseeded_solves = True
+                initial_record = None
+            self.input_parms[initial_key] = initial_record
             self.input_parms[timestep_key] = field.get_obs_parameters(solve.timestep_key)
             self.input_parms[freqstep_key] = field.get_obs_parameters(solve.freqstep_key)
             self._apply_solve_slot_inputs(
@@ -541,6 +549,13 @@ class Calibrate(FlowOperation):
                 ),
             )
             seen_slow_gain = seen_slow_gain or solve.solve_type == "slow_gains"
+
+        if unseeded_solves:
+            self.log.info(
+                "The calibration solves do not start from earlier solutions, because "
+                "DP3 cannot match the directions of the model predicted by WSClean "
+                "to those of the solutions"
+            )
 
         if self.mode == "di":
             self.input_parms["combined_phase_1_2_h5parm"] = "combined_solve1_solve2_di.h5parm"

@@ -187,6 +187,20 @@ This release includes the following changes:
       model images at their own resolution. It resampled them to the resolution
       of the longest baseline when their cells were smaller than needed, which
       changed the model by up to 1%.
+    - With :term:`use_wsclean_predict`, the calibration solutions now record the
+      sky position of each calibration patch. DP3 has no position for a model
+      that WSClean predicts, so earlier versions recorded the same position for
+      every patch. The slow-gain normalization therefore did not scale its limit
+      with the distance of each patch from the phase centre (see
+      :term:`scale_normalization_delta`), and, in cycles with only one
+      phase solve, imaging applied the solutions of one patch to every facet.
+      With a single patch, its solutions recorded a placeholder position (RA 0,
+      Dec 90).
+    - With :term:`use_wsclean_predict`, the direction-dependent solves no longer
+      start from the solutions of the previous cycle. DP3 does not know the
+      positions of the model columns that WSClean predicts, so it started every
+      direction from the solutions of the same one, which could make the solves
+      of the other directions converge to wrong phases.
 
 
 Version 3.0 (unreleased)

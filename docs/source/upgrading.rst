@@ -112,7 +112,9 @@ Calibration carried between cycles
     does not apply those solutions as corrections to the data. DP3 builds
     without commit 31211497 ignore the seeds when baseline-dependent averaging
     is used in the calibration, which is the default (see
-    :term:`bda_timebase <bda_timebase (calibration)>`).
+    :term:`bda_timebase <bda_timebase (calibration)>`). The DD solves are not
+    seeded with :term:`use_wsclean_predict`, because DP3 does not know the
+    directions of the model that WSClean predicts.
 
     Related documentation: :ref:`calibration_strategy_details`.
 

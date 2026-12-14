@@ -1592,6 +1592,72 @@ class TestCalibrate:
         assert calibrate.input_parms["applycal_steps"] is None
         assert calibrate.input_parms["applycal_h5parm"] is None
 
+    def test_set_input_parameters_dd_wsclean_predict_does_not_seed_the_solves(
+        self, calibrate_field, tmp_path, caplog
+    ):
+        """DDECal has no sky position for the WSClean model columns.
+
+        It would seed every direction from the h5parm direction nearest to one
+        placeholder position, so the solves start without seeds instead.
+        """
+        calibrate_field.calibration_strategy = {"dd": ["fast_phase", "medium_phase", "slow_gains"]}
+        calibrate_field._calibration_strategy_defaulted = False
+        calibrate_field.use_wsclean_predict = True
+
+        previous_solution_dir = tmp_path / "solutions" / "calibrate_1"
+        previous_solution_dir.mkdir(parents=True)
+        for solve_name in ("fast-phase", "medium1-phase", "slow-gain"):
+            (previous_solution_dir / f"field-solutions-{solve_name}.h5").write_text("h5parm")
+        calibrate_field.fast_phases_h5parm_filename = str(
+            previous_solution_dir / "field-solutions-fast-phase.h5"
+        )
+        calibrate_field.medium1_phases_h5parm_filename = str(
+            previous_solution_dir / "field-solutions-medium1-phase.h5"
+        )
+        calibrate_field.slow_gains_h5parm_filename = str(
+            previous_solution_dir / "field-solutions-slow-gain.h5"
+        )
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=2)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        for slot in (1, 2, 3):
+            assert calibrate.input_parms[f"solve{slot}_initialsolutions_h5parm"] is None
+        assert caplog.text.count("do not start from earlier solutions") == 1
+
+    def test_set_input_parameters_di_keeps_the_seeds_with_wsclean_predict(
+        self, calibrate_field, tmp_path, caplog
+    ):
+        """The DI calibration does not use WSClean prediction: DP3 predicts its model from
+        the sky model, whose positions DDECal knows, so the solves keep their seeds."""
+        calibrate_field.calibration_strategy = {"di": ["fast_phase", "medium_phase", "slow_gains"]}
+        calibrate_field._calibration_strategy_defaulted = False
+        calibrate_field.use_wsclean_predict = True
+
+        previous_solution_dir = tmp_path / "solutions" / "calibrate_di_1"
+        previous_solution_dir.mkdir(parents=True)
+        seeds = [
+            previous_solution_dir / f"di-solutions-{solve_name}.h5"
+            for solve_name in ("fast-phase", "medium1-phase", "slow-gain")
+        ]
+        for path in seeds:
+            path.write_text("h5parm")
+        calibrate_field.di_fast_phases_h5parm_filename = str(seeds[0])
+        calibrate_field.di_medium1_phases_h5parm_filename = str(seeds[1])
+        calibrate_field.di_slow_gains_h5parm_filename = str(seeds[2])
+
+        calibrate = Calibrate("di", field=calibrate_field, index=2)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        assert not calibrate.use_wsclean_predict
+        for slot, path in enumerate(seeds, start=1):
+            assert calibrate.input_parms[f"solve{slot}_initialsolutions_h5parm"]["path"] == str(
+                path
+            )
+        assert "do not start from earlier solutions" not in caplog.text
+
     def test_set_input_parameters_dd_phase_only_reuses_previous_same_solve_initial_solutions(
         self, calibrate_field, tmp_path
     ):
