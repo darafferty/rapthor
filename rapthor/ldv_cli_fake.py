@@ -207,13 +207,16 @@ def run_pipeline(
         return [], []
 
     primary_output_data = []
+    shutil.copy2("/project/rapthor/Public/ldv/field-MFS-image-pb.fits", working_dir)
     primary_outputs = {
-        "pb_image": Path("/project/rapthor/Public/ldv/field-MFS-image-pb.fits"),
+        "pb_image": working_dir / "field-MFS-image-pb.fits",
     }
     ancillary_output_data = []
+    shutil.copytree("/project/rapthor/Public/ldv/plots/calibrate_2", working_dir / "calibrate_2", dirs_exist_ok=True)
+    shutil.copytree("/project/rapthor/Public/ldv/plots/image_2", working_dir / "image_2", dirs_exist_ok=True)
     ancillary_outputs = {
-        "calibration_plots": Path("/project/rapthor/Public/ldv/plots/calibrate_2"),
-        "imaging_plots": Path("/project/rapthor/Public/ldv/plots/image_2"),
+        "calibration_plots": working_dir / "calibrate_2",
+        "imaging_plots": working_dir / "image_2",
     }
 
     for output_type, output_path in primary_outputs.items():
