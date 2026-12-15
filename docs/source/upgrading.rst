@@ -34,6 +34,12 @@ of them is present, Rapthor logs a warning and ignores it:
 ``dir_local``
     Replaced by :term:`local_scratch_dir`.
 
+The :term:`selfcal_data_fraction` option of the ``[global]`` section has also been
+removed. If it is present, Rapthor logs a warning and ignores it. Self-calibration
+now uses at least :term:`min_selfcal_data_minutes` of each
+observation (30 minutes by default, 25% of a 2-hour observation), or 20%, the
+previous default, if that is longer.
+
 The following options have changed:
 
 :term:`use_container`
@@ -121,10 +127,11 @@ Calibration carried between cycles
 Final cycle of the ``selfcal`` strategy
     The last selfcal cycle now images with the 8 MHz output channel width of
     the other selfcal cycles, and only the final cycle uses 4 MHz. Because the
-    final cycle now differs from the last selfcal cycle, it is run even when
-    :term:`final_data_fraction` equals :term:`selfcal_data_fraction`. In
-    version 2, the two cycles shared their parameters, so both imaged at 4 MHz
-    and the final cycle was skipped in that case.
+    final cycle now differs from the last selfcal cycle, it is run even when it
+    uses the same data, as for a short observation. In version 2, the two
+    cycles shared their parameters, so both imaged at 4 MHz and the final cycle
+    was skipped when :term:`final_data_fraction` equalled the selfcal data
+    fraction.
 
     Related documentation: :ref:`custom_strategy` describes the final cycle.
 
@@ -164,6 +171,48 @@ Phase-only direction-dependent cycles
 
     Related documentation: :ref:`calibrate` lists the individual and combined
     solution products.
+
+Chunking of the data
+    Self-calibration no longer uses a fraction of each observation
+    (``selfcal_data_fraction``, 20% by default), but a minimum time set by
+    :term:`min_selfcal_data_minutes` (30 minutes by default), or 20% of the
+    observation if that is longer, or all of an observation that is shorter.
+    When only part of an observation is used, it is taken in time ranges spread
+    evenly over the observation. Each range is the fewest whole solution
+    intervals that last at least 10 minutes, so that short solves do not cut
+    the data into many short pieces. The number of ranges is the time to use
+    divided by the length of a range, rounded to the nearest whole number, but
+    at least one; it does not depend on the number of nodes. A
+    :term:`final_data_fraction` below 1 is rounded in the same way.
+
+    All selfcal cycles use the same data, chosen with the longest solution
+    interval of any of them. Each cycle then chunks the data in time using the
+    longest solution interval of its own solves: when there are fewer ranges
+    than nodes, it splits each range into as many chunks of whole solution
+    intervals as fit on the nodes at once, which can be shorter than 10
+    minutes. A cycle whose chunks differ from those of the cycle before it cuts
+    them from the data of that cycle, so outliers that an earlier cycle peeled
+    are not peeled again.
+
+    Version 2 chunked the data once for all selfcal cycles, using the longest
+    fast-phase, slow-gain or full-Jones interval of any of them, in ranges of
+    that interval that summed to the requested fraction, and did not split them
+    further on more nodes. For observations of a few hours or less, self
+    calibration can therefore use more data than in version 2, and short
+    observations are used whole.
+
+    The chunks also hold whole numbers of the longest solution interval of the
+    cycle, counted in samples as DP3 counts them, so that only the end of an
+    observation, or of each time range chosen with a longer interval of
+    another selfcal cycle, holds a partial longest interval. When a node
+    would otherwise be idle, a partial interval gets a chunk of its own.
+    Shorter solution intervals can still be cut at the chunk edges. Version 2
+    split the data into chunks with equal numbers of samples, so the last
+    solution interval of most chunks was partial, with fewer samples.
+    Solutions near the chunk boundaries therefore differ from version 2 in
+    runs on several nodes.
+
+    Related documentation: :term:`min_selfcal_data_minutes` and :term:`max_nodes`.
 
 WSClean prediction channels
     With :term:`use_wsclean_predict`, prediction covers every channel. The old
