@@ -64,12 +64,17 @@ _TIME_METRIC_FIELDS = {
 
 @dataclass(frozen=True)
 class ShellCommand:
-    """A shell command plus metadata; None environment values remove inherited variables."""
+    """A shell command with child-only environment overrides.
+
+    None values remove inherited variables. Commands running together in one
+    task each have a distinct ``parallel_index`` for logging and profiling.
+    """
 
     command: CommandInput
     environment: EnvironmentOverrides = field(default_factory=dict)
     working_directory: Optional[str] = None
     name: Optional[str] = None
+    parallel_index: Optional[int] = None
 
     @property
     def command_string(self) -> str:
@@ -83,6 +88,7 @@ def run_external_command(
     *,
     environment: Optional[EnvironmentOverrides] = None,
     name: Optional[str] = None,
+    parallel_index: Optional[int] = None,
     shell_operation_cls=None,
 ):
     """Execute a command with child-only environment overrides (None means unset)."""
@@ -92,6 +98,7 @@ def run_external_command(
             environment={} if environment is None else dict(environment),
             working_directory=working_directory,
             name=name,
+            parallel_index=parallel_index,
         ),
         execution_config,
         shell_operation_cls=shell_operation_cls,
@@ -237,7 +244,10 @@ def command_output_log_path(
         or (Path(command[0]).name if command else "command")
     )
     operation = Path(str(shell_command.working_directory)).name
-    return command_record_path.parent / operation / f"{_log_filename(label)}.log"
+    filename = _log_filename(label)
+    if shell_command.parallel_index is not None:
+        filename += f"_{shell_command.parallel_index}"
+    return command_record_path.parent / operation / f"{filename}.log"
 
 
 def write_command_log_record(
@@ -456,6 +466,7 @@ def _run_captured_shell_command(
                 resource_before=resource_before,
                 resource_after=resource_after,
                 elapsed_seconds=profile_elapsed_seconds,
+                parallel=shell_command.parallel_index is not None,
             )
 
         if process.returncode != 0:
@@ -500,17 +511,24 @@ def _finish_command_profile(
     resource_before,
     resource_after,
     elapsed_seconds: float,
+    parallel: bool,
 ) -> None:
     artifacts = profile.get("artifacts")
     if isinstance(artifacts, dict) and artifacts.get("gnu_time"):
         metrics = parse_gnu_time_metrics(Path(artifacts["gnu_time"]))
         if metrics:
             profile["resource_metrics"] = metrics
-    if "resource_metrics" not in profile:
-        metrics = _resource_usage_metrics(resource_before, resource_after, elapsed_seconds)
-        if metrics:
-            profile["resource_metrics"] = metrics
-            profile["resource_source"] = "python_resource"
+            return
+    if parallel:
+        # RUSAGE_CHILDREN would count other commands running on this worker.
+        profile.pop("resource_source", None)
+        profile["status"] = "unavailable"
+        profile["reason"] = "Parallel commands require GNU time -v for resource measurements"
+        return
+    metrics = _resource_usage_metrics(resource_before, resource_after, elapsed_seconds)
+    if metrics:
+        profile["resource_metrics"] = metrics
+        profile["resource_source"] = "python_resource"
 
 
 def _resource_usage_snapshot():

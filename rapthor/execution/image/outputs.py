@@ -2,6 +2,8 @@
 
 import glob
 import os
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from contextvars import copy_context
 from pathlib import Path
 from typing import Mapping, Optional
 
@@ -111,6 +113,8 @@ def compress_image_records(
     pipeline_working_dir: str,
     execution_config: ExecutionConfig,
     shell_operation_cls=None,
+    *,
+    max_threads: int = 1,
 ) -> tuple[list[dict], list[dict]]:
     """
     Compress sector image records and return records for the compressed files.
@@ -118,9 +122,14 @@ def compress_image_records(
     Each image is compressed by its own command under a partial name, so that a
     compressed image is complete once it has its final name. A resumed run
     compresses the images again, as some of them are written by every attempt.
+    fpack uses a single thread, so up to ``max_threads`` images are compressed
+    at the same time.
     """
 
-    def compress(record: dict, description: str) -> dict:
+    images = sector_images + extra_images
+    workers = min(max_threads, len(images))
+
+    def compress(record: dict, parallel_index: Optional[int] = None) -> dict:
         image = record["path"]
         compressed = f"{image}.fz"
         command = build_fpack_command(
@@ -129,29 +138,28 @@ def compress_image_records(
         return make_product(
             compressed,
             command,
-            description,
+            "Compressed WSClean image",
             pipeline_working_dir,
             execution_config,
             reuse=False,
+            parallel_index=parallel_index,
             shell_operation_cls=shell_operation_cls,
         )
 
-    descriptions = [
-        "Compressed WSClean non-PB image",
-        "Compressed WSClean PB image",
-        "Compressed WSClean astrometry-corrected PB image",
-    ]
-    compressed_sector_images = [
-        compress(
-            record,
-            descriptions[index] if index < len(descriptions) else "Compressed WSClean sector image",
-        )
-        for index, record in enumerate(sector_images)
-    ]
-    compressed_extra_images = [
-        compress(record, "Compressed WSClean supplementary image") for record in extra_images
-    ]
-    return compressed_sector_images, compressed_extra_images
+    if workers <= 1:
+        records = [compress(record) for record in images]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            # Each command needs its own copy of the Prefect task context.
+            futures = [
+                executor.submit(copy_context().run, compress, record, index)
+                for index, record in enumerate(images, 1)
+            ]
+            _, pending = wait(futures, return_when=FIRST_EXCEPTION)
+            for future in pending:
+                future.cancel()
+            records = [future.result() for future in futures if not future.cancelled()]
+    return records[: len(sector_images)], records[len(sector_images) :]
 
 
 def make_image_cube_records(
