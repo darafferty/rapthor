@@ -1288,11 +1288,12 @@ for how these options are used.
 
     dask_scheduler
         Address of a Dask scheduler that you have started yourself, for
-        example ``tcp://127.0.0.1:8786`` (default = ``None``). If this is not
-        set, the ``DASK_SCHEDULER`` environment variable is used when present.
-        If neither is set, Rapthor starts its own scheduler and workers on the
-        machine on which it is run. See :ref:`external_dask_runtime` for
-        details.
+        example ``tcp://127.0.0.1:8786`` (default = ``None``). An address
+        given with the ``--dask-scheduler`` command-line option is used in
+        place of this one. If neither is given, the ``DASK_SCHEDULER``
+        environment variable is used when present. If none of these is set,
+        Rapthor starts its own scheduler and workers on the machine on which
+        it is run. See :ref:`external_dask_runtime` for details.
 
     dask_dashboard_address
         Address at which the dashboard of the Dask scheduler started by Rapthor
