@@ -37,14 +37,16 @@ def get_largest_divisor(number, limit):
     return max([step for step in divisors if step <= limit], default=1)
 
 
-def common_channel_step(requested_step, multiples, limit=None):
+def common_channel_step(requested_step, multiples, limit=None, minimum=1):
     """
     Returns the channel step that all observations of a field use
 
     All observations use the same channels, so that the solutions of their time
     chunks have the same frequencies (which are collected into one solution table)
     and their imaging data can be concatenated in time. The step is the largest one
-    up to the requested step (and the limit) that divides every multiple
+    up to the requested step (and the limit) that divides every multiple. If that is
+    below the minimum, it is instead the smallest one from the minimum up to the
+    limit that does, where there is one
 
     Parameters
     ----------
@@ -55,6 +57,9 @@ def common_channel_step(requested_step, multiples, limit=None):
         or 1 if its channels must not be thinned
     limit : float, optional
         Maximum allowed step
+    minimum : int, optional
+        Smallest step that is enough, such as the number of channel sets that lets
+        the solves fit in memory
 
     Returns
     -------
@@ -63,7 +68,16 @@ def common_channel_step(requested_step, multiples, limit=None):
     """
     if limit is not None:
         requested_step = min(requested_step, limit)
-    return get_largest_divisor(math.gcd(*multiples), requested_step)
+    common = math.gcd(*multiples)
+    channel_step = get_largest_divisor(common, requested_step)
+    if channel_step < minimum:
+        larger = [
+            step
+            for step in range(int(minimum), common + 1)
+            if common % step == 0 and (limit is None or step <= limit)
+        ]
+        channel_step = min(larger, default=channel_step)
+    return channel_step
 
 
 def is_regular_channel_grid(frequencies, widths, tolerance=1.0):

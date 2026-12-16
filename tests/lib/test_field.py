@@ -452,6 +452,23 @@ def test_set_obs_parameters_splits_the_time_chunks_so_that_their_solves_fit_in_m
     assert field.get_obs_parameters("calibration_channel_sets") == [2, 2]
 
 
+def test_set_obs_parameters_does_not_round_the_sets_that_fit_in_memory_down(field, monkeypatch):
+    """Three sets let the solves fit in memory, but only 2 and 4 divide the solution
+    intervals: 2 would not fit, so each chunk is split into 4."""
+    field.calibration_channel_sets = 4
+    field.parset["cluster_specific"]["max_nodes"] = 2
+    field.observations = [field.observations[0], field.observations[0].copy()]
+    monkeypatch.setattr(
+        Observation, "get_calibration_channel_step_multiple", lambda obs, intervals: 8
+    )
+    monkeypatch.setattr("rapthor.lib.field.channel_sets_to_fit_memory", lambda field, directions: 3)
+
+    field.set_obs_parameters()
+
+    assert field.calibration_channel_set_range() == (3, 3)
+    assert field.get_obs_parameters("calibration_channel_sets") == [4, 4]
+
+
 @pytest.mark.parametrize(
     "max_nodes, solves_per_node, expected_max_channel_sets, expected_channel_sets",
     [

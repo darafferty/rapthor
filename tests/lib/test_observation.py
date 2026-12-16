@@ -60,6 +60,22 @@ def test_common_channel_step_fits_every_observation(
     assert common_channel_step(requested_step, multiples, limit) == expected_step
 
 
+@pytest.mark.parametrize(
+    "requested_step, limit, minimum, expected_step",
+    [
+        # 2 divides 8 but is below the minimum, so the next divisor up is used
+        pytest.param(3, 4, 3, 4, id="smallest-divisor-from-the-minimum"),
+        pytest.param(3, None, 3, 4, id="no-limit"),
+        pytest.param(4, 4, 3, 4, id="largest-divisor-is-enough"),
+        # No divisor of 8 lies from 3 up to 3, so the largest one below is kept
+        pytest.param(3, 3, 3, 2, id="no-divisor-up-to-the-limit"),
+    ],
+)
+def test_common_channel_step_keeps_to_a_minimum(requested_step, limit, minimum, expected_step):
+    """Channel sets that the memory needs are not rounded down below the minimum."""
+    assert common_channel_step(requested_step, [8], limit, minimum=minimum) == expected_step
+
+
 GRID = 150e6 + 40e3 * np.arange(4)
 
 

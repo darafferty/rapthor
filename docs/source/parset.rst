@@ -719,7 +719,7 @@ The available options are described below under their respective sections.
         A chunk is also split, within the same maximum, when the solves of all
         channels that a node runs at once would not fit in its memory by the DP3
         memory estimate (see :term:`mem_per_node_gb`): into enough sets that they
-        do. With 2 solves per node of 300 GB each and 700 GB per node, for example,
+        do. With 4 solves per node of 300 GB each and 700 GB per node, for example,
         each chunk is split into 2 sets, so that the node runs its solves as 4 of
         150 GB at once rather than 2 at a time.
 
@@ -730,7 +730,8 @@ The available options are described below under their respective sections.
         all channels together. The number of sets actually used is the largest one up
         to S that divides the solution intervals of the solves after averaging of
         every observation, so that all observations use the same sets; a smaller
-        number is logged as a warning. Channels that are not evenly spaced are not
+        number is logged as a warning. Where that is fewer than the memory needs, it
+        is instead the smallest number up to S that divides them and is enough. Channels that are not evenly spaced are not
         split. Like thinned data, the data of the sets are averaged with BDA in time
         only.
 
