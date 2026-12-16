@@ -212,7 +212,9 @@ def test_merged_channel_sets_match_the_solutions_of_the_whole_band(
         sets.append(set_h5parms)
     for name in SOLVES:
         merged = (tmp_path / f"{name}_merged.h5parm").as_posix()
-        merge_channel_set_h5parms([h5parms[name] for h5parms in sets], merged)
+        merge_channel_set_h5parms(
+            [h5parms[name] for h5parms in sets], merged, datause=SOLVES[name][1]
+        )
 
         for soltab in ("phase000", "amplitude000") if name == "solve2" else ("phase000",):
             _assert_merged_matches_whole_band(merged, full[name], soltab, phase_tolerance)

@@ -265,11 +265,30 @@ def test_polarization_differences_that_cancel_out_are_flagged(tmp_path):
         for index, offsets in enumerate([(0.0, 0.0), (0.0, np.pi)])
     ]
 
-    values, weights, _ = _merge(tmp_path, inputs)
+    values, weights, _ = _merge(tmp_path, inputs, datause="full")
 
     np.testing.assert_array_equal(weights[..., 0], 1.0)
     np.testing.assert_array_equal(weights[..., 1], 0.0)
     _assert_phases_equal(values[..., 0], phases[..., 0])
+
+
+def test_polarization_differences_are_not_restored_without_the_cross_hands(tmp_path):
+    """With datause=dual the polarizations are solved apart, so each has its own
+    arbitrary offset: the sets are merged per polarization, whatever their
+    differences."""
+    phases = np.array([[0.0, 0.6], [0.3, 0.1], [-1.0, 0.5]])[None, None, :, None, :]
+    inputs = [
+        _write_set(tmp_path, index, phases=phases + offsets, polarizations=("XX", "YY"))
+        for index, offsets in enumerate([(0.0, 0.0), (0.0, np.pi)])
+    ]
+
+    values, weights, _ = _merge(tmp_path, inputs, datause="dual")
+
+    _assert_phases_equal(values, phases - phases[:, :, :1])
+    np.testing.assert_array_equal(weights, 1.0)
+    with h5parm(str(tmp_path / "merged.h5parm")) as merged:
+        history = merged.getSolset("sol000").getSoltab("phase000").getHistory()
+    assert "pol difference" not in history
 
 
 def test_a_set_without_one_polarization_contributes_to_the_other(tmp_path):
@@ -509,16 +528,22 @@ def test_merge_chunk_channel_sets_writes_the_h5parm_of_each_solve(tmp_path):
                 "solve_type": solve_type,
                 "h5parm": f"{solve_type}_0.h5parm",
                 "h5parm_path": str(tmp_path / f"{solve_type}_0.h5parm"),
+                "datause": "single" if solve_type == "fast_phase" else "dual",
             }
             for slot, solve_type in solve_types.items()
         ]
     }
+    # YY phases half a turn apart in the two sets, which only a merge that
+    # restores the polarization differences would flag
+    phases = np.zeros((1, 1, len(ANTENNAS), 1, 2))
     set_records = [
         {
             f"solve{slot}": file_record(
                 write_scalar_h5parm(
                     tmp_path / channel_set_h5parm_name(f"{solve_type}_0.h5parm", index),
                     ANTENNAS,
+                    phases=phases + (0.0, np.pi * index),
+                    polarizations=("XX", "YY"),
                     with_amplitudes=solve_type == "slow_gains",
                     amplitudes=1.0 + index,
                 )
@@ -536,4 +561,6 @@ def test_merge_chunk_channel_sets_writes_the_h5parm_of_each_solve(tmp_path):
     }
     # The geometric mean of the amplitudes 1 and 2 of the two sets.
     np.testing.assert_allclose(_read(records["solve2"]["path"], "amplitude000")[0], np.sqrt(2.0))
+    for record in records.values():
+        np.testing.assert_array_equal(_read(record["path"])[1], 1.0)
     assert not os.path.exists(partial_product_path(records["solve1"]["path"]))
