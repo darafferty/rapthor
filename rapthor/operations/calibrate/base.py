@@ -790,7 +790,7 @@ class Calibrate(FlowOperation):
             return
         if requested > field.calibration_channel_sets_for_slots():
             self.log.info(
-                "The direction-dependent solves are split into up to %s channel sets, so "
+                "The direction-dependent solves are split into at least %s channel sets, so "
                 "that %s solves fit in the memory of a node at once",
                 requested,
                 self.parset["cluster_specific"]["calibration_solves_per_node"],

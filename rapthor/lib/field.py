@@ -510,9 +510,10 @@ class Field(object):
         # Only the DD solves are thinned or split into channel sets, so only their
         # intervals limit the channel step and the number of sets. Both are the same
         # for all observations, so that their solutions have the same frequencies
+        min_channel_sets, max_channel_sets = self.calibration_channel_set_range()
         channel_step, channel_sets = calibration_channel_reduction(
             self.channel_step,
-            self.max_calibration_channel_sets(),
+            max_channel_sets,
             generate_screens=self.generate_screens,
             use_image_based_predict=self.use_image_based_predict,
             use_wsclean_predict=self.use_wsclean_predict,
@@ -530,7 +531,14 @@ class Field(object):
                 for obs in self.observations
             ]
             channel_step = common_channel_step(channel_step, multiples)
-            channel_sets = common_channel_step(channel_sets, multiples)
+            # Rounding down to a number that divides the intervals must not leave
+            # sets too large for the memory of a node
+            channel_sets = common_channel_step(
+                channel_sets,
+                multiples,
+                limit=self.calibration_channel_sets,
+                minimum=min_channel_sets if channel_sets > 1 else 1,
+            )
         for obs in self.observations:
             obs.set_calibration_channel_step(channel_step, channel_sets)
         # Each observation is calibrated as one time chunk
@@ -552,22 +560,42 @@ class Field(object):
         """
         Returns the largest number of channel sets worth splitting each time chunk into
 
-        A chunk is split to fill the solve slots that the time chunks leave idle (see
-        calibration_channel_sets_for_slots), but into at most calibration_channel_sets.
-        When more sets are allowed, it is split into enough of them that each node can
-        hold the solves that it runs at once, as each of S sets needs about 1/S of the
-        memory of a solve of all channels.
+        See calibration_channel_set_range.
 
         Returns
         -------
         channel_sets : int
             The largest number of channel sets
         """
+        return self.calibration_channel_set_range()[1]
+
+    def calibration_channel_set_range(self):
+        """
+        Returns the smallest and largest numbers of channel sets to split each time
+        chunk into
+
+        A chunk is split to fill the solve slots that the time chunks leave idle (see
+        calibration_channel_sets_for_slots), but into at most calibration_channel_sets.
+        When more sets are allowed, it is split into enough of them that each node can
+        hold the solves that it runs at once, as each of S sets needs about 1/S of the
+        memory of a solve of all channels. That number is the smallest: fewer sets
+        would not fit in memory.
+
+        Returns
+        -------
+        min_channel_sets : int
+            The smallest number of channel sets, 1 when the solves fit unsplit
+        max_channel_sets : int
+            The largest number of channel sets
+        """
         for_slots = self.calibration_channel_sets_for_slots()
         if self.calibration_channel_sets <= max(1, for_slots):
-            return self.calibration_channel_sets
-        for_memory = channel_sets_to_fit_memory(self, getattr(self, "num_patches", None))
-        return max(1, min(self.calibration_channel_sets, max(for_slots, for_memory)))
+            return 1, self.calibration_channel_sets
+        for_memory = min(
+            self.calibration_channel_sets,
+            channel_sets_to_fit_memory(self, getattr(self, "num_patches", None)),
+        )
+        return for_memory, max(1, min(self.calibration_channel_sets, max(for_slots, for_memory)))
 
     def calibration_channel_sets_for_slots(self):
         """

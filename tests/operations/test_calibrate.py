@@ -1447,7 +1447,7 @@ class TestCalibrate:
         with caplog.at_level("INFO"):
             calibrate.set_input_parameters()
 
-        assert "split into up to 2 channel sets, so that 4 solves fit in the memory" in (
+        assert "split into at least 2 channel sets, so that 4 solves fit in the memory" in (
             caplog.text
         )
         assert not [record for record in caplog.records if record.levelname == "WARNING"]
