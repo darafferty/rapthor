@@ -3931,7 +3931,7 @@ def fake_channel_set_merge(monkeypatch):
         lambda path, offset: merges.append(("shift", os.path.basename(path), offset)),
     )
 
-    def merge(inputs, output):
+    def merge(inputs, output, datause=None):
         merges.append((list(inputs), output))
         Path(output).write_text("merged")
 
@@ -4053,7 +4053,7 @@ def test_run_calibrate_flow_keeps_the_channel_sets_when_their_merge_fails(
     keeps the h5parms of all sets."""
     monkeypatch.setattr(calibrate_solves, "shift_solution_frequencies", lambda *args: None)
 
-    def fail(inputs, output):
+    def fail(inputs, output, datause=None):
         raise ValueError("The sets cannot be merged")
 
     monkeypatch.setattr(calibrate_channel_sets, "merge_channel_set_h5parms", fail)

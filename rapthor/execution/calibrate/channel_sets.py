@@ -20,7 +20,7 @@ import os
 import shutil
 from contextlib import ExitStack
 from dataclasses import dataclass
-from typing import Mapping, Sequence
+from typing import Mapping, Optional, Sequence
 
 import h5py
 import numpy as np
@@ -51,10 +51,10 @@ MAX_SLAB_VALUES = 2**22
 SOLSET = "sol000"
 MERGE_HISTORY = (
     "Merged from the channel sets {inputs}: phases referenced to a station solved in "
-    "every contributing set, the mean pol difference of that station restored, then "
-    "averaged as unit vectors; amplitudes averaged geometrically; weighted by the "
-    "solution weights"
+    "every contributing set{restored}, then averaged as unit vectors; amplitudes "
+    "averaged geometrically; weighted by the solution weights"
 )
+POL_DIFFERENCE_HISTORY = ", the mean pol difference of that station restored"
 
 
 @dataclass
@@ -78,6 +78,7 @@ def merge_channel_set_h5parms(
     inputs: Sequence[str],
     output: str,
     *,
+    datause: Optional[str] = None,
     max_slab_values: int = MAX_SLAB_VALUES,
 ) -> None:
     """Average the h5parms that the channel sets of one solve wrote into ``output``.
@@ -93,15 +94,17 @@ def merge_channel_set_h5parms(
     where it has solutions in that polarization. Phases are referenced to a
     station solved in every contributing set, because DP3 leaves every set with
     its own phase offset common to all stations, separately for each
-    polarization. They are averaged as unit vectors, and the mean difference
-    between the polarizations of the reference station, over the sets solved in
-    both, is added back, so that a difference the solves constrain is kept.
+    polarization. They are averaged as unit vectors. Where the solves use the
+    cross-hand data (``datause`` is ``full``), which constrain the difference
+    between the polarizations, the mean difference of the reference station over
+    the sets solved in both polarizations is added back. Otherwise each
+    polarization has its own arbitrary offset, so the difference is left at 0.
     Amplitudes are averaged geometrically, with the same weights.
 
     A merged solution is flagged where it is flagged in every set, where the
     sets with solutions there share no solved station to reference the phases
-    to, and where the phases of the sets, or their polarization differences,
-    cancel out.
+    to, and where the phases of the sets, or their polarization differences that
+    are restored, cancel out.
 
     Parameters
     ----------
@@ -109,6 +112,8 @@ def merge_channel_set_h5parms(
         The h5parms of the sets, in set order
     output : str
         The merged h5parm, a copy of the first input with merged solutions
+    datause : str, optional
+        The DP3 ``datause`` of the solve; None for the DP3 default, ``full``
     max_slab_values : int, optional
         Largest number of solution values of each set merged at a time
 
@@ -131,10 +136,14 @@ def merge_channel_set_h5parms(
     for name in layouts[0]:
         _check_soltabs(name, [set_layouts[name] for set_layouts in layouts], inputs)
 
+    restore_pol_difference = datause in (None, "full")
     shutil.copyfile(inputs[0], output)
     for name, layout in layouts[0].items():
-        _merge_soltab(inputs, output, name, layout, max_slab_values)
-    history = MERGE_HISTORY.format(inputs=", ".join(os.path.basename(path) for path in inputs))
+        _merge_soltab(inputs, output, name, layout, restore_pol_difference, max_slab_values)
+    history = MERGE_HISTORY.format(
+        inputs=", ".join(os.path.basename(path) for path in inputs),
+        restored=POL_DIFFERENCE_HISTORY if restore_pol_difference else "",
+    )
     with h5parm(output, readonly=False) as merged:
         for soltab in merged.getSolset(SOLSET).getSoltabs():
             soltab.addHistory(history)
@@ -160,6 +169,7 @@ def merge_chunk_channel_sets(
         merge_channel_set_h5parms(
             [file_record_path(records[key]) for records in set_records],
             partial_product_path(output),
+            datause=slot.get("datause"),
         )
         os.replace(partial_product_path(output), output)
     return solve_output_records(payload, chunk)
@@ -213,6 +223,7 @@ def _merge_soltab(
     output: str,
     name: str,
     layout: _Layout,
+    restore_pol_difference: bool,
     max_slab_values: int,
 ) -> None:
     """Merge one soltab of the sets into ``output``, a slab of time slots at a time."""
@@ -247,7 +258,9 @@ def _merge_soltab(
         for slab in slabs:
             values, weights = read(slab)
             if is_phase:
-                mean, solved, resultant = _merge_phases(values, weights, preferred)
+                mean, solved, resultant = _merge_phases(
+                    values, weights, preferred, restore_pol_difference
+                )
                 low_resultants += int(np.sum(solved & (resultant < LOW_PHASE_RESULTANT)))
                 solved_samples += int(np.sum(solved))
             else:
@@ -296,16 +309,16 @@ def _counted_solutions(values: list, weights: list, *, positive: bool) -> tuple[
 
 
 def _merge_phases(
-    values: list, weights: list, preferred: int
+    values: list, weights: list, preferred: int, restore_pol_difference: bool
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Return the mean phases, where they are solved and the length of their mean unit
     vector, from station-first arrays.
 
     Each set is referenced to the same station, polarization by polarization,
     which removes the offsets that DP3 leaves different in each set. That also
-    removes the difference between the polarizations of the reference station,
-    which the solves constrain when they use the cross-hand data, so its mean
-    over the sets solved in both polarizations there is added back.
+    removes the difference between the polarizations of the reference station.
+    The solves constrain it only when they use the cross-hand data, so only then
+    is its mean over the sets solved in both polarizations there added back.
     """
     reference, has_reference = _reference_stations(_usable_references(weights), preferred)
     phasors, phasor_weights, differences, difference_weights = [], [], [], []
@@ -319,6 +332,8 @@ def _merge_phases(
         differences.append(np.exp(1j * (reference_values - reference_values[..., :1])))
         difference_weights.append(np.where(reference_weights[..., :1] > 0, reference_weights, 0.0))
     mean, solved, resultant = _circular_mean(phasors, phasor_weights)
+    if not restore_pol_difference:
+        return mean, solved, resultant
     pol_difference, pol_difference_solved, _ = _circular_mean(differences, difference_weights)
     # Where the first polarization of the reference is flagged in every set
     # there is no difference to restore, and the other polarizations stand alone
