@@ -25,7 +25,7 @@ from astropy.table import Table
 from losoto.h5parm import h5parm
 from lsmtool.facet import Facet
 
-from rapthor.execution.capabilities import probe_dp3_channel_step
+from rapthor.execution.capabilities import check_dp3_channel_step
 from rapthor.lib.field import Field
 from rapthor.lib.observation import Observation
 from rapthor.lib.parset import Parset, prepare_run
@@ -379,9 +379,9 @@ def test_ms(tmp_path_factory):
 @pytest.fixture(scope="session")
 def requires_dp3_channel_step(test_ms):
     """Skip a test when the DP3 on the PATH has no msin.chanstep or filter chanstep."""
-    reason = probe_dp3_channel_step(test_ms)
-    if reason is not None:
-        pytest.skip(reason)
+    issue = check_dp3_channel_step(test_ms, "DATA", "the channel step")
+    if issue is not None:
+        pytest.skip(issue.message)
 
 
 @pytest.fixture

@@ -142,35 +142,56 @@ def _as_set(values: Optional[Iterable[str]]) -> Set[str]:
     return set(values or ())
 
 
-def build_dp3_channel_step_probe_command(msin: str) -> list[str]:
+def build_dp3_channel_step_probe_command(msin: str, data_colname: str) -> list[str]:
     """
     Build a DP3 command that checks that DP3 can thin channels.
 
     DP3 only warns about parset keys it does not know, so a DP3 without the
     channel step would solve all channels. With checkparset=1 it stops instead
     when a key is unused, here the channel steps of the reader and of the
-    filter step that thin the data without and with frequency averaging.
+    filter step that thin the data without and with frequency averaging. The
+    null step ends the chain, so that DP3 writes nothing to msin (and uses no msout).
     """
     return [
         "DP3",
         "checkparset=1",
         f"msin={msin}",
+        f"msin.datacolumn={data_colname}",
         "msin.ntimes=1",
         "msin.chanstep=2",
-        "steps=[thin]",
+        "steps=[thin,null]",
         "thin.type=filter",
         "thin.chanstep=1",
-        "msout=",
     ]
 
 
 def check_dp3_channel_step(
-    msin: str, option: str, runner: CommandRunner = subprocess.run
+    msin: str, data_colname: str, option: str, runner: CommandRunner = subprocess.run
 ) -> Optional[PreflightIssue]:
-    """Return an issue if the DP3 on the PATH cannot thin the channels as option requests."""
-    reason = probe_dp3_channel_step(msin, runner=runner)
-    if reason is None:
-        return None
+    """
+    Return an issue if the DP3 on the PATH cannot thin the channels as option requests.
+
+    The check reads one time slot of the data_colname column of msin, so it takes
+    about a second.
+    """
+    try:
+        result = runner(
+            build_dp3_channel_step_probe_command(msin, data_colname),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=DP3_PROBE_TIMEOUT_SECONDS,
+        )
+    except OSError as err:
+        reason = f"DP3 could not be run: {err}"
+    except subprocess.TimeoutExpired:
+        reason = f"DP3 did not finish the check in {DP3_PROBE_TIMEOUT_SECONDS} s"
+    else:
+        if result.returncode == 0:
+            return None
+        output = (result.stdout or "") + (result.stderr or "")
+        tail = "\n".join(output.strip().splitlines()[-DP3_PROBE_OUTPUT_LINES:])
+        reason = f"DP3 failed the check:\n{tail}"
     return PreflightIssue(
         code="dp3_missing_channel_step",
         option=option,
@@ -178,35 +199,4 @@ def check_dp3_channel_step(
             f"{option} > 1 needs a DP3 with msin.chanstep and the chanstep of the filter "
             f"step (see the installation notes). {reason}"
         ),
-    )
-
-
-def probe_dp3_channel_step(msin: str, runner: CommandRunner = subprocess.run) -> Optional[str]:
-    """
-    Return None if DP3 can thin channels, or else why it cannot.
-
-    The probe reads one time slot of msin, so it takes about a second.
-    """
-    try:
-        result = runner(
-            build_dp3_channel_step_probe_command(msin),
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=DP3_PROBE_TIMEOUT_SECONDS,
-        )
-    except OSError as err:
-        return f"DP3 could not be run: {err}"
-    except subprocess.TimeoutExpired:
-        return (
-            "DP3 did not finish the check for the channel step options in "
-            f"{DP3_PROBE_TIMEOUT_SECONDS} s"
-        )
-    if result.returncode == 0:
-        return None
-    output = (result.stdout or "") + (result.stderr or "")
-    tail = "\n".join(output.strip().splitlines()[-DP3_PROBE_OUTPUT_LINES:])
-    return (
-        "DP3 failed the check for the channel step options (msin.chanstep and the "
-        f"chanstep of the filter step):\n{tail}"
     )

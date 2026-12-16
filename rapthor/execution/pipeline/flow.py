@@ -456,7 +456,9 @@ def run_pipeline_preflight(
         # The check runs here, on the node that starts the run, so the workers must
         # use the same DP3. The preflight before the concatenation, which uses all
         # channels, has no steps
-        issue = check_dp3_channel_step(field.observations[0].ms_filename, "selfcal_channel_step")
+        issue = check_dp3_channel_step(
+            field.observations[0].ms_filename, field.data_colname, "selfcal_channel_step"
+        )
         if issue is not None:
             raise PreflightError([issue])
     _check_preflight_calibration_memory(field, strategy_steps)
