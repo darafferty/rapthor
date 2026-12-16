@@ -320,6 +320,10 @@ def test_rapthor_run_thins_the_selfcal_channels(
         working_dir, operation="calibrate_1", executable="DP3"
     )
     assert "bdaavg" not in calibrate_arguments["steps"]
+    # The thinned DD solves apply the DI full-Jones solutions, which were solved on all
+    # channels before them, to the channels kept
+    assert "fulljones" in calibrate_arguments["applycal.steps"]
+    assert "calibrate_di_1" in calibrate_arguments["applycal.fulljones.parmdb"]
     # The 4 channels kept give at most 4 output channels
     wsclean_records = find_command_records(
         working_dir, operation="image_1", executable="wsclean", contains="-channels-out"
