@@ -1207,7 +1207,6 @@ class TestCalibrate:
         """The DD solves get the channel step chosen by the field, which is logged once."""
         obs_parameters = {
             "calibration_channel_step": channel_steps,
-            "calibration_first_channel": [(step - 1) // 2 for step in channel_steps],
             "calibration_channel_spacing": [1e5 for _ in channel_steps],
         }
         calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
@@ -1222,9 +1221,6 @@ class TestCalibrate:
         assert calibrate.input_parms["calibration_channel_step"] == channel_steps
         # A thinned cycle needs a final cycle with all channels
         assert calibrate_field.channels_thinned is (max(channel_steps) > 1)
-        assert calibrate.input_parms["calibration_first_channel"] == [
-            (step - 1) // 2 for step in channel_steps
-        ]
         messages = [
             record
             for record in caplog.records
@@ -1241,7 +1237,6 @@ class TestCalibrate:
         """Thinned solves leave out BDA, which may take most of the gain in speed."""
         obs_parameters = {
             "calibration_channel_step": [2, 2],
-            "calibration_first_channel": [0, 0],
             "calibration_channel_spacing": [1e5, 1e5],
         }
         calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
@@ -2102,7 +2097,6 @@ class TestCalibrate:
                 "calibration_timestep": [1, 1],
                 "calibration_freqstep": [1, 1],
                 "calibration_channel_step": [1, 1],
-                "calibration_first_channel": [0, 0],
                 "calibration_channel_spacing": [1e5, 1e5],
             }
             return values[name]

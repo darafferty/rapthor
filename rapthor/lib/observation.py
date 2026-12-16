@@ -638,12 +638,10 @@ class Observation(object):
         Sets the channel step of the solves, which use one of every channel_step
         averaged channels
 
-        The middle channel of each group of channel_step channels (the lower of the
-        middle two for an even step) is used, which keeps the centers of the solution
-        intervals closest to those of all channels. The spacing of the averaged
-        channels is set as well, by which the solution frequencies of a thinned solve
-        are moved to the centers of the solution intervals of all channels. Note:
-        set_calibration_averaging_parameters() must be called first
+        The spacing of the averaged channels is set as well, by which the solution
+        frequencies of a thinned solve are moved to the centers of the solution
+        intervals of all channels. Note: set_calibration_averaging_parameters() must
+        be called first
 
         Parameters
         ----------
@@ -651,7 +649,6 @@ class Observation(object):
             The channel step (see get_calibration_channel_step_multiple)
         """
         self.parameters["calibration_channel_step"] = channel_step
-        self.parameters["calibration_first_channel"] = (channel_step - 1) // 2
         # Channels are thinned only when they are evenly spaced
         spacing = (
             self.channelfreqs[1] - self.channelfreqs[0]
@@ -818,7 +815,6 @@ class Observation(object):
                 "averaged channels"
             )
         self.parameters["image_channel_step"] = channel_step
-        self.parameters["image_first_channel"] = (channel_step - 1) // 2
         self.parameters["image_numchannels"] = averaged_nchan // channel_step
 
         # BDA limits apply to the shortest baselines, so only consider solutions

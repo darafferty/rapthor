@@ -729,19 +729,15 @@ class TestObservation:
         assert observation.parameters["calibration_freqstep"] == 1
         assert observation.get_calibration_channel_step_multiple(["fast"]) == 8
 
-    @pytest.mark.parametrize(
-        "channel_step, expected_first_channel", [(1, 0), (2, 0), (3, 1), (4, 1)]
-    )
-    def test_set_calibration_channel_step_starts_at_the_middle_channel(
-        self, observation, channel_step, expected_first_channel
+    @pytest.mark.parametrize("channel_step", [1, 2, 3, 4])
+    def test_set_calibration_channel_step_records_the_averaged_channel_spacing(
+        self, observation, channel_step
     ):
-        """The middle channel of each group (the lower one for an even step) is used."""
         observation.parameters["calibration_freqstep"] = 2
 
         observation.set_calibration_channel_step(channel_step)
 
         assert observation.parameters["calibration_channel_step"] == channel_step
-        assert observation.parameters["calibration_first_channel"] == expected_first_channel
         # The spacing of the channels averaged in pairs
         assert observation.parameters["calibration_channel_spacing"] == pytest.approx(
             2 * CHANNELWIDTH
@@ -862,22 +858,20 @@ class TestObservation:
         )
 
     @pytest.mark.parametrize(
-        "channel_step, expected_first_channel, expected_numchannels",
+        "channel_step, expected_numchannels",
         [
-            pytest.param(1, 0, 8, id="all-channels"),
-            pytest.param(2, 0, 4, id="every-second-channel"),
-            pytest.param(4, 1, 2, id="every-fourth-channel"),
+            pytest.param(1, 8, id="all-channels"),
+            pytest.param(2, 4, id="every-second-channel"),
+            pytest.param(4, 2, id="every-fourth-channel"),
         ],
     )
     def test_set_imaging_parameters_thins_the_averaged_channels(
-        self, observation, channel_step, expected_first_channel, expected_numchannels
+        self, observation, channel_step, expected_numchannels
     ):
-        """The middle channel of each group (the lower one for an even step) is used."""
         self.set_test_imaging_parameters(observation, False, channel_step)
 
         assert observation.parameters["image_freqstep"] == 1
         assert observation.parameters["image_channel_step"] == channel_step
-        assert observation.parameters["image_first_channel"] == expected_first_channel
         assert observation.parameters["image_numchannels"] == expected_numchannels
         # BDA cannot keep more channels than are left
         assert observation.parameters["image_bda_minchannels"] == expected_numchannels

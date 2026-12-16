@@ -478,7 +478,6 @@ class SectorStub:
             obs.parameters["image_bda_maxinterval"] = 8
             obs.parameters["image_bda_minchannels"] = 3
             obs.parameters["image_channel_step"] = channel_step
-            obs.parameters["image_first_channel"] = (channel_step - 1) // 2
 
     def get_obs_parameters(self, name):
         if name == "ms_filename":
@@ -1187,7 +1186,6 @@ def test_prepare_imaging_data_command_thins_after_frequency_averaging():
 def test_image_payload_from_inputs_carries_the_channel_steps_to_the_preparation(tmp_path):
     input_parms = _image_input_parms()
     input_parms["image_channel_step"] = [[2, 1]]
-    input_parms["image_first_channel"] = [[0, 0]]
 
     payload = image_payload_from_inputs(input_parms, tmp_path)
 
@@ -1209,7 +1207,6 @@ def test_image_diagnostics_get_the_imaged_channels_of_each_observation(
     input_parms["prepare_data_steps"] = prepare_data_steps
     unthinned_sector = image_payload_from_inputs(input_parms, tmp_path)["sectors"][0]
     input_parms["image_channel_step"] = [[2, 1]]
-    input_parms["image_first_channel"] = [[0, 0]]
     thinned_sector = image_payload_from_inputs(input_parms, tmp_path)["sectors"][0]
 
     assert _imaged_channel_steps(unthinned_sector) is None
@@ -1222,8 +1219,8 @@ def test_image_diagnostics_get_the_imaged_channels_of_each_observation(
 def test_validate_image_payload_rejects_a_first_channel_beyond_the_channel_step(tmp_path):
     input_parms = _image_input_parms()
     input_parms["image_channel_step"] = [[2, 1]]
-    input_parms["image_first_channel"] = [[2, 0]]
     payload = image_payload_from_inputs(input_parms, tmp_path)
+    payload["sectors"][0]["prepare_tasks"][0]["first_channel"] = 2
 
     with pytest.raises(ValueError, match=r"prepare_tasks\[0\] needs a channel_step"):
         validate_image_payload(payload)
