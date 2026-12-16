@@ -10,6 +10,7 @@ from rapthor.execution.image.payloads import (
     ImageSectorPayload,
 )
 from rapthor.execution.payloads import assert_serializable_payload, validate_basename
+from rapthor.lib.calibration import thinned_first_channel
 from rapthor.lib.records import (
     directory_record_path,
     file_record_path,
@@ -68,7 +69,6 @@ def image_payload_from_inputs(
         "image_minchannels",
         "image_frequencybase",
         "image_channel_step",
-        "image_first_channel",
         "phasecenter",
         "channels_out",
         "deconvolution_channels",
@@ -127,7 +127,6 @@ def image_payload_from_inputs(
         # Inputs without a channel step use all channels
         input_parms = dict(input_parms)
         input_parms["image_channel_step"] = [[1] * len(obs) for obs in input_parms["obs_filename"]]
-        input_parms["image_first_channel"] = [[0] * len(obs) for obs in input_parms["obs_filename"]]
 
     for key in per_sector_keys:
         value = input_parms.get(key, [])
@@ -176,7 +175,6 @@ def image_payload_from_inputs(
         maxintervals = input_parms["image_maxinterval"][sector_index]
         minchannels = input_parms["image_minchannels"][sector_index]
         channel_steps = input_parms["image_channel_step"][sector_index]
-        first_channels = input_parms["image_first_channel"][sector_index]
         obs_inputs = [
             obs_records,
             prepare_filenames,
@@ -187,7 +185,6 @@ def image_payload_from_inputs(
             maxintervals,
             minchannels,
             channel_steps,
-            first_channels,
         ]
         if not all(isinstance(value, list) for value in [obs_original_records, *obs_inputs]):
             raise ValueError(f"sector {sector_index} observation inputs must be lists")
@@ -218,7 +215,7 @@ def image_payload_from_inputs(
                     ),
                     "minchannels": int(minchannels[obs_index]),
                     "channel_step": int(channel_steps[obs_index]),
-                    "first_channel": int(first_channels[obs_index]),
+                    "first_channel": thinned_first_channel(int(channel_steps[obs_index])),
                 }
             )
 

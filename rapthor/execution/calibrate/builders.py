@@ -16,7 +16,11 @@ from rapthor.execution.payloads import (
     validate_basename,
     validate_required_list,
 )
-from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA, wsclean_predict_beam_interval
+from rapthor.lib.calibration import (
+    CALIBRATION_SOLVE_METADATA,
+    thinned_first_channel,
+    wsclean_predict_beam_interval,
+)
 from rapthor.lib.records import directory_record_path
 
 DEFAULT_WSCLEAN_PREDICT_BANDWIDTH_HZ = 2.0e6
@@ -230,11 +234,7 @@ def calibrate_payload_from_inputs(
             chunk.update(averaging_steps)
         if channel_step > 1:
             chunk["channel_step"] = channel_step
-            chunk["first_channel"] = int(
-                _scatter_value(
-                    input_parms["calibration_first_channel"], index, "calibration_first_channel"
-                )
-            )
+            chunk["first_channel"] = thinned_first_channel(channel_step)
             chunk["channel_spacing"] = float(
                 _scatter_value(
                     input_parms["calibration_channel_spacing"], index, "calibration_channel_spacing"

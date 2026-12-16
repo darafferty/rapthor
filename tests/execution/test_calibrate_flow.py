@@ -454,7 +454,6 @@ class CalibrateFieldStub:
             "calibration_timestep": [1, 1],
             "calibration_freqstep": [1, 1],
             "calibration_channel_step": [1, 1],
-            "calibration_first_channel": [0, 0],
             "calibration_channel_spacing": [1e6, 1e6],
             "solint_fulljones_timestep": [5, 6],
             "solint_fulljones_freqstep": [2, 3],
@@ -2060,7 +2059,6 @@ def test_calibrate_payload_from_inputs_counts_solution_intervals_in_thinned_chan
     input_parms = _dd_averaged_input_parms()
     input_parms["dp3_steps"] = "[solve1,solve2,null]"
     input_parms["calibration_channel_step"] = [1, 2]
-    input_parms["calibration_first_channel"] = [0, 0]
     input_parms["calibration_channel_spacing"] = [24414.0625, 24414.0625]
 
     payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
@@ -2164,7 +2162,6 @@ def test_calibrate_payload_from_inputs_rejects_thinning_that_splits_a_solution_i
 ):
     input_parms = _dd_averaged_input_parms()
     input_parms["calibration_channel_step"] = [2, 2]
-    input_parms["calibration_first_channel"] = [0, 0]
 
     with pytest.raises(
         ValueError,
@@ -2198,7 +2195,6 @@ def test_validate_calibrate_payload_accepts_channels_in_decreasing_frequency(tmp
     input_parms = _dd_averaged_input_parms()
     input_parms["dp3_steps"] = "[solve1,solve2,null]"
     input_parms["calibration_channel_step"] = [1, 2]
-    input_parms["calibration_first_channel"] = [0, 0]
     input_parms["calibration_channel_spacing"] = [-24414.0625, -24414.0625]
 
     payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)

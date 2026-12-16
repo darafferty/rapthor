@@ -390,10 +390,6 @@ def test_set_obs_parameters_thins_the_dd_solves_of_all_observations_alike(
     field.set_obs_parameters()
 
     assert field.get_obs_parameters("calibration_channel_step") == [expected_channel_step] * 2
-    assert (
-        field.get_obs_parameters("calibration_first_channel")
-        == [(expected_channel_step - 1) // 2] * 2
-    )
     if setting is None:
         assert solved_intervals == [["medium", "slow"]] * 2
 

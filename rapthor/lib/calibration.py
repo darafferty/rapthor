@@ -85,3 +85,14 @@ def calibration_channel_step(
     if generate_screens or use_image_based_predict or use_wsclean_predict:
         return 1
     return channel_step
+
+
+def thinned_first_channel(channel_step: int) -> int:
+    """Return the first of the channels kept when one of every channel_step is used.
+
+    The middle channel of each group of channel_step channels (the lower of the
+    middle two for an even step) is kept, so that the kept channels cover the whole
+    band and the centres of the solution intervals stay closest to those of all
+    channels.
+    """
+    return (channel_step - 1) // 2

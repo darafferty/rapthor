@@ -219,9 +219,8 @@ class Calibrate(FlowOperation):
                 # Get the averaging steps, used if the DP3 steps include averaging
                 "average_timestep": field.get_obs_parameters("calibration_timestep"),
                 "average_freqstep": field.get_obs_parameters("calibration_freqstep"),
-                # Get the channel step and first channel of the thinned solves
+                # Get the channel step of the thinned solves
                 "calibration_channel_step": field.get_obs_parameters("calibration_channel_step"),
-                "calibration_first_channel": field.get_obs_parameters("calibration_first_channel"),
                 "calibration_channel_spacing": field.get_obs_parameters(
                     "calibration_channel_spacing"
                 ),
