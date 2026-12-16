@@ -8,7 +8,6 @@ from rapthor.execution.capabilities import (
     check_dp3_channel_step,
     collect_preflight_issues,
     preflight_execution,
-    probe_dp3_channel_step,
 )
 from rapthor.execution.config import DASK_SCHEDULER_ENV, ExecutionConfig
 from rapthor.execution.resources import ResourceRequest
@@ -172,47 +171,48 @@ def _fake_dp3(returncode, output=""):
     return run, calls
 
 
-def test_dp3_channel_step_probe_passes_when_dp3_uses_every_key():
+def test_dp3_channel_step_check_passes_when_dp3_uses_every_key():
     runner, calls = _fake_dp3(0)
 
-    assert probe_dp3_channel_step("obs.ms", runner=runner) is None
-    assert calls == [build_dp3_channel_step_probe_command("obs.ms")]
+    assert check_dp3_channel_step("obs.ms", "CORRECTED_DATA", "option", runner=runner) is None
+    assert calls == [build_dp3_channel_step_probe_command("obs.ms", "CORRECTED_DATA")]
     assert "checkparset=1" in calls[0]
+    assert "msin.datacolumn=CORRECTED_DATA" in calls[0]
     assert "msin.chanstep=2" in calls[0]
     assert "thin.chanstep=1" in calls[0]
+    # The null step keeps DP3 from writing to the input
+    assert "steps=[thin,null]" in calls[0]
 
 
-def test_dp3_channel_step_probe_reports_the_end_of_the_dp3_output():
+def test_dp3_channel_step_check_names_the_option_and_the_end_of_the_dp3_output():
     output = "\n".join(f"line {index}" for index in range(20)) + "\n    - msin.chanstep\n"
     runner, _ = _fake_dp3(1, output)
 
-    reason = probe_dp3_channel_step("obs.ms", runner=runner)
-
-    assert reason.startswith("DP3 failed the check for the channel step options")
-    assert reason.endswith("- msin.chanstep")
-    assert "line 0" not in reason
-
-
-def test_dp3_channel_step_probe_reports_a_dp3_that_does_not_finish():
-    def runner(command, **kwargs):
-        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
-
-    assert "did not finish the check" in probe_dp3_channel_step("obs.ms", runner=runner)
-
-
-def test_dp3_channel_step_probe_reports_a_missing_dp3():
-    def runner(command, **kwargs):
-        raise FileNotFoundError("No such file or directory: 'DP3'")
-
-    assert "DP3 could not be run" in probe_dp3_channel_step("obs.ms", runner=runner)
-
-
-def test_dp3_channel_step_check_names_the_option_when_dp3_cannot_thin():
-    runner, _ = _fake_dp3(1, "    - msin.chanstep")
-
-    issue = check_dp3_channel_step("obs.ms", "selfcal_channel_step", runner=runner)
+    issue = check_dp3_channel_step("obs.ms", "DATA", "selfcal_channel_step", runner=runner)
 
     assert (issue.code, issue.option) == ("dp3_missing_channel_step", "selfcal_channel_step")
     assert issue.message.startswith("selfcal_channel_step > 1 needs a DP3 with msin.chanstep")
     assert issue.message.endswith("- msin.chanstep")
-    assert check_dp3_channel_step("obs.ms", "selfcal_channel_step", runner=_fake_dp3(0)[0]) is None
+    assert "line 0" not in issue.message
+
+
+@pytest.mark.parametrize(
+    "error, expected_reason",
+    [
+        pytest.param(
+            subprocess.TimeoutExpired("DP3", 60), "did not finish the check", id="timeout"
+        ),
+        pytest.param(
+            FileNotFoundError("No such file or directory: 'DP3'"),
+            "DP3 could not be run",
+            id="missing",
+        ),
+    ],
+)
+def test_dp3_channel_step_check_reports_a_dp3_that_does_not_run(error, expected_reason):
+    def runner(command, **kwargs):
+        raise error
+
+    issue = check_dp3_channel_step("obs.ms", "DATA", "selfcal_channel_step", runner=runner)
+
+    assert expected_reason in issue.message

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rapthor.execution.capabilities import PreflightError, preflight_execution
+from rapthor.execution.capabilities import PreflightError, PreflightIssue, preflight_execution
 from rapthor.execution.config import ExecutionConfig
 from rapthor.execution.pipeline.flow import (
     PipelineLifecycleHooks,
@@ -58,6 +58,7 @@ class RecordingField:
     num_patches: int = 1
     max_directions: int = 5
     channel_step: int = 1
+    data_colname: str = "DATA"
     observations: list[object] = field(default_factory=list)
     image_cube_stokes_list: list[str] = field(default_factory=lambda: ["I"])
     parset: dict = field(
@@ -514,7 +515,9 @@ def test_run_pipeline_preflight_checks_calibration_memory_for_each_cycle(monkeyp
 def test_run_pipeline_preflight_checks_that_dp3_can_thin_channels(monkeypatch, supported):
     """A DP3 without the channel step would solve and image all channels."""
     probed = []
-    field = RecordingField(observations=[SimpleNamespace(ms_filename="input.ms")])
+    field = RecordingField(
+        data_colname="CORRECTED_DATA", observations=[SimpleNamespace(ms_filename="input.ms")]
+    )
     field.parset["selfcal_channel_step"] = 2
     monkeypatch.setattr(
         "rapthor.execution.pipeline.flow.preflight_execution", lambda *args, **kwargs: None
@@ -523,8 +526,15 @@ def test_run_pipeline_preflight_checks_that_dp3_can_thin_channels(monkeypatch, s
         "rapthor.execution.pipeline.flow.check_calibration_memory", lambda *args: None
     )
     monkeypatch.setattr(
-        "rapthor.execution.capabilities.probe_dp3_channel_step",
-        lambda msin, runner=None: probed.append(msin) or (None if supported else "no chanstep"),
+        "rapthor.execution.pipeline.flow.check_dp3_channel_step",
+        lambda msin, data_colname, option: (
+            probed.append((msin, data_colname))
+            or (
+                None
+                if supported
+                else PreflightIssue("dp3_missing_channel_step", "no chanstep", option)
+            )
+        ),
     )
     steps = [{"do_calibrate": True}]
 
@@ -537,7 +547,8 @@ def test_run_pipeline_preflight_checks_that_dp3_can_thin_channels(monkeypatch, s
             ("dp3_missing_channel_step", "selfcal_channel_step")
         ]
         assert "no chanstep" in exc.value.issues[0].message
-    assert probed == ["input.ms"]
+    # DP3 reads the data column of the run, which the input may hold alone
+    assert probed == [("input.ms", "CORRECTED_DATA")]
 
 
 @pytest.mark.parametrize(
@@ -560,7 +571,7 @@ def test_run_pipeline_preflight_does_not_probe_dp3_without_thinned_steps(
         "rapthor.execution.pipeline.flow.check_calibration_memory", lambda *args: None
     )
     monkeypatch.setattr(
-        "rapthor.execution.capabilities.probe_dp3_channel_step",
+        "rapthor.execution.pipeline.flow.check_dp3_channel_step",
         lambda *args, **kwargs: pytest.fail("DP3 was probed"),
     )
 
