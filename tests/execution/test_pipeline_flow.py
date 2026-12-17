@@ -64,7 +64,11 @@ class RecordingField:
     parset: dict = field(
         default_factory=lambda: {
             "imaging_specific": {"skip_final_major_iteration": True},
-            "calibration_specific": {"calibration_channel_sets": 1},
+            "calibration_specific": {
+                "calibration_channel_sets": 1,
+                "calibration_channel_split": "interleaved",
+                "calibration_channel_block_margin": 1.0,
+            },
             "selfcal_channel_step": 1,
         }
     )
@@ -335,7 +339,11 @@ def _pipeline_parset(**updates):
         "input_skymodel": None,
         "selfcal_channel_step": 1,
         "imaging_specific": {"skip_final_major_iteration": True},
-        "calibration_specific": {"calibration_channel_sets": 1},
+        "calibration_specific": {
+            "calibration_channel_sets": 1,
+            "calibration_channel_split": "interleaved",
+            "calibration_channel_block_margin": 1.0,
+        },
     }
     parset.update(updates)
     return parset
@@ -515,15 +523,19 @@ def test_run_pipeline_preflight_checks_calibration_memory_for_each_cycle(monkeyp
 
 @pytest.mark.parametrize("supported", [True, False])
 @pytest.mark.parametrize(
-    "selfcal_channel_step, channel_sets, expected_option",
+    "selfcal_channel_step, channel_sets, split, expected_option",
     [
-        pytest.param(2, 1, "selfcal_channel_step", id="thinning"),
-        pytest.param(1, 2, "calibration_channel_sets", id="channel-sets"),
-        pytest.param(2, 2, "selfcal_channel_step and calibration_channel_sets", id="both"),
+        pytest.param(2, 1, "interleaved", "selfcal_channel_step", id="thinning"),
+        pytest.param(1, 2, "interleaved", "calibration_channel_sets", id="channel-sets"),
+        pytest.param(
+            2, 2, "interleaved", "selfcal_channel_step and calibration_channel_sets", id="both"
+        ),
+        # Consecutive blocks are plain channel ranges, which every DP3 reads
+        pytest.param(2, 2, "blocks", "selfcal_channel_step", id="thinning-and-blocks"),
     ],
 )
 def test_run_pipeline_preflight_checks_that_dp3_can_thin_channels(
-    monkeypatch, supported, selfcal_channel_step, channel_sets, expected_option
+    monkeypatch, supported, selfcal_channel_step, channel_sets, split, expected_option
 ):
     """A DP3 without the channel step would solve and image all channels."""
     probed = []
@@ -532,6 +544,7 @@ def test_run_pipeline_preflight_checks_that_dp3_can_thin_channels(
     )
     field.parset["selfcal_channel_step"] = selfcal_channel_step
     field.parset["calibration_specific"]["calibration_channel_sets"] = channel_sets
+    field.parset["calibration_specific"]["calibration_channel_split"] = split
     monkeypatch.setattr(
         "rapthor.execution.pipeline.flow.preflight_execution", lambda *args, **kwargs: None
     )
@@ -565,20 +578,23 @@ def test_run_pipeline_preflight_checks_that_dp3_can_thin_channels(
 
 
 @pytest.mark.parametrize(
-    "selfcal_channel_step, channel_sets, steps",
+    "selfcal_channel_step, channel_sets, split, steps",
     [
-        pytest.param(1, 1, [{"do_calibrate": True}], id="all-channels"),
+        pytest.param(1, 1, "interleaved", [{"do_calibrate": True}], id="all-channels"),
         # The preflight before the concatenation, which uses all channels
-        pytest.param(2, 1, [], id="no-steps"),
-        pytest.param(1, 2, [], id="no-steps-with-channel-sets"),
+        pytest.param(2, 1, "interleaved", [], id="no-steps"),
+        pytest.param(1, 2, "interleaved", [], id="no-steps-with-channel-sets"),
+        # Consecutive blocks need no special DP3
+        pytest.param(1, 2, "blocks", [{"do_calibrate": True}], id="channel-blocks"),
     ],
 )
 def test_run_pipeline_preflight_does_not_probe_dp3_without_thinned_steps(
-    monkeypatch, selfcal_channel_step, channel_sets, steps
+    monkeypatch, selfcal_channel_step, channel_sets, split, steps
 ):
     field = RecordingField()
     field.parset["selfcal_channel_step"] = selfcal_channel_step
     field.parset["calibration_specific"]["calibration_channel_sets"] = channel_sets
+    field.parset["calibration_specific"]["calibration_channel_split"] = split
     monkeypatch.setattr(
         "rapthor.execution.pipeline.flow.preflight_execution", lambda *args, **kwargs: None
     )
@@ -1105,10 +1121,16 @@ def test_run_pipeline_thins_the_channels_of_selfcal_but_not_of_the_final_cycle()
     assert field.channel_step == 1
 
 
-def _channel_options_parset(selfcal_channel_step=1, channel_sets=1):
+def _channel_options_parset(
+    selfcal_channel_step=1, channel_sets=1, split="interleaved", block_margin=1.0
+):
     return _pipeline_parset(
         selfcal_channel_step=selfcal_channel_step,
-        calibration_specific={"calibration_channel_sets": channel_sets},
+        calibration_specific={
+            "calibration_channel_sets": channel_sets,
+            "calibration_channel_split": split,
+            "calibration_channel_block_margin": block_margin,
+        },
     )
 
 
@@ -1136,13 +1158,32 @@ def _channel_options_parset(selfcal_channel_step=1, channel_sets=1):
             r"calibration_channel_sets = 1 \(now 2\)",
             id="channel-sets",
         ),
+        # A record without the split method was written when the sets were always
+        # interleaved
+        pytest.param(
+            {"selfcal_channel_step": 1, "calibration_channel_sets": 2},
+            (1, 2, "blocks"),
+            r"calibration_channel_split = interleaved \(now blocks\)",
+            id="channel-blocks",
+        ),
+        pytest.param(
+            {
+                "selfcal_channel_step": 1,
+                "calibration_channel_sets": 2,
+                "calibration_channel_split": "blocks",
+            },
+            (1, 2, "blocks", 0.5),
+            r"calibration_channel_block_margin = 1.0 \(now 0.5\)",
+            id="block-margin",
+        ),
     ],
 )
 def test_run_pipeline_refuses_to_resume_with_other_channel_options(
     record, options, expected_message
 ):
     """Products of a run with another channel step hold other channels, and solutions
-    merged from other channel sets differ. Runs without a record of an option used 1."""
+    merged from other channel sets differ. Runs without a record of an option used its
+    first default."""
     parset = _channel_options_parset(*options)
     _finished_operations(parset, "calibrate_1")
     if record is not None:
@@ -1161,7 +1202,7 @@ def test_run_pipeline_refuses_to_resume_with_other_channel_options(
 
 @pytest.mark.parametrize("started", [(), ("concatenate_1",)])
 def test_run_pipeline_records_the_channel_options_of_a_new_run(started):
-    parset = _channel_options_parset(selfcal_channel_step=2, channel_sets=4)
+    parset = _channel_options_parset(selfcal_channel_step=2, channel_sets=4, split="blocks")
     _finished_operations(parset, *started)
     lifecycle = RecordingPipelineLifecycle(parset=parset, strategy_steps=[_image_step()])
 
@@ -1178,6 +1219,8 @@ def test_run_pipeline_records_the_channel_options_of_a_new_run(started):
     assert json.loads(record.read_text()) == {
         "selfcal_channel_step": 2,
         "calibration_channel_sets": 4,
+        "calibration_channel_split": "blocks",
+        "calibration_channel_block_margin": 1.0,
     }
 
 

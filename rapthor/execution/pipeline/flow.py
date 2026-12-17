@@ -36,6 +36,14 @@ log = logging.getLogger("rapthor")
 # The file in dir_working/pipelines that records the options of a run that choose
 # its channels
 CHANNEL_OPTIONS_RECORD = "channel_options.json"
+# The first default of each channel option, which the record of a run started by a
+# version without the option lacks
+CHANNEL_OPTION_DEFAULTS = {
+    "selfcal_channel_step": 1,
+    "calibration_channel_sets": 1,
+    "calibration_channel_split": "interleaved",
+    "calibration_channel_block_margin": 1.0,
+}
 
 
 @dataclass(frozen=True)
@@ -450,8 +458,14 @@ def run_pipeline_preflight(
         requested_features=requested_features,
         supported_features=SUPPORTED_PIPELINE_FEATURES,
     )
-    # Thinning and channel sets both select every Nth channel in DP3
-    requested = [name for name, value in _channel_options(field.parset).items() if value > 1]
+    # Thinning and interleaved channel sets select every Nth channel in DP3, while
+    # consecutive blocks are plain channel ranges, which every DP3 reads
+    options = _channel_options(field.parset)
+    requested = []
+    if options["selfcal_channel_step"] > 1:
+        requested.append("selfcal_channel_step")
+    if options["calibration_channel_sets"] > 1 and options["calibration_channel_split"] != "blocks":
+        requested.append("calibration_channel_sets")
     if strategy_steps and requested:
         # The check runs here, on the node that starts the run, so the workers must
         # use the same DP3. The preflight before the concatenation, which uses all
@@ -547,15 +561,18 @@ def _check_concatenation_runs_first(working_dir: str) -> None:
         )
 
 
-def _channel_options(parset: dict) -> dict[str, int]:
+def _channel_options(parset: dict) -> dict[str, object]:
     """Return the options that choose the channels of the solves and images."""
+    calibration = parset["calibration_specific"]
     return {
         "selfcal_channel_step": parset["selfcal_channel_step"],
-        "calibration_channel_sets": parset["calibration_specific"]["calibration_channel_sets"],
+        "calibration_channel_sets": calibration["calibration_channel_sets"],
+        "calibration_channel_split": calibration["calibration_channel_split"],
+        "calibration_channel_block_margin": calibration["calibration_channel_block_margin"],
     }
 
 
-def _check_channel_options_unchanged(working_dir: str, options: dict[str, int]) -> None:
+def _check_channel_options_unchanged(working_dir: str, options: dict[str, object]) -> None:
     """
     Refuse to resume a run whose operations used other channel options.
 
@@ -563,8 +580,8 @@ def _check_channel_options_unchanged(working_dir: str, options: dict[str, int]) 
     from channel sets, hold other channels, and all selfcal cycles must use the same
     channels to be compared. The options are
     recorded when no operation other than Concatenate, which uses all channels, has
-    started. An option missing from the record, as in runs started by earlier
-    versions, was 1.
+    started. An option missing from the record, as in runs started by versions
+    without it, had its first default (CHANNEL_OPTION_DEFAULTS).
     """
     pipelines_dir = Path(working_dir) / "pipelines"
     record = pipelines_dir / CHANNEL_OPTIONS_RECORD
@@ -574,10 +591,13 @@ def _check_channel_options_unchanged(working_dir: str, options: dict[str, int]) 
         record.write_text(json.dumps(options))
         return
     recorded = json.loads(record.read_text()) if record.is_file() else {}
+    recorded = {
+        name: recorded.get(name, default) for name, default in CHANNEL_OPTION_DEFAULTS.items()
+    }
     changed = [
-        f"{name} = {recorded.get(name, 1)} (now {value})"
+        f"{name} = {recorded[name]} (now {value})"
         for name, value in options.items()
-        if recorded.get(name, 1) != value
+        if recorded[name] != value
     ]
     if changed:
         raise ValueError(
