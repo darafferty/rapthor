@@ -216,14 +216,9 @@ def run_pipeline(
     }
 
     for output_type, output_path in primary_outputs.items():
-        # Tar the file
-        tar_path = output_path.with_suffix(".fits.tar")
-        with tarfile.open(tar_path, "w") as tar:
-            tar.add(output_path, arcname=output_type)
-
-        # Copy the new tar file to shared_dir
-        output_tar_path = shutil.copy2(tar_path, shared_dir)
-        primary_output_data.append(Path(output_tar_path))
+        # Copy the file to shared_dir
+        copied_path = shutil.copy2(output_path, shared_dir)
+        primary_output_data.append(Path(copied_path))
 
     for output_type, output_path in ancillary_outputs.items():
         # Tar the directory
