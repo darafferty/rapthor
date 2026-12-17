@@ -197,6 +197,7 @@ def _calibration_options_for_chunk(
         average_freqstep=chunk.get("average_freqstep"),
         channel_step=int(chunk.get("channel_step", 1)),
         first_channel=int(chunk.get("first_channel", 0)),
+        channel_count=int(chunk.get("channel_count", 0)),
         timebase=payload.get("bda_timebase"),
         maxinterval=chunk.get("bda_maxinterval"),
         frequencybase=payload.get("bda_frequencybase"),

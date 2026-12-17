@@ -94,11 +94,16 @@ def _validate_calibrate_chunk(
             _ = int(chunk["solint_slow"])
         return chunk
 
-    for key in ("average_timestep", "average_freqstep", "channel_step"):
+    for key in ("average_timestep", "average_freqstep", "channel_step", "channel_count"):
         if key in chunk and int(chunk[key]) < 1:
             raise ValueError(f"{name}.{key} must be at least 1")
-    if not 0 <= int(chunk.get("first_channel", 0)) < int(chunk.get("channel_step", 1)):
+    channel_step = int(chunk.get("channel_step", 1))
+    first_channel = int(chunk.get("first_channel", 0))
+    # A thinned chunk starts within its first channel step; a block of channels anywhere
+    if first_channel < 0 or ("channel_count" not in chunk and first_channel >= channel_step):
         raise ValueError(f"{name}.first_channel must be at least 0 and below channel_step")
+    if channel_step > 1 and "channel_count" in chunk:
+        raise ValueError(f"{name} cannot both read a range of channels and thin them")
     # The spacing is negative when the channels are listed in decreasing frequency
     channel_spacing = float(chunk.get("channel_spacing", 0))
     if int(chunk.get("channel_step", 1)) > 1 and not (
@@ -119,8 +124,9 @@ def _validate_calibrate_chunk(
 
 
 def _validate_channel_sets(chunk: Mapping[str, object], name: str) -> None:
-    """Validate the channel sets of a chunk: S complete chunks, set s solving every
-    Sth channel from channel s, with the solves of the chunk."""
+    """Validate the channel sets of a chunk: S complete chunks with the solves of the
+    chunk, either set s solving every Sth channel from channel s, or consecutive
+    blocks of channels."""
     channel_sets = chunk["channel_sets"]
     if not isinstance(channel_sets, list) or len(channel_sets) < 2:
         raise ValueError(f"{name}.channel_sets must be a list of at least 2 chunks")
@@ -133,16 +139,53 @@ def _validate_channel_sets(chunk: Mapping[str, object], name: str) -> None:
         if not isinstance(set_chunk, Mapping):
             raise ValueError(f"{set_name} must be a mapping")
         _validate_calibrate_chunk(set_chunk, set_name, screen=False)
+        if [slot["slot"] for slot in set_chunk["solve_slots"]] != slots:
+            raise ValueError(f"{set_name} must have the solve slots of {name}")
+    if "channel_count" in channel_sets[0]:
+        _validate_channel_blocks(chunk, name)
+        return
+    for set_index, set_chunk in enumerate(channel_sets):
         if (int(set_chunk.get("channel_step", 1)), int(set_chunk.get("first_channel", 0))) != (
             len(channel_sets),
             set_index,
         ):
             raise ValueError(
-                f"{set_name} must have channel_step {len(channel_sets)} and "
-                f"first_channel {set_index}"
+                f"{name}.channel_sets[{set_index}] must have channel_step {len(channel_sets)} "
+                f"and first_channel {set_index}"
             )
-        if [slot["slot"] for slot in set_chunk["solve_slots"]] != slots:
-            raise ValueError(f"{set_name} must have the solve slots of {name}")
+
+
+def _validate_channel_blocks(chunk: Mapping[str, object], name: str) -> None:
+    """Validate channel sets that are consecutive blocks: each reads channel_count
+    channels from first_channel and keeps the solutions of kept_channels, a range of
+    them. The kept ranges follow each other from channel 0 to the end of the channels
+    read by the last block, and every boundary is a multiple of the solution intervals
+    of all solves, as DDECal otherwise moves the edges of its intervals silently."""
+    nchans = [int(slot["nchan"]) for slot in chunk["solve_slots"]]
+    kept_stop = read_stop = 0
+    for set_index, set_chunk in enumerate(chunk["channel_sets"]):
+        set_name = f"{name}.channel_sets[{set_index}]"
+        if "channel_count" not in set_chunk:
+            raise ValueError(f"{set_name} must read a range of channels like the other sets")
+        first_channel = int(set_chunk.get("first_channel", 0))
+        read_stop = first_channel + int(set_chunk["channel_count"])
+        kept = validate_int_list(set_chunk.get("kept_channels"), f"{set_name}.kept_channels", 2)
+        if not first_channel <= kept[0] < kept[1] <= read_stop:
+            raise ValueError(f"{set_name}.kept_channels must be a range of the channels read")
+        if kept[0] != kept_stop:
+            raise ValueError(
+                f"{set_name}.kept_channels must start at channel {kept_stop}, where those "
+                "of the set before end"
+            )
+        if any(
+            channel % nchan for channel in (first_channel, read_stop, *kept) for nchan in nchans
+        ):
+            raise ValueError(
+                f"{set_name} must read and keep whole solution intervals of {nchans} channels"
+            )
+        kept_stop = kept[1]
+    if kept_stop != read_stop:
+        raise ValueError(f"{name}.channel_sets must keep the channels up to the last one read")
 
 
 def _validate_calibrate_image_predict(

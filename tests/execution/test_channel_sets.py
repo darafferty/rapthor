@@ -8,6 +8,7 @@ from losoto.h5parm import h5parm
 
 from rapthor.execution.calibrate.channel_sets import (
     channel_set_h5parm_name,
+    concatenate_channel_block_h5parms,
     merge_channel_set_h5parms,
     merge_chunk_channel_sets,
 )
@@ -15,6 +16,11 @@ from rapthor.lib.records import file_record, partial_product_path
 from tests.conftest import write_scalar_h5parm
 
 ANTENNAS = ["CS001", "CS002", "RS003"]
+# A band of 12 averaged channels solved in intervals of 2 channels, as 3 consecutive
+# blocks of 2 intervals with a margin of 1 interval: (first, count, [kept_first, kept_stop])
+CHANNELS = 100e6 + 1e5 * np.arange(12)
+INTERVAL_FREQUENCIES = CHANNELS.reshape(6, 2).mean(axis=1)
+BLOCKS = [(0, 6, [0, 4]), (2, 8, [4, 8]), (6, 6, [8, 12])]
 
 
 def _station_values(*values):
@@ -550,6 +556,204 @@ def test_full_jones_solutions_are_refused(tmp_path):
     _assert_merge_refused(tmp_path, inputs, "full-Jones")
 
 
+def _write_block(tmp_path, index, block=None, frequencies=INTERVAL_FREQUENCIES, **options):
+    """Write the h5parm of a block: the solution intervals it read, out of
+    ``frequencies``, the intervals of the whole band."""
+    first, count, _ = block or BLOCKS[index]
+    return write_scalar_h5parm(
+        tmp_path / f"solve_set{index}.h5parm",
+        ANTENNAS,
+        frequencies=frequencies[first // 2 : (first + count) // 2],
+        **options,
+    )
+
+
+def _join(tmp_path, inputs, blocks=BLOCKS, soltab="phase000", **options):
+    output = tmp_path / "joined.h5parm"
+    concatenate_channel_block_h5parms(inputs, blocks, str(output), **options)
+    return _read(output, soltab)
+
+
+def _block_values(values, block, margin_value):
+    """Return the values of a block over the intervals it read: ``values`` of the whole
+    band (time, freq, ant, dir, ...) in its kept intervals and ``margin_value`` elsewhere."""
+    first, count, (kept_first, kept_stop) = block
+    block_values = np.full_like(values[:, first // 2 : (first + count) // 2], margin_value)
+    kept = slice((kept_first - first) // 2, (kept_stop - first) // 2)
+    block_values[:, kept] = values[:, kept_first // 2 : kept_stop // 2]
+    return block_values
+
+
+@pytest.mark.parametrize("polarizations", [(), ("XX", "YY")], ids=["scalar", "diagonal"])
+def test_joined_blocks_hold_the_kept_solutions_of_each_block(tmp_path, polarizations):
+    """The margin intervals of the blocks, solved only to smooth their own, are dropped,
+    and weights come along with the values."""
+    rng = np.random.default_rng(7)
+    shape = (2, 6, len(ANTENNAS), 1, *[len(polarizations)] * bool(polarizations))
+    phases = rng.uniform(-np.pi, np.pi, shape)
+    amplitudes = rng.uniform(0.5, 1.5, shape)
+    weights = rng.choice([0.0, 1.0], shape)
+    inputs = [
+        _write_block(
+            tmp_path,
+            index,
+            with_amplitudes=True,
+            phases=_block_values(phases, block, 100.0),
+            amplitudes=_block_values(amplitudes, block, 100.0),
+            weights=_block_values(weights, block, 0.0),
+            times=(0.0, 10.0),
+            polarizations=polarizations,
+        )
+        for index, block in enumerate(BLOCKS)
+    ]
+
+    joined_phases, phase_weights, frequencies = _join(tmp_path, inputs)
+    joined_amplitudes, amplitude_weights, _ = _join(tmp_path, inputs, soltab="amplitude000")
+
+    np.testing.assert_allclose(frequencies, INTERVAL_FREQUENCIES)
+    np.testing.assert_array_equal(joined_phases, phases)
+    np.testing.assert_array_equal(joined_amplitudes, amplitudes)
+    np.testing.assert_array_equal(phase_weights, weights)
+    np.testing.assert_array_equal(amplitude_weights, weights)
+    with h5parm(str(tmp_path / "joined.h5parm")) as joined:
+        soltab = joined.getSolset("sol000").getSoltab("phase000")
+        assert soltab.getAxesNames() == [
+            "time",
+            "freq",
+            "ant",
+            "dir",
+            *["pol"] * bool(polarizations),
+        ]
+        assert "Joined from the channel blocks solve_set0.h5parm, solve_set1.h5parm" in (
+            soltab.getHistory()
+        )
+
+
+def test_blocks_of_channels_in_decreasing_frequency_are_joined(tmp_path):
+    """The channels of a band may be listed downwards in frequency; the blocks follow
+    the channel order."""
+    frequencies = INTERVAL_FREQUENCIES[::-1]
+    inputs = [
+        _write_block(tmp_path, index, frequencies=frequencies, phases=0.1 * index)
+        for index in range(3)
+    ]
+
+    values, _, joined_frequencies = _join(tmp_path, inputs)
+
+    np.testing.assert_allclose(joined_frequencies, frequencies)
+    np.testing.assert_allclose(values[0, :, 0, 0], [0.0, 0.0, 0.1, 0.1, 0.2, 0.2])
+
+
+def test_a_join_in_slabs_of_time_slots_gives_the_same_solutions(tmp_path):
+    rng = np.random.default_rng(3)
+    inputs = [
+        _write_block(
+            tmp_path,
+            index,
+            times=tuple(10.0 * np.arange(5)),
+            phases=rng.uniform(-1, 1, (5, 1, 3, 1)),
+        )
+        for index in range(3)
+    ]
+
+    whole_values, whole_weights, _ = _join(tmp_path, inputs)
+    # One time slot of 6 intervals and 3 stations at a time
+    slab_values, slab_weights, _ = _join(tmp_path, inputs, max_slab_values=18)
+
+    np.testing.assert_array_equal(slab_values, whole_values)
+    np.testing.assert_array_equal(slab_weights, whole_weights)
+
+
+@pytest.mark.parametrize(
+    ("blocks", "message"),
+    [
+        pytest.param(
+            [(0, 6, [0, 2]), (2, 8, [4, 8]), (6, 6, [8, 12])], "do not follow each other", id="gap"
+        ),
+        pytest.param(
+            [(0, 6, [0, 6]), (2, 8, [4, 8]), (6, 6, [8, 12])],
+            "do not follow each other",
+            id="overlap",
+        ),
+        pytest.param(
+            [(0, 5, [0, 4]), (2, 8, [4, 8]), (6, 6, [8, 12])],
+            "do not divide",
+            id="partial-interval",
+        ),
+        pytest.param(
+            [(0, 6, [0, 3]), (2, 8, [3, 8]), (6, 6, [8, 12])],
+            "not whole solution intervals",
+            id="kept-splits-an-interval",
+        ),
+    ],
+)
+def test_blocks_whose_kept_channels_do_not_fit_together_are_refused(tmp_path, blocks, message):
+    inputs = [_write_block(tmp_path, index) for index in range(3)]
+
+    with pytest.raises(ValueError, match=message):
+        _join(tmp_path, inputs, blocks)
+
+
+@pytest.mark.parametrize(
+    ("other_block", "message"),
+    [
+        pytest.param({"with_amplitudes": True}, "soltabs", id="soltabs"),
+        pytest.param({"times": (10.0,)}, "time axis", id="time"),
+        pytest.param({"polarizations": ("XX", "YY")}, "type or axes", id="axes"),
+    ],
+)
+def test_blocks_with_different_solutions_are_refused(tmp_path, other_block, message):
+    inputs = [
+        _write_block(tmp_path, 0),
+        _write_block(tmp_path, 1, **other_block),
+        _write_block(tmp_path, 2),
+    ]
+
+    with pytest.raises(ValueError, match=message):
+        _join(tmp_path, inputs)
+
+
+def test_blocks_with_different_stations_are_refused(tmp_path):
+    inputs = [_write_block(tmp_path, index) for index in range(3)]
+    inputs[1] = write_scalar_h5parm(
+        tmp_path / "other.h5parm",
+        ["CS001", "CS002", "RS004"],
+        frequencies=INTERVAL_FREQUENCIES[1:5],
+    )
+
+    with pytest.raises(ValueError, match="ant axis"):
+        _join(tmp_path, inputs)
+
+
+def test_merge_chunk_channel_sets_joins_the_h5parms_of_channel_blocks(tmp_path):
+    """A chunk whose sets read a range of channels is joined, not averaged."""
+    chunk = {
+        "solve_slots": [
+            {
+                "slot": 1,
+                "solve_type": "fast_phase",
+                "h5parm": "fast_phase_0.h5parm",
+                "h5parm_path": str(tmp_path / "fast_phase_0.h5parm"),
+            }
+        ],
+        "channel_sets": [
+            {"first_channel": first, "channel_count": count, "kept_channels": kept}
+            for first, count, kept in BLOCKS
+        ],
+    }
+    set_records = [
+        {"solve1": file_record(_write_block(tmp_path, index, phases=0.1 * index))}
+        for index in range(3)
+    ]
+
+    records = merge_chunk_channel_sets({"mode": "dd"}, chunk, set_records)
+
+    assert records == {"solve1": file_record(str(tmp_path / "fast_phase_0.h5parm"))}
+    values, _, frequencies = _read(records["solve1"]["path"])
+    np.testing.assert_allclose(frequencies, INTERVAL_FREQUENCIES)
+    np.testing.assert_allclose(values[0, :, 0, 0], [0.0, 0.0, 0.1, 0.1, 0.2, 0.2])
+
+
 def test_merge_chunk_channel_sets_writes_the_h5parm_of_each_solve(tmp_path):
     solve_types = {1: "fast_phase", 2: "slow_gains"}
     chunk = {
@@ -562,7 +766,8 @@ def test_merge_chunk_channel_sets_writes_the_h5parm_of_each_solve(tmp_path):
                 "datause": "single" if solve_type == "fast_phase" else "dual",
             }
             for slot, solve_type in solve_types.items()
-        ]
+        ],
+        "channel_sets": [{"channel_step": 2, "first_channel": index} for index in range(2)],
     }
     # YY phases half a turn apart in the two sets, which only a merge that
     # restores the polarization differences would flag

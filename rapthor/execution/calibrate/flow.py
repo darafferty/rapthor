@@ -407,8 +407,9 @@ def merge_channel_sets_task(
 ) -> dict:
     """Prefect task wrapper for merging the solutions of the channel sets of one chunk."""
     assert_serializable_payload(set_records)
-    # The solve of each set has moved its solutions to the centres of the solution
-    # intervals of all channels, so the sets have the same frequencies
+    # The solve of each interleaved set has moved its solutions to the centres of the
+    # solution intervals of all channels, so the sets have the same frequencies; the
+    # solutions of consecutive blocks are joined along the frequency axis
     with publish_python_logs_to_prefect(), record_task_runtime(payload["pipeline_working_dir"]):
         result = merge_chunk_channel_sets(payload, chunk, set_records)
     assert_serializable_payload(result)

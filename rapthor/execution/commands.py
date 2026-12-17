@@ -69,17 +69,33 @@ def parse_steps(steps: object) -> list[str]:
 
 
 def dp3_channel_step_options(
-    steps: str, *, average_freqstep: int, channel_step: int, first_channel: int
+    steps: str,
+    *,
+    average_freqstep: int,
+    channel_step: int,
+    first_channel: int,
+    channel_count: int = 0,
 ) -> tuple[str, list[tuple[str, object]]]:
     """
-    Return the DP3 steps and options that keep one of every channel_step channels.
+    Return the DP3 steps and options that keep one of every channel_step channels,
+    or a range of channel_count channels from first_channel on.
 
     Thinning follows any frequency averaging, as averaged thinned channels would
     span channel_step times the bandwidth that the averaging allows. With
     frequency averaging, a filter step after the averager keeps the channels;
     otherwise the reader reads only those channels. With a channel step of 1,
     the steps are returned unchanged and no options are needed.
+
+    A range of averaged channels is the average of the same range of input
+    channels, so the reader reads that range before the averaging.
     """
+    if channel_count:
+        if channel_step > 1:
+            raise ValueError("A range of channels cannot be thinned")
+        return steps, [
+            ("msin.startchan", first_channel * average_freqstep),
+            ("msin.nchan", channel_count * average_freqstep),
+        ]
     if channel_step == 1:
         return steps, []
     step_names = parse_steps(steps)

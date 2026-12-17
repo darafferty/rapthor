@@ -132,9 +132,11 @@ class CalibrationSolveOptions:
     average_timestep: Optional[int] = None
     average_freqstep: Optional[int] = None
     # The solves use one of every channel_step channels after averaging,
-    # starting at first_channel
+    # starting at first_channel, or the range of channel_count averaged channels
+    # from first_channel on
     channel_step: int = 1
     first_channel: int = 0
+    channel_count: int = 0
     timebase: Optional[object] = None
     maxinterval: Optional[object] = None
     frequencybase: Optional[object] = None
@@ -232,6 +234,7 @@ def build_calibration_solve_command(options: CalibrationSolveOptions) -> list[st
         average_freqstep=options.average_freqstep or 1,
         channel_step=options.channel_step,
         first_channel=options.first_channel,
+        channel_count=options.channel_count,
     )
     common_options = [
         ("msin", options.msin),

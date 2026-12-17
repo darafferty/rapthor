@@ -1,5 +1,6 @@
 """Payload builders for calibration execution."""
 
+import math
 import os
 from functools import partial
 from typing import Mapping, Optional
@@ -211,7 +212,22 @@ def calibrate_payload_from_inputs(
         channel_sets = int(
             _optional_scatter_value(input_parms, "calibration_channel_sets", index) or 1
         )
-        if channel_sets > 1:
+        channel_blocks = _optional_scatter_value(input_parms, "calibration_channel_blocks", index)
+        if channel_blocks:
+            # Block k solves a range of the averaged channels, its own and a margin
+            # on each side, into h5parms of its own, and the solutions of its own
+            # channels are joined into those of the chunk
+            chunk["channel_sets"] = [
+                chunk_payload(
+                    first_channel=first,
+                    channel_count=count,
+                    kept_channels=[kept_first, kept_stop],
+                    band_channels=channel_blocks[-1][3],
+                    set_index=set_index,
+                )
+                for set_index, (first, count, kept_first, kept_stop) in enumerate(channel_blocks)
+            ]
+        elif channel_sets > 1:
             # Set s solves channels s, s + S, s + 2S, ... of the averaged data into
             # h5parms of its own, which are merged into those of the chunk
             chunk["channel_sets"] = [
@@ -295,13 +311,19 @@ def _chunk_payload(
     wsclean_predict: bool,
     channel_step: int = 1,
     first_channel: int = 0,
+    channel_count: int = 0,
+    kept_channels: Optional[list[int]] = None,
+    band_channels: int = 0,
     set_index: Optional[int] = None,
 ) -> CalibrateChunkPayload:
     """
     Return the payload of one time chunk, or of one channel set of it.
 
     The solves use one of every channel_step averaged channels, starting at
-    first_channel. A channel set (set_index) writes h5parms of its own.
+    first_channel, or, given a channel_count, the range of that many averaged
+    channels from first_channel on, keeping the solutions of the kept_channels
+    [first, stop) of the band_channels. A channel set (set_index) writes h5parms of
+    its own.
     """
     first_solve_slot = solve_slots[0]
     last_solve_slot = solve_slots[-1]
@@ -352,14 +374,21 @@ def _chunk_payload(
                 input_parms["calibration_channel_spacing"], index, "calibration_channel_spacing"
             )
         )
+    if channel_count:
+        chunk["first_channel"] = first_channel
+        chunk["channel_count"] = channel_count
+        chunk["kept_channels"] = [int(channel) for channel in kept_channels]
     if "bda_maxinterval" in input_parms:
         chunk["bda_maxinterval"] = _scatter_value(
             input_parms["bda_maxinterval"], index, "bda_maxinterval"
         )
     if "bda_minchannels" in input_parms:
-        chunk["bda_minchannels"] = _scatter_value(
-            input_parms["bda_minchannels"], index, "bda_minchannels"
-        )
+        minchannels = _scatter_value(input_parms["bda_minchannels"], index, "bda_minchannels")
+        if channel_count and minchannels is not None:
+            # A block gets its share of the minimum number of BDA channels of the
+            # band, so that it is averaged as finely as the band would be
+            minchannels = math.ceil(int(minchannels) * channel_count / band_channels)
+        chunk["bda_minchannels"] = minchannels
     return chunk
 
 

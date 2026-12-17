@@ -467,6 +467,7 @@ class CalibrateFieldStub:
             "calibration_freqstep": [1, 1],
             "calibration_channel_step": [1, 1],
             "calibration_channel_sets": [1, 1],
+            "calibration_channel_blocks": [None, None],
             "calibration_channel_spacing": [1e6, 1e6],
             "solint_fulljones_timestep": [5, 6],
             "solint_fulljones_freqstep": [2, 3],
@@ -2406,6 +2407,115 @@ def test_validate_calibrate_payload_rejects_invalid_channel_sets(tmp_path, chang
         validate_calibrate_payload(payload)
 
 
+# The second chunk of _dd_channel_block_input_parms averages 4 channels into one, so
+# its 1- and 2-channel solution intervals span 8 averaged channels, split into two
+# blocks of 4 with a margin of 2 channels: (first, count, kept_first, kept_stop)
+CHANNEL_BLOCKS = [(0, 6, 0, 4), (2, 6, 4, 8)]
+
+
+def _dd_channel_block_input_parms():
+    """DD fast and medium solves of two averaged chunks, the second split into two
+    consecutive channel blocks."""
+    input_parms = _dd_averaged_input_parms()
+    input_parms["calibration_channel_sets"] = [1, 2]
+    input_parms["calibration_channel_blocks"] = [None, CHANNEL_BLOCKS]
+    input_parms["bda_minchannels"] = [4, 4]
+    return input_parms
+
+
+def test_calibrate_payload_from_inputs_builds_a_chunk_for_each_channel_block(tmp_path):
+    """Block k reads the averaged channels of its own solution intervals and a margin,
+    keeps the solutions of its own, and writes h5parms of its own, like an interleaved
+    set, without thinning."""
+    payload = calibrate_payload_from_inputs("dd", _dd_channel_block_input_parms(), tmp_path)
+
+    unsplit, split = payload["chunks"]
+    assert "channel_sets" not in unsplit
+    assert not {"channel_step", "first_channel", "channel_count", "kept_channels"} & set(split)
+    block_chunks = split["channel_sets"]
+    assert [
+        (chunk["first_channel"], chunk["channel_count"], chunk["kept_channels"])
+        for chunk in block_chunks
+    ] == [(0, 6, [0, 4]), (2, 6, [4, 8])]
+    assert not any({"channel_step", "channel_spacing"} & set(chunk) for chunk in block_chunks)
+    assert [chunk["output_h5parm"] for chunk in block_chunks] == [
+        "fast_phase_1_set0.h5parm",
+        "fast_phase_1_set1.h5parm",
+    ]
+    assert [[slot["h5parm"] for slot in chunk["solve_slots"]] for chunk in block_chunks] == [
+        [f"fast_phase_1_set{index}.h5parm", f"medium1_phase_1_set{index}.h5parm"]
+        for index in range(2)
+    ]
+    # The intervals are those of the unsplit chunk, and a block gets its share of the
+    # chunk's minimum BDA channels: it reads 6 of the 8 channels, so 3 of the 4
+    assert [[slot["nchan"] for slot in chunk["solve_slots"]] for chunk in block_chunks] == [
+        [1, 2]
+    ] * 2
+    assert split["bda_minchannels"] == 4
+    assert [chunk["bda_minchannels"] for chunk in block_chunks] == [3, 3]
+    validate_calibrate_payload(payload)
+
+    # The reader selects the input channels of the block before the averager
+    command = build_calibrate_chunk_command(payload, block_chunks[1])
+    assert "steps=[avg,solve1,solve2,null]" in command
+    assert "msin.startchan=8" in command
+    assert "msin.nchan=24" in command
+    assert not any(token.startswith(("msin.chanstep", "thin.")) for token in command)
+    assert "solve1.h5parm=fast_phase_1_set1.h5parm" in command
+    assert "solve1.nchan=1" in command
+    assert "solve2.nchan=2" in command
+    assert "bdaavg.minchannels=3" in command
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        pytest.param(
+            lambda sets: sets[0].update(kept_channels=[0, 2]),
+            r"channel_sets\[1\]\.kept_channels must start at channel 2",
+            id="gap",
+        ),
+        pytest.param(
+            lambda sets: sets[0].update(kept_channels=[0, 6]),
+            r"channel_sets\[1\]\.kept_channels must start at channel 6",
+            id="overlap",
+        ),
+        pytest.param(
+            lambda sets: sets[1].update(first_channel=3, channel_count=5),
+            r"channel_sets\[1\] must read and keep whole solution intervals of \[1, 2\]",
+            id="count-splits-an-interval",
+        ),
+        pytest.param(
+            lambda sets: sets[1].update(kept_channels=[0, 8]),
+            r"channel_sets\[1\]\.kept_channels must be a range of the channels read",
+            id="kept-outside-read",
+        ),
+        pytest.param(
+            lambda sets: sets[1].update(kept_channels=[4, 6]),
+            r"channel_sets must keep the channels up to the last one read",
+            id="band-end-not-kept",
+        ),
+        pytest.param(
+            lambda sets: sets[0].update(channel_step=2, channel_spacing=1.0),
+            r"channel_sets\[0\] cannot both read a range of channels and thin them",
+            id="thinned-block",
+        ),
+        pytest.param(
+            # A set that is not a block may not start beyond channel 0
+            lambda sets: sets[1].pop("channel_count"),
+            r"channel_sets\[1\]\.first_channel must be at least 0 and below channel_step",
+            id="mixed-methods",
+        ),
+    ],
+)
+def test_validate_calibrate_payload_rejects_invalid_channel_blocks(tmp_path, change, message):
+    payload = calibrate_payload_from_inputs("dd", _dd_channel_block_input_parms(), tmp_path)
+    change(payload["chunks"][1]["channel_sets"])
+
+    with pytest.raises(ValueError, match=message):
+        validate_calibrate_payload(payload)
+
+
 def test_calibrate_payload_from_inputs_builds_dd_fast_medium_payload(tmp_path):
     payload = calibrate_payload_from_inputs("dd", _dd_fast_medium_input_parms(), tmp_path)
 
@@ -3933,8 +4043,9 @@ def test_run_calibrate_flow_reruns_wsclean_prediction_over_retained_intermediate
 
 @pytest.fixture
 def fake_channel_set_merge(monkeypatch):
-    """Record the channel-set merges, which write a placeholder h5parm, and the shifts of
-    the solution frequencies of the sets, which the placeholder h5parms cannot take."""
+    """Record the channel-set merges and block joins, which write a placeholder h5parm,
+    and the shifts of the solution frequencies of the sets, which the placeholder
+    h5parms cannot take."""
     merges = []
     monkeypatch.setattr(
         calibrate_solves,
@@ -3946,7 +4057,12 @@ def fake_channel_set_merge(monkeypatch):
         merges.append((list(inputs), output))
         Path(output).write_text("merged")
 
+    def join(inputs, channels, output):
+        merges.append((list(inputs), output, list(channels)))
+        Path(output).write_text("joined")
+
     monkeypatch.setattr(calibrate_channel_sets, "merge_channel_set_h5parms", merge)
+    monkeypatch.setattr(calibrate_channel_sets, "concatenate_channel_block_h5parms", join)
     return merges
 
 
@@ -4014,6 +4130,50 @@ def test_run_calibrate_flow_solves_and_merges_channel_sets(
     for path in _channel_set_paths(tmp_path):
         assert path.exists() is keep_temporary_files
     assert (tmp_path / "fast_phase_1.h5parm").exists() is keep_temporary_files
+
+
+def test_run_calibrate_flow_solves_and_joins_channel_blocks(
+    prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_channel_set_merge
+):
+    """The second chunk is solved as two consecutive channel blocks, whose solutions are
+    joined into the h5parms of the chunk without any shift of their frequencies; the
+    block h5parms are intermediates like those of interleaved sets."""
+    input_parms = _use_local_timechunk_dirs(_dd_channel_block_input_parms(), tmp_path)
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    outputs = run_flow_for_test(
+        calibrate_flow,
+        payload,
+        execution_config=ExecutionConfig(task_runner="sync"),
+        shell_operation_cls=fake_calibrate_shell_operation_cls,
+    )
+
+    assert outputs["combined_solutions"] == file_record(
+        tmp_path / "combined_fast_medium1_phases.h5parm"
+    )
+    solve_commands = [
+        command
+        for command in _command_tokens(fake_calibrate_shell_operation_cls)
+        if command[0] == "DP3"
+    ]
+    assert [
+        [
+            token
+            for token in command
+            if token.startswith(("msin.chanstep", "msin.startchan", "msin.nchan"))
+        ]
+        for command in solve_commands
+    ] == [[], ["msin.startchan=0", "msin.nchan=24"], ["msin.startchan=8", "msin.nchan=24"]]
+    assert fake_channel_set_merge == [
+        (
+            [str(tmp_path / f"{solve}_1_set{set_index}.h5parm") for set_index in range(2)],
+            partial_product_path(str(tmp_path / f"{solve}_1.h5parm")),
+            [(0, 6, [0, 4]), (2, 6, [4, 8])],
+        )
+        for solve in ("fast_phase", "medium1_phase")
+    ]
+    assert not any(path.exists() for path in _channel_set_paths(tmp_path))
+    assert (tmp_path / "fast_phases.h5parm").is_file()
 
 
 def test_run_calibrate_flow_runs_several_solves_in_one_task(

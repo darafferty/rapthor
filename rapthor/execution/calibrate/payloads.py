@@ -55,10 +55,16 @@ class CalibrateChunkPayload(TypedDict, total=False):
     # channels. Left out when all channels are used.
     channel_step: int
     first_channel: int
-    # The chunk payloads of the channel sets of a chunk split into sets, in set
-    # order. Left out when the chunk is not split.
-    channel_sets: list["CalibrateChunkPayload"]
     channel_spacing: float
+    # Number of averaged channels read from first_channel on by the solves of a
+    # channel block, and the range [first, stop) of them whose solutions the block
+    # keeps. Left out when the solves read the channels to the end of the band.
+    channel_count: int
+    kept_channels: list[int]
+    # The chunk payloads of the channel sets of a chunk split into sets, in set
+    # order: interleaved sets (channel_step) or consecutive blocks (channel_count).
+    # Left out when the chunk is not split.
+    channel_sets: list["CalibrateChunkPayload"]
     bda_maxinterval: object
     bda_minchannels: object
     solint_fast: int
