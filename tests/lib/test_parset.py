@@ -207,6 +207,39 @@ def test_calibration_channel_sets_must_be_a_whole_number_of_at_least_one(parset_
         prepare_run_from_parset(str(parset_scenario.parset))
 
 
+@pytest.mark.parametrize("value", ["interleaved", "blocks"])
+def test_calibration_channel_split_accepts_the_two_methods(parset_scenario, value):
+    _append_to_parset(
+        parset_scenario.parset, f"\n[calibration]\ncalibration_channel_split = {value}\n"
+    )
+
+    parset = prepare_run_from_parset(str(parset_scenario.parset))
+
+    assert parset["calibration_specific"]["calibration_channel_split"] == value
+
+
+def test_calibration_channel_split_refuses_other_methods(parset_scenario):
+    _append_to_parset(parset_scenario.parset, "\n[calibration]\ncalibration_channel_split = sets\n")
+
+    with pytest.raises(
+        ValueError, match="'calibration_channel_split' must be one of 'interleaved', 'blocks'"
+    ):
+        prepare_run_from_parset(str(parset_scenario.parset))
+
+
+@pytest.mark.parametrize("value", [-0.1, 1.5])
+def test_calibration_channel_block_margin_must_be_a_fraction(parset_scenario, value):
+    _append_to_parset(
+        parset_scenario.parset, f"\n[calibration]\ncalibration_channel_block_margin = {value}\n"
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=f"The calibration_channel_block_margin parameter .* is {value}; it must be >= 0 and <= 1",
+    ):
+        prepare_run_from_parset(str(parset_scenario.parset))
+
+
 @pytest.mark.parametrize("value", [0, -2, 1.5, "True"])
 def test_calibration_solves_per_node_must_be_a_whole_number_of_at_least_one(parset_scenario, value):
     _append_to_parset(

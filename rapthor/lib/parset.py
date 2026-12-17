@@ -279,6 +279,7 @@ class Parset:
                 "directioniterative",
                 "directionsolve",
             ),
+            "calibration_channel_split": ("interleaved", "blocks"),
         }.items():
             if options[opt] not in valid_values:
                 raise ValueError(
@@ -286,6 +287,12 @@ class Parset:
                 )
 
         _check_whole_number_of_at_least_one(options, "calibration_channel_sets")
+        channel_block_margin = options["calibration_channel_block_margin"]
+        if not 0.0 <= channel_block_margin <= 1.0:
+            raise ValueError(
+                "The calibration_channel_block_margin parameter in the [calibration] section "
+                f"is {channel_block_margin}; it must be >= 0 and <= 1"
+            )
         max_peak_smearing = options["max_peak_smearing"]
         if not 0.0 <= max_peak_smearing < 1.0:
             raise ValueError(

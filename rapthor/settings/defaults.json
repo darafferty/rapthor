@@ -67,7 +67,9 @@
         "correct_time_frequency_smearing": false,
         "average_visibilities": true,
         "max_peak_smearing": 0.15,
-        "calibration_channel_sets": 1
+        "calibration_channel_sets": 1,
+        "calibration_channel_split": "interleaved",
+        "calibration_channel_block_margin": 1.0
     },
     "imaging": {
         "cellsize_arcsec": 1.5,

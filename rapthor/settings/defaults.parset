@@ -204,12 +204,19 @@ average_visibilities = True
 max_peak_smearing = 0.15
 
 # Split the direction-dependent solves of each time chunk into up to this many
-# interleaved channel sets, solved separately and then merged (default = 1, no
-# split). Only cycles that use all channels are split, and only as far as their
-# time chunks leave nodes idle or as their solves need to fit in the memory of a
-# node. Experimental: it needs a DP3 with msin.chanstep and the chanstep of the
-# filter step
+# channel sets, solved separately and then merged (default = 1, no split). Only
+# cycles that use all channels are split, and only as far as their time chunks
+# leave nodes idle or as their solves need to fit in the memory of a node. The
+# sets are interleaved (default; set s holds channels s, s + S, ...) or
+# consecutive blocks, which also read a margin of channels on each inner side,
+# so that the smoothing of their edge solutions matches that of an unsplit
+# solve: this fraction of the reach of the smoothing (half the smoothness
+# constraint, scaled with frequency, plus one solution interval; default = 1.0).
+# Experimental: interleaved sets need a DP3 with msin.chanstep and the chanstep
+# of the filter step; blocks need no special DP3
 calibration_channel_sets = 1
+calibration_channel_split = interleaved
+calibration_channel_block_margin = 1.0
 
 
 [imaging]

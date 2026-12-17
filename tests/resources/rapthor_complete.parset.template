@@ -67,6 +67,8 @@ correct_time_frequency_smearing = True
 average_visibilities = True
 max_peak_smearing = 0.2
 calibration_channel_sets = 2
+calibration_channel_split = blocks
+calibration_channel_block_margin = 0.5
 
 [imaging]
 cellsize_arcsec = 2.25
