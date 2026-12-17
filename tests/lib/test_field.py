@@ -505,6 +505,96 @@ def test_set_obs_parameters_splits_the_time_chunks_into_the_idle_solve_slots(
     assert field.get_obs_parameters("calibration_channel_sets") == [expected_channel_sets] * 2
 
 
+def _set_channel_block_layouts(field, monkeypatch, cells, margin):
+    """Give the two observations 8 unaveraged channels, in cells cells (per observation)
+    with a margin of margin cells."""
+    field.observations = [field.observations[0], field.observations[0].copy()]
+    monkeypatch.setattr(
+        Observation,
+        "set_calibration_averaging_parameters",
+        lambda obs, *args, **kwargs: obs.parameters.update(
+            calibration_timestep=1, calibration_freqstep=1
+        ),
+    )
+    monkeypatch.setattr(
+        Observation, "get_calibration_channel_step_multiple", lambda obs, intervals: 8
+    )
+    remaining_cells = iter(cells)
+    monkeypatch.setattr(
+        Observation,
+        "get_calibration_channel_block_cell",
+        lambda obs, intervals: 8 // next(remaining_cells),
+    )
+    monkeypatch.setattr(
+        Observation, "get_calibration_channel_block_margin", lambda obs, parset, intervals: margin
+    )
+
+
+@pytest.mark.parametrize(
+    "channel_step, cells, margin, expected_channel_sets, expected_blocks",
+    [
+        # Both observations are split into the 2 cells of the second
+        pytest.param(
+            1, [4, 2], 0, 2, [(0, 4, 0, 4), (4, 4, 4, 8)], id="cells-of-both-observations"
+        ),
+        pytest.param(
+            1, [8, 8], 1, 4, [(0, 3, 0, 2), (1, 4, 2, 4), (3, 4, 4, 6), (5, 3, 6, 8)], id="margins"
+        ),
+        # A block would read the whole band
+        pytest.param(1, [4, 4], 2, 1, None, id="margins-reach-the-whole-band"),
+        pytest.param(1, [1, 8], 0, 1, None, id="one-cell"),
+        # A thinned cycle is not split
+        pytest.param(2, [8, 8], 0, 1, None, id="thinned"),
+    ],
+)
+def test_set_obs_parameters_splits_the_dd_solves_into_the_blocks_of_all_observations_alike(
+    field, monkeypatch, channel_step, cells, margin, expected_channel_sets, expected_blocks
+):
+    """The DD solves of all observations are split into the same number of consecutive
+    channel blocks, at most the cells of any of them, which read their margins."""
+    field.calibration_channel_split = "blocks"
+    field.calibration_channel_sets = 4
+    field.channel_step = channel_step
+    field.parset["cluster_specific"]["max_nodes"] = 8
+    _set_channel_block_layouts(field, monkeypatch, cells, margin)
+
+    field.set_obs_parameters()
+
+    assert field.get_obs_parameters("calibration_channel_sets") == [expected_channel_sets] * 2
+    assert field.get_obs_parameters("calibration_channel_blocks") == [expected_blocks] * 2
+    assert field.get_obs_parameters("calibration_channel_step") == [channel_step] * 2
+
+
+@pytest.mark.parametrize(
+    "margin, expected_channel_sets, expected_blocks",
+    [
+        # Two sets would fit, but with the margins the blocks of 2 and 3 read more than
+        # half of the 8 cells, so 4 blocks are needed
+        pytest.param(
+            1, 4, [(0, 3, 0, 2), (1, 4, 2, 4), (3, 4, 4, 6), (5, 3, 6, 8)], id="more-blocks"
+        ),
+        # No number of blocks up to 4 reads half of the band or less: the most are used
+        pytest.param(3, 4, [(0, 5, 0, 2), (0, 7, 2, 4), (1, 7, 4, 6), (3, 5, 6, 8)], id="none-fit"),
+    ],
+)
+def test_set_obs_parameters_counts_the_margins_of_the_blocks_that_fit_in_memory(
+    field, monkeypatch, margin, expected_channel_sets, expected_blocks
+):
+    """The two time chunks fill the two nodes, and their solves need 2 sets to fit in
+    memory: blocks that read at most half of the channels, margins included."""
+    field.calibration_channel_split = "blocks"
+    field.calibration_channel_sets = 4
+    field.parset["cluster_specific"]["max_nodes"] = 2
+    _set_channel_block_layouts(field, monkeypatch, [8, 8], margin)
+    monkeypatch.setattr("rapthor.lib.field.channel_sets_to_fit_memory", lambda field, directions: 2)
+
+    field.set_obs_parameters()
+
+    assert field.calibration_channel_set_range() == (2, 2)
+    assert field.get_obs_parameters("calibration_channel_sets") == [expected_channel_sets] * 2
+    assert field.get_obs_parameters("calibration_channel_blocks") == [expected_blocks] * 2
+
+
 @pytest.mark.parametrize(
     "fulljones_cycle_number, expected_solution_intervals, expected_spacings",
     [

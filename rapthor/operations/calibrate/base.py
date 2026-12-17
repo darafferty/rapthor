@@ -225,11 +225,15 @@ class Calibrate(FlowOperation):
                 "average_timestep": field.get_obs_parameters("calibration_timestep"),
                 "average_freqstep": field.get_obs_parameters("calibration_freqstep"),
                 # Get the channel step of the thinned solves, or the number of channel
-                # sets of solves split into sets
+                # sets of solves split into sets and the selections of consecutive
+                # blocks (None for interleaved sets)
                 "calibration_channel_step": field.get_obs_parameters("calibration_channel_step"),
                 "calibration_channel_sets": field.get_obs_parameters("calibration_channel_sets"),
                 "calibration_channel_spacing": field.get_obs_parameters(
                     "calibration_channel_spacing"
+                ),
+                "calibration_channel_blocks": field.get_obs_parameters(
+                    "calibration_channel_blocks"
                 ),
                 # Get the BDA (baseline-dependent averaging) parameters
                 "bda_maxinterval": field.get_obs_parameters("bda_maxinterval"),
@@ -804,28 +808,62 @@ class Calibrate(FlowOperation):
                 requested,
             )
         channel_sets = max(field.get_obs_parameters("calibration_channel_sets"))
+        blocks = field.calibration_channel_split == "blocks"
+        kind = "channel blocks" if blocks else "channel sets"
         limits = (
-            "the number of sets must divide their solution intervals and the number of "
+            "the blocks are whole solution intervals of every solve, no block may read the "
+            "whole band with its margins, and only evenly spaced channels are split"
+            if blocks
+            else "the number of sets must divide their solution intervals and the number of "
             "channels after averaging, and only evenly spaced channels are split"
         )
         if channel_sets == 1:
             self.log.warning(
-                "The direction-dependent solves are not split into %s channel sets, as %s",
+                "The direction-dependent solves are not split into %s %s, as %s",
                 requested,
+                kind,
                 limits,
             )
         elif channel_sets < requested:
             self.log.warning(
-                "The direction-dependent solves are split into %s channel sets instead of %s, "
-                "as %s",
+                "The direction-dependent solves are split into %s %s instead of %s, as %s",
                 channel_sets,
+                kind,
                 requested,
                 limits,
             )
-        else:
+        elif not blocks:
             self.log.info(
                 "The direction-dependent solves are split into %s channel sets", channel_sets
             )
+        if blocks and channel_sets > 1:
+            self._log_channel_blocks()
+
+    def _log_channel_blocks(self):
+        """
+        Log the consecutive channel blocks of the DD solves of the observation whose
+        widest block reads the largest part of its band.
+        """
+        blocks, spacing = max(
+            zip(
+                self.field.get_obs_parameters("calibration_channel_blocks"),
+                self.field.get_obs_parameters("calibration_channel_spacing"),
+            ),
+            key=lambda item: max(count for _, count, _, _ in item[0]) / item[0][-1][3],
+        )
+        mhz = abs(spacing) / 1e6
+        widest = max(count for _, count, _, _ in blocks)
+        self.log.info(
+            "The direction-dependent solves are split into %s channel blocks of up to "
+            "%.1f MHz with margins of up to %.1f MHz; each block reads up to %.1f MHz "
+            "(%.0f%% of the band)",
+            len(blocks),
+            max(kept_stop - kept_first for _, _, kept_first, kept_stop in blocks) * mhz,
+            max(max(kept - first, first + count - stop) for first, count, kept, stop in blocks)
+            * mhz,
+            widest * mhz,
+            100 * widest / blocks[-1][3],
+        )
 
     def _average_visibilities(self):
         """

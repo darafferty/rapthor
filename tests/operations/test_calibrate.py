@@ -240,6 +240,7 @@ def calibrate_field(operation_parset, mocker, single_source_sky_model):
             self.channel_step = 1
             self.channels_thinned = False
             self.calibration_channel_sets = 1
+            self.calibration_channel_split = "interleaved"
             self.calibration_strategy = {"dd": ["fast_phase", "medium_phase"], "di": ["full_jones"]}
             self._calibration_strategy_defaulted = False
             self.use_wsclean_predict = False
@@ -1452,6 +1453,56 @@ class TestCalibrate:
         )
         assert not [record for record in caplog.records if record.levelname == "WARNING"]
 
+    def test_set_input_parameters_dd_passes_the_channel_blocks(self, calibrate_field, caplog):
+        """The DD solves get the consecutive channel blocks chosen by the field, which are
+        logged with their margins."""
+        blocks = [(0, 6, 0, 4), (2, 6, 4, 8)]
+        obs_parameters = {
+            "calibration_channel_sets": [2, 2],
+            "calibration_channel_blocks": [blocks, blocks],
+            "calibration_channel_spacing": [1e6, -1e6],
+        }
+        calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
+        calibrate_field.calibration_channel_sets = 2
+        calibrate_field.calibration_channel_split = "blocks"
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=1)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        assert calibrate.input_parms["calibration_channel_blocks"] == [blocks, blocks]
+        assert calibrate.input_parms["calibration_channel_sets"] == [2, 2]
+        assert (
+            "The direction-dependent solves are split into 2 channel blocks of up to 4.0 MHz "
+            "with margins of up to 2.0 MHz; each block reads up to 6.0 MHz (75% of the band)"
+        ) in caplog.text
+        assert not [record for record in caplog.records if record.levelname == "WARNING"]
+
+    def test_set_input_parameters_dd_logs_that_the_dd_solves_are_not_split_into_blocks(
+        self, calibrate_field, caplog
+    ):
+        """A split into blocks that the field refused, because a block would read the
+        whole band or the channels are irregular, is logged as a warning."""
+        obs_parameters = {
+            "calibration_channel_sets": [1, 1],
+            "calibration_channel_blocks": [None] * 2,
+        }
+        calibrate_field.get_obs_parameters.side_effect = lambda name: obs_parameters.get(name, [1])
+        calibrate_field.calibration_channel_sets = 2
+        calibrate_field.calibration_channel_split = "blocks"
+
+        calibrate = Calibrate("dd", field=calibrate_field, index=1)
+        with caplog.at_level("INFO"):
+            calibrate.set_input_parameters()
+
+        warnings = [record.message for record in caplog.records if record.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert (
+            "The direction-dependent solves are not split into 2 channel blocks, as the blocks "
+            "are whole solution intervals of every solve, no block may read the whole band with "
+            "its margins, and only evenly spaced channels are split"
+        ) in warnings[0]
+
     def test_set_input_parameters_dd_logs_that_a_thinned_cycle_is_not_split(
         self, calibrate_field, caplog
     ):
@@ -2320,6 +2371,7 @@ class TestCalibrate:
                 "calibration_channel_step": [1, 1],
                 "calibration_channel_spacing": [1e5, 1e5],
                 "calibration_channel_sets": [1, 1],
+                "calibration_channel_blocks": [None, None],
             }
             return values[name]
 

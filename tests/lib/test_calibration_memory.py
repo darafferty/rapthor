@@ -87,7 +87,12 @@ def test_preflight_uses_max_directions_and_largest_solve():
 
 
 def _resolved_parameters(
-    solint_fast_timestep, timestep=1, freqstep=1, channel_step=1, channel_sets=1
+    solint_fast_timestep,
+    timestep=1,
+    freqstep=1,
+    channel_step=1,
+    channel_sets=1,
+    channel_blocks=None,
 ):
     """Return resolved observation parameters for one fast-phase solve."""
     return {
@@ -96,6 +101,7 @@ def _resolved_parameters(
         "calibration_freqstep": freqstep,
         "calibration_channel_step": channel_step,
         "calibration_channel_sets": channel_sets,
+        "calibration_channel_blocks": channel_blocks,
     }
 
 
@@ -283,6 +289,20 @@ def test_resolved_dd_check_uses_thinned_data(channel_step, channel_sets):
     estimate = check_calibration_memory(field, 2, 4)
 
     assert estimate.channels == 2
+
+
+def test_resolved_dd_check_uses_the_widest_channel_block():
+    """A DD solve of one of 2 consecutive blocks of the 4 channels left after averaging
+    reads its 2 channels and a margin of 1, so 3 channels."""
+    blocks = [(0, 3, 0, 2), (1, 3, 2, 4)]
+    observation = _observation(
+        channels=8, parameters=_resolved_parameters(6, 1, 2, 1, 2, channel_blocks=blocks)
+    )
+    field = _field(observations=[observation], calibration_strategy={"dd": ["fast_phase"]})
+
+    estimate = check_calibration_memory(field, 2, 4)
+
+    assert estimate.channels == 3
 
 
 @pytest.mark.parametrize(

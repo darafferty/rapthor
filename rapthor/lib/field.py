@@ -23,7 +23,11 @@ from lsmtool.operations_lib import make_wcs
 from shapely.geometry import MultiPolygon, Point, Polygon
 
 from rapthor.lib import miscellaneous as misc
-from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA, calibration_channel_reduction
+from rapthor.lib.calibration import (
+    CALIBRATION_SOLVE_METADATA,
+    calibration_channel_reduction,
+    channel_block_selections,
+)
 from rapthor.lib.calibration_memory import channel_sets_to_fit_memory
 from rapthor.lib.observation import Observation, common_channel_step
 from rapthor.lib.sector import Sector
@@ -99,6 +103,9 @@ class Field(object):
         self.dd_interval_factor = self.parset["calibration_specific"]["dd_interval_factor"]
         self.calibration_channel_sets = self.parset["calibration_specific"][
             "calibration_channel_sets"
+        ]
+        self.calibration_channel_split = self.parset["calibration_specific"][
+            "calibration_channel_split"
         ]
         self.h5parm_filename = self.parset["input_h5parm"]
         self.fulljones_h5parm_filename = self.parset["input_fulljones_h5parm"]
@@ -522,7 +529,12 @@ class Field(object):
             CALIBRATION_SOLVE_METADATA[solve].solution_interval_family
             for solve in strategy.get("dd", [])
         }
-        if channel_step > 1 or channel_sets > 1:
+        channel_blocks = [None] * len(self.observations)
+        if channel_sets > 1 and self.calibration_channel_split == "blocks":
+            channel_sets, channel_blocks = self._calibration_channel_blocks(
+                channel_sets, min_channel_sets, dd_solution_intervals
+            )
+        elif channel_step > 1 or channel_sets > 1:
             # Each of S channel sets is solved like a thinned solve with a step of S.
             # The solution intervals divide the channels, so the sets then all have
             # the same solution intervals, as their merge needs
@@ -539,10 +551,74 @@ class Field(object):
                 limit=self.calibration_channel_sets,
                 minimum=min_channel_sets if channel_sets > 1 else 1,
             )
-        for obs in self.observations:
-            obs.set_calibration_channel_step(channel_step, channel_sets)
+        for obs, blocks in zip(self.observations, channel_blocks):
+            obs.set_calibration_channel_step(channel_step, channel_sets, blocks)
         # Each observation is calibrated as one time chunk
         self.ntimechunks = len(self.observations)
+
+    def _calibration_channel_blocks(self, channel_sets, min_channel_sets, dd_solution_intervals):
+        """
+        Returns the number of consecutive channel blocks to split the DD solves of
+        every time chunk into, and the channel selections of the blocks of each
+        observation
+
+        The blocks are whole cells (see Observation.get_calibration_channel_block_cell)
+        that read a margin on each inner side (see
+        Observation.get_calibration_channel_block_margin), so there are at most as
+        many as the cells of any observation, and all observations are split into the
+        same number, as for interleaved sets. A node holds its solves at once only
+        when each reads at most 1/min_channel_sets of the channels, margins included,
+        so where the blocks read more, there are more of them, up to
+        calibration_channel_sets. The solves are not split when a block would read
+        the whole band anyway.
+
+        Parameters
+        ----------
+        channel_sets : int
+            The number of blocks to split the solves into
+        min_channel_sets : int
+            The smallest number of channel sets that lets a node hold its solves (see
+            calibration_channel_set_range)
+        dd_solution_intervals : list of str
+            Solution intervals of the DD solves
+
+        Returns
+        -------
+        channel_sets : int
+            The number of blocks, 1 if the solves are not split
+        channel_blocks : list
+            For each observation, the selections of its blocks (see
+            rapthor.lib.calibration.channel_block_selections), or None if the solves
+            are not split
+        """
+        # The averaged channels, the cell and the margin of each observation
+        layouts = [
+            (
+                obs.numchannels // obs.parameters["calibration_freqstep"],
+                obs.get_calibration_channel_block_cell(dd_solution_intervals),
+                obs.get_calibration_channel_block_margin(self.parset, dd_solution_intervals),
+            )
+            for obs in self.observations
+        ]
+        max_blocks = min(
+            self.calibration_channel_sets,
+            *(channels // cell if cell else 0 for channels, cell, _ in layouts),
+        )
+        if max_blocks < 2:
+            return 1, [None] * len(layouts)
+        for blocks in range(min(channel_sets, max_blocks), max_blocks + 1):
+            selections = [
+                channel_block_selections(channels // cell, blocks, margin, cell)
+                for channels, cell, margin in layouts
+            ]
+            if all(
+                max(count for _, count, _, _ in obs_selections) * min_channel_sets <= channels
+                for obs_selections, (channels, _, _) in zip(selections, layouts)
+            ):
+                break
+        if any(len(obs_selections) == 1 for obs_selections in selections):
+            return 1, [None] * len(layouts)
+        return blocks, selections
 
     def calibration_solve_slots(self):
         """

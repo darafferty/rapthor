@@ -1,5 +1,6 @@
 """Shared scientific metadata for supported calibration solve types."""
 
+import itertools
 import math
 from dataclasses import dataclass
 
@@ -117,6 +118,41 @@ def calibration_solve_task_sizes(solve_count: int, tasks: int) -> list[int]:
     """
     size, larger = divmod(solve_count, tasks)
     return [size + (index < larger) for index in range(tasks)]
+
+
+def channel_block_selections(
+    cells: int, blocks: int, margin: int, cell: int = 1
+) -> list[tuple[int, int, int, int]]:
+    """Return the channel selections of the consecutive blocks that the DD solves of
+    a time chunk are split into.
+
+    The band is counted in cells: runs of cell averaged channels that are a whole
+    solution interval of every solve, so that no block cuts an interval. The cells
+    are spread evenly over the blocks, as the solves over tasks, with at most one
+    block per cell. Each block keeps the solutions of its own cells, but also reads
+    margin cells on each side (none past the edges of the band), so that its edge
+    solutions are smoothed over the same channels as in an unsplit solve. A block
+    that would read the whole band gains nothing by the split, so there is then
+    one block.
+
+    Returns
+    -------
+    selections : list of tuple
+        For each block in order, (first channel read, channels read, first channel
+        kept, channel after the last kept), in averaged channels counted from 0
+    """
+    blocks = max(1, min(blocks, cells))
+    stops = list(itertools.accumulate(calibration_solve_task_sizes(cells, blocks)))
+    starts = [0, *stops[:-1]]
+    reads = [
+        (max(0, start - margin), min(cells, stop + margin)) for start, stop in zip(starts, stops)
+    ]
+    if (0, cells) in reads:
+        return [(0, cells * cell, 0, cells * cell)]
+    return [
+        (first * cell, (last - first) * cell, start * cell, stop * cell)
+        for (first, last), start, stop in zip(reads, starts, stops)
+    ]
 
 
 def thinned_first_channel(channel_step: int) -> int:

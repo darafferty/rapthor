@@ -649,7 +649,101 @@ class Observation(object):
             )
         )
 
-    def set_calibration_channel_step(self, channel_step, channel_sets=1):
+    def get_calibration_channel_block_cell(self, solved_solution_intervals):
+        """
+        Returns the number of averaged channels in a cell: the smallest run of
+        channels that is a whole solution interval of every solve
+
+        The consecutive channel blocks of the solves are whole cells, so that no
+        block cuts a solution interval (DP3 would move the interval boundaries
+        otherwise). Each averaged interval divides the averaged channels, so their
+        least common multiple does too. Irregular channels are not split, as the
+        margins of the blocks are counted in channels of one spacing. Note:
+        set_calibration_averaging_parameters() must be called first
+
+        Parameters
+        ----------
+        solved_solution_intervals : list of str
+            Solution intervals ('fast', 'medium', 'slow') of the solves done on the
+            averaged data
+
+        Returns
+        -------
+        cell : int
+            Number of averaged channels in a cell, or 0 if the channels must not be
+            split
+        """
+        if not self.channels_are_evenly_spaced:
+            return 0
+        freqstep = self.parameters["calibration_freqstep"]
+        return math.lcm(
+            *(
+                self.parameters[f"solint_{interval}_freqstep"] // freqstep
+                for interval in solved_solution_intervals
+            )
+        )
+
+    def get_calibration_channel_block_margin(self, parset, solved_solution_intervals):
+        """
+        Returns the margin that a consecutive channel block of the solves reads on
+        each inner side, in cells (see get_calibration_channel_block_cell)
+
+        The smoothness constraint smooths each solution over the solutions within
+        its reach: half the smoothnessconstraint as sent to DP3 (which is raised by
+        the dd_smoothness_factor for the faintest calibrator), which DP3 scales by
+        frequency / smoothnessreffrequency, so it is longest at the top of the band
+        (but never shorter than unscaled), plus one solution interval (DP3's
+        truncated kernel). A solve without a constraint has no reach. The margin is
+        the calibration_channel_block_margin fraction of the longest reach of the solves,
+        rounded up to whole cells, so that the edge solutions of a block are smoothed
+        over (most of) the solutions that smooth them in an unsplit solve. Note:
+        set_calibration_parameters() and set_calibration_averaging_parameters() must
+        be called first
+
+        Parameters
+        ----------
+        parset : dict
+            Parset with processing parameters
+        solved_solution_intervals : list of str
+            Solution intervals ('fast', 'medium', 'slow') of the solves done on the
+            averaged data
+
+        Returns
+        -------
+        margin : int
+            Number of cells in the margin, 0 if the channels must not be split
+        """
+        cell = self.get_calibration_channel_block_cell(solved_solution_intervals)
+        if cell == 0:
+            return 0
+        settings = parset["calibration_specific"]
+        reach_hz = 0.0
+        for interval in solved_solution_intervals:
+            # A solve without a constraint is not smoothed
+            if not settings[f"{interval}_smoothnessconstraint"]:
+                continue
+            # DP3 sums the solutions within half the constraint of each solution, and
+            # one more on each side. The constraint is sent divided by the smallest
+            # direction factor (see the Calibrate operation); the factors only shape
+            # the kernel within that window
+            reach = (
+                0.5
+                * settings[f"{interval}_smoothnessconstraint"]
+                / np.min(self.parameters[f"{interval}_smoothness_dd_factors"])
+            )
+            # DP3 scales the window by frequency / smoothnessreffrequency, which is
+            # set only for the solves that use it. Its window starts unscaled at the
+            # first solution of a solve and is only ever widened, so it is never
+            # narrower than the unscaled window near the edge of a block
+            reffrequency = self.parameters.get(f"{interval}_smoothnessreffrequency")
+            if reffrequency:
+                reach *= max(1.0, self.endfreq / reffrequency)
+            reach += self.parameters[f"solint_{interval}_freqstep"] * self.channelwidth
+            reach_hz = max(reach_hz, reach)
+        cell_hz = cell * self.channelwidth * self.parameters["calibration_freqstep"]
+        return math.ceil(settings["calibration_channel_block_margin"] * reach_hz / cell_hz)
+
+    def set_calibration_channel_step(self, channel_step, channel_sets=1, channel_blocks=None):
         """
         Sets the channel step of the solves, which use one of every channel_step
         averaged channels, or the number of channel sets they are split into
@@ -667,19 +761,26 @@ class Observation(object):
             The channel step (see get_calibration_channel_step_multiple)
         channel_sets : int, optional
             The number of channel sets, which must divide the same number of channels
-            as the channel step. Only one of channel_step and channel_sets may be
-            above 1
+            as the channel step unless they are consecutive blocks. Only one of
+            channel_step and channel_sets may be above 1
+        channel_blocks : list of tuple, optional
+            The channel selections of the channel_sets consecutive blocks that the
+            solves are split into (see rapthor.lib.calibration.channel_block_selections),
+            or None for interleaved sets
         """
         self.parameters["calibration_channel_step"] = channel_step
         self.parameters["calibration_channel_sets"] = channel_sets
+        self.parameters["calibration_channel_blocks"] = channel_blocks
         # The step divides only the intervals of the DD solves, while the minimum
         # number of BDA channels also counts those of unused solves, so it may exceed
-        # the channels that a thinned or split solve reads, which DP3 refuses
-        averaged_numchannels = self.numchannels // self.parameters["calibration_freqstep"]
-        self.parameters["bda_minchannels"] = min(
-            self.parameters["bda_minchannels"],
-            averaged_numchannels // max(channel_step, channel_sets),
-        )
+        # the channels that a thinned or interleaved solve reads, which DP3 refuses.
+        # Each block gets its share of the minimum instead (see the payload builder)
+        if not channel_blocks:
+            averaged_numchannels = self.numchannels // self.parameters["calibration_freqstep"]
+            self.parameters["bda_minchannels"] = min(
+                self.parameters["bda_minchannels"],
+                averaged_numchannels // max(channel_step, channel_sets),
+            )
         # Channels are thinned or split only when they are evenly spaced
         spacing = (
             self.channelfreqs[1] - self.channelfreqs[0]

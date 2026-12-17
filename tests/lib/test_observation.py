@@ -791,6 +791,105 @@ class TestObservation:
         observation.set_calibration_channel_step(channel_step, channel_sets)
 
         assert observation.parameters["bda_minchannels"] == 8 // max(channel_step, channel_sets)
+        assert observation.parameters["calibration_channel_blocks"] is None
+
+    def test_set_calibration_channel_step_records_the_channel_blocks(self, observation):
+        """The blocks are recorded, and the minimum number of BDA channels of the band
+        is kept, as each block gets its share of it."""
+        observation.parameters.update(calibration_freqstep=1, bda_minchannels=8)
+        blocks = [(0, 5, 0, 3), (1, 7, 3, 6), (4, 4, 6, 8)]
+
+        observation.set_calibration_channel_step(1, 3, blocks)
+
+        assert observation.parameters["calibration_channel_sets"] == 3
+        assert observation.parameters["calibration_channel_blocks"] == blocks
+        assert observation.parameters["bda_minchannels"] == 8
+
+    def test_get_calibration_channel_block_cell_is_a_whole_interval_of_every_solve(
+        self, observation
+    ):
+        """The cell is the least common multiple of the averaged intervals (not their
+        greatest common divisor, which the channel step divides)."""
+        observation.parameters.update(
+            calibration_freqstep=2, solint_fast_freqstep=4, solint_slow_freqstep=6
+        )
+
+        assert observation.get_calibration_channel_block_cell(["fast", "slow"]) == 6
+        assert observation.get_calibration_channel_step_multiple(["fast", "slow"]) == 1
+
+    def test_get_calibration_channel_block_cell_does_not_split_irregular_channels(
+        self, observation
+    ):
+        """The margins are counted in channels of one spacing."""
+        observation.parameters.update(
+            calibration_freqstep=1, solint_fast_freqstep=2, fast_smoothness_dd_factors=[1.0]
+        )
+        parset = {
+            "calibration_specific": {
+                "fast_smoothnessconstraint": 1e6,
+                "calibration_channel_block_margin": 1.0,
+            }
+        }
+        observation.channels_are_evenly_spaced = False
+
+        assert observation.get_calibration_channel_block_cell(["fast"]) == 0
+        assert observation.get_calibration_channel_block_margin(parset, ["fast"]) == 0
+
+    @pytest.mark.parametrize(
+        "fast_constraint, fast_dd_factors, reference_scaling, slow_constraint, fraction, "
+        "expected_margin",
+        [
+            # The fast constraint is sent divided by the smallest direction factor: DP3
+            # smooths over half of 300 kHz plus one 48.8 kHz interval, 4.1 cells of 48.8 kHz
+            pytest.param(100e3, [1 / 3, 1.0], None, 200e3, 1.0, 5, id="smallest-dd-factor"),
+            # DP3 scales the window by frequency / smoothnessreffrequency, up to 1.5 at
+            # the top of the band: 225 kHz plus an interval
+            pytest.param(100e3, [1 / 3, 1.0], 1.5, 200e3, 1.0, 6, id="reference-frequency"),
+            # DP3's window starts unscaled, so a reference frequency above the band
+            # does not shorten the reach
+            pytest.param(100e3, [1 / 3, 1.0], 0.5, 200e3, 1.0, 5, id="reference-above-band"),
+            # The slow constraint, which has no reference frequency, reaches farthest
+            pytest.param(100e3, [1.0, 1.0], 1.5, 400e3, 1.0, 6, id="widest-solve"),
+            # Half of 50 kHz plus an interval
+            pytest.param(100e3, [1.0, 1.0], None, 50e3, 0.5, 2, id="fraction"),
+            pytest.param(100e3, [1.0, 1.0], None, 50e3, 0.0, 0, id="no-margin"),
+            # Solves that are not smoothed have no reach
+            pytest.param(0.0, [1.0, 1.0], None, 0.0, 1.0, 0, id="no-smoothing"),
+        ],
+    )
+    def test_get_calibration_channel_block_margin_is_a_fraction_of_the_longest_reach(
+        self,
+        observation,
+        fast_constraint,
+        fast_dd_factors,
+        reference_scaling,
+        slow_constraint,
+        fraction,
+        expected_margin,
+    ):
+        """The margin is the fraction of the longest reach of the smoothing that DP3
+        applies, in whole cells of 2 channels."""
+        observation.parameters.update(
+            calibration_freqstep=1,
+            solint_fast_freqstep=2,
+            solint_slow_freqstep=2,
+            fast_smoothness_dd_factors=fast_dd_factors,
+            slow_smoothness_dd_factors=[1.0, 1.0],
+            fast_smoothnessreffrequency=(
+                observation.endfreq / reference_scaling if reference_scaling else None
+            ),
+        )
+        parset = {
+            "calibration_specific": {
+                "fast_smoothnessconstraint": fast_constraint,
+                "slow_smoothnessconstraint": slow_constraint,
+                "calibration_channel_block_margin": fraction,
+            }
+        }
+
+        margin = observation.get_calibration_channel_block_margin(parset, ["fast", "slow"])
+
+        assert margin == expected_margin
 
     def test_set_prediction_parameters(self, observation, test_ms):
         observation.set_prediction_parameters("sector_1", ["patch_a", "patch_b"])

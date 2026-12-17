@@ -5,6 +5,7 @@ import pytest
 from rapthor.lib.calibration import (
     calibration_solve_task_sizes,
     calibration_solve_tasks,
+    channel_block_selections,
     thinned_first_channel,
 )
 
@@ -49,3 +50,41 @@ def test_thinned_first_channel_is_the_middle_channel_of_each_group(
 )
 def test_calibration_solve_task_sizes_spread_the_solves_evenly(solve_count, tasks, expected_sizes):
     assert calibration_solve_task_sizes(solve_count, tasks) == expected_sizes
+
+
+@pytest.mark.parametrize(
+    "cells, blocks, margin, cell, expected_selections",
+    [
+        pytest.param(
+            8, 4, 0, 1, [(0, 2, 0, 2), (2, 2, 2, 4), (4, 2, 4, 6), (6, 2, 6, 8)], id="no-margin"
+        ),
+        # The first blocks take one cell more, and the margins stop at the edges of
+        # the band
+        pytest.param(
+            7, 3, 1, 1, [(0, 4, 0, 3), (2, 4, 3, 5), (4, 3, 5, 7)], id="uneven-with-margins"
+        ),
+        # The selections are in channels: 3 per cell
+        pytest.param(4, 2, 1, 3, [(0, 9, 0, 6), (3, 9, 6, 12)], id="cells-of-three-channels"),
+        pytest.param(
+            3, 5, 0, 1, [(0, 1, 0, 1), (1, 1, 1, 2), (2, 1, 2, 3)], id="more-blocks-than-cells"
+        ),
+        # The middle block would read the whole band, so the split gains nothing
+        pytest.param(6, 3, 2, 1, [(0, 6, 0, 6)], id="margins-reach-the-whole-band"),
+        pytest.param(6, 1, 2, 1, [(0, 6, 0, 6)], id="one-block"),
+    ],
+)
+def test_channel_block_selections_keep_whole_cells_and_read_margins(
+    cells, blocks, margin, cell, expected_selections
+):
+    selections = channel_block_selections(cells, blocks, margin, cell)
+
+    assert selections == expected_selections
+    # The kept ranges partition the band in order
+    assert [kept_first for _, _, kept_first, _ in selections] == [
+        0,
+        *(kept_stop for _, _, _, kept_stop in selections[:-1]),
+    ]
+    assert all(
+        first <= kept_first and kept_stop <= first + count
+        for first, count, kept_first, kept_stop in selections
+    )

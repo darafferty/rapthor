@@ -3,7 +3,8 @@
 import logging
 import math
 from dataclasses import dataclass
-from typing import Mapping, Optional
+from fractions import Fraction
+from typing import Mapping, Optional, Union
 
 from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA
 from rapthor.lib.cluster import DP3MemoryEstimate, estimate_dp3_peak_memory, get_available_memory
@@ -194,9 +195,10 @@ def channel_sets_to_fit_memory(field: object, dd_directions: Optional[int]) -> i
     """Return how many channel sets let a node hold its DD solves of all channels at once.
 
     A node runs up to calibration_solves_per_node solves at once (and no more than its
-    max_threads), and a solve of one of S channel sets needs about 1/S of the memory of a solve of all channels, by the
-    DP3 memory estimate. This is 1 when the solves fit unsplit, and when their memory
-    cannot be estimated.
+    max_threads), and a solve of one of S interleaved channel sets needs about 1/S of
+    the memory of a solve of all channels, by the DP3 memory estimate (the field
+    counts the margins of consecutive blocks as well). This is 1 when the solves fit
+    unsplit, and when their memory cannot be estimated.
     """
     strategy = field.calibration_strategy or default_calibration_strategy()
     try:
@@ -332,7 +334,7 @@ def _averaging_steps(
     mode: str,
     strategy_step: Optional[Mapping[str, object]],
     channel_divisor: Optional[int] = None,
-) -> tuple[int, int, int]:
+) -> tuple[int, int, Union[int, Fraction]]:
     """Return the time and channel averaging steps of the data reaching the solves,
     and the factor by which thinning or channel sets reduce the channels of each solve.
 
@@ -348,10 +350,18 @@ def _averaging_steps(
     ):
         return 1, 1, 1
     if channel_divisor is None:
-        channel_divisor = (
-            observation.parameters["calibration_channel_step"]
-            * observation.parameters["calibration_channel_sets"]
-        )
+        channel_blocks = observation.parameters.get("calibration_channel_blocks")
+        if channel_blocks:
+            # The widest consecutive block, margins included, needs the most memory
+            channel_divisor = Fraction(
+                observation.numchannels // observation.parameters["calibration_freqstep"],
+                max(count for _, count, _, _ in channel_blocks),
+            )
+        else:
+            channel_divisor = (
+                observation.parameters["calibration_channel_step"]
+                * observation.parameters["calibration_channel_sets"]
+            )
     return (
         observation.parameters["calibration_timestep"],
         observation.parameters["calibration_freqstep"],
@@ -371,7 +381,7 @@ def _estimate_calibration_task(
     station_count = len(observation.stations)
     baselines = station_count * (station_count + 1) // 2
     timestep, freqstep, channel_divisor = averaging_steps
-    channels = observation.numchannels // (freqstep * channel_divisor)
+    channels = int(observation.numchannels // (freqstep * channel_divisor))
     sampling_interval_seconds = observation.timepersample * timestep
     memory = estimate_dp3_peak_memory(
         baselines=baselines,
