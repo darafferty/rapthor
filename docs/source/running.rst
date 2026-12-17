@@ -27,11 +27,14 @@ number of options are available and are described below:
     Usage: rapthor <parset>
 
     Options:
-      --version   show program's version number and exit
-      -h, --help  show this help message and exit
-      -q          enable quiet mode
-      -v          enable verbose mode
-      -r          reset one or more operations
+      --version             show program's version number and exit
+      -h, --help            show this help message and exit
+      -q                    enable quiet mode
+      -v                    enable verbose mode
+      -r                    reset one or more operations
+      --dask-scheduler=ADDRESS
+                            address of a Dask scheduler to use (overrides
+                            dask_scheduler in the parset)
 
 Rapthor begins a run by checking the input measurement sets. Next, Rapthor
 will determine the DD calibrators from the input sky model and begin self
@@ -249,13 +252,24 @@ instead of starting its own. Start the scheduler and the workers:
     $ dask scheduler
     $ dask worker tcp://127.0.0.1:8786 --nthreads 1
 
-and give the address of the scheduler to Rapthor, either by setting
-:term:`dask_scheduler` in the parset or by exporting ``DASK_SCHEDULER``:
+and give the address of the scheduler to Rapthor, either on the command line:
+
+.. code-block:: console
+
+    $ rapthor --dask-scheduler=tcp://127.0.0.1:8786 rapthor.parset
+
+or by setting :term:`dask_scheduler` in the parset, or by exporting
+``DASK_SCHEDULER``:
 
 .. code-block:: console
 
     $ export DASK_SCHEDULER=tcp://127.0.0.1:8786
     $ rapthor rapthor.parset
+
+An address given on the command line is used in place of the one in the
+parset, which in turn is used in place of ``DASK_SCHEDULER``. The
+``--dask-scheduler`` option cannot be used when :term:`prefect_task_runner` is
+set to ``local_dask`` or ``sync``.
 
 Rapthor checks that the scheduler can be reached and that it has at least one
 worker before the run starts. Each worker should run one task at a time, so

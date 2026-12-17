@@ -400,11 +400,12 @@ normalization_reference_frequencies = None
 # workers that it needs itself. Use slurm or slurm_static to use multiple nodes
 # of a Slurm-based cluster; Rapthor then uses a Dask scheduler and workers that
 # you have started inside your Slurm job, and the address of the scheduler must
-# be given with the dask_scheduler option below or the DASK_SCHEDULER
-# environment variable. Rapthor does not submit Slurm jobs itself. The two
-# Slurm systems differ only when use_mpi is set: with slurm_static, all of the
-# nodes set by max_nodes are used for imaging with MPI, whereas with slurm one
-# node fewer is used for each imaging sector
+# be given with the dask_scheduler option below, the --dask-scheduler
+# command-line option or the DASK_SCHEDULER environment variable. Rapthor does
+# not submit Slurm jobs itself. The two Slurm systems differ only when use_mpi
+# is set: with slurm_static, all of the nodes set by max_nodes are used for
+# imaging with MPI, whereas with slurm one node fewer is used for each imaging
+# sector
 batch_system = single_machine
 
 # For the slurm and slurm_static batch systems, the number of nodes of the
@@ -494,6 +495,8 @@ container_type = docker
 #
 # To use a Dask scheduler and workers that you have started yourself, set
 # dask_scheduler to the address of the scheduler (e.g., tcp://127.0.0.1:8786)
+# or give it with the --dask-scheduler command-line option, which takes
+# precedence
 prefect_api_mode = auto
 prefect_api_url = None
 prefect_task_runner = None

@@ -22,6 +22,12 @@ def _build_parser() -> optparse.OptionParser:
     parser.add_option("-q", help="enable quiet mode", action="store_true", default=False)
     parser.add_option("-v", help="enable verbose mode", action="store_true", default=False)
     parser.add_option("-r", help="reset one or more operations", action="store_true", default=False)
+    parser.add_option(
+        "--dask-scheduler",
+        help="address of a Dask scheduler to use (overrides dask_scheduler in the parset)",
+        metavar="ADDRESS",
+        default=None,
+    )
     return parser
 
 
@@ -33,7 +39,22 @@ def _logging_level(options: optparse.Values) -> str:
     return "info"
 
 
-def _run_pipeline(parset_file: str, *, logging_level: str) -> None:
+def _use_dask_scheduler(parset: dict, dask_scheduler: str) -> None:
+    """Make the run use the Dask scheduler given on the command line."""
+    cluster = parset.setdefault("cluster_specific", {})
+    task_runner = cluster.get("prefect_task_runner")
+    # Refuse rather than ignore the address when the parset asks for a runner
+    # that does not use an external scheduler
+    if task_runner not in (None, "external_dask"):
+        raise ValueError(
+            f"--dask-scheduler cannot be used with prefect_task_runner = {task_runner}"
+        )
+    cluster["dask_scheduler"] = dask_scheduler
+
+
+def _run_pipeline(
+    parset_file: str, *, logging_level: str, dask_scheduler: str | None = None
+) -> None:
     from rapthor.execution.config import ExecutionConfig
     from rapthor.execution.runtime_bootstrap import bootstrapped_runtime
     from rapthor.lib.parset import Parset
@@ -45,7 +66,10 @@ def _run_pipeline(parset_file: str, *, logging_level: str) -> None:
             source_parset,
             Path(temp_dir) / f"{source_parset.stem}.materialized.parset",
         )
-        execution_config = ExecutionConfig.from_parset(Parset(runtime_parset).as_parset_dict())
+        parset = Parset(runtime_parset).as_parset_dict()
+        if dask_scheduler:
+            _use_dask_scheduler(parset, dask_scheduler)
+        execution_config = ExecutionConfig.from_parset(parset)
         with bootstrapped_runtime(execution_config) as runtime:
             from rapthor.execution.pipeline.flow import pipeline_flow
 
@@ -73,7 +97,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     try:
-        _run_pipeline(parset_file, logging_level=_logging_level(options))
+        _run_pipeline(
+            parset_file,
+            logging_level=_logging_level(options),
+            dask_scheduler=options.dask_scheduler,
+        )
     except WorkingDirectoryLockError as exc:
         logging.getLogger("rapthor").error(exc)
         return 1

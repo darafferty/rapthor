@@ -18,7 +18,7 @@ class FakeRuntimePlan:
 def test_main_runs_pipeline_with_default_logging(monkeypatch):
     calls = []
 
-    def fake_run_pipeline(parset_file, *, logging_level):
+    def fake_run_pipeline(parset_file, *, logging_level, dask_scheduler):
         calls.append((parset_file, logging_level))
 
     monkeypatch.setattr(cli, "_run_pipeline", fake_run_pipeline)
@@ -37,13 +37,29 @@ def test_main_runs_pipeline_with_default_logging(monkeypatch):
 def test_main_applies_logging_options(monkeypatch, option, logging_level):
     calls = []
 
-    def fake_run_pipeline(parset_file, *, logging_level):
+    def fake_run_pipeline(parset_file, *, logging_level, dask_scheduler):
         calls.append((parset_file, logging_level))
 
     monkeypatch.setattr(cli, "_run_pipeline", fake_run_pipeline)
 
     assert cli.main([option, "input.parset"]) == 0
     assert calls == [("input.parset", logging_level)]
+
+
+def test_main_passes_the_dask_scheduler_option(monkeypatch):
+    calls = []
+
+    def fake_run_pipeline(parset_file, *, logging_level, dask_scheduler):
+        calls.append((parset_file, dask_scheduler))
+
+    monkeypatch.setattr(cli, "_run_pipeline", fake_run_pipeline)
+
+    assert cli.main(["input.parset"]) == 0
+    assert cli.main(["--dask-scheduler", "tcp://127.0.0.1:8786", "input.parset"]) == 0
+    assert calls == [
+        ("input.parset", None),
+        ("input.parset", "tcp://127.0.0.1:8786"),
+    ]
 
 
 def test_main_runs_state_reset(monkeypatch):
@@ -100,6 +116,81 @@ def test_run_pipeline_bootstraps_runtime(monkeypatch):
         ("bootstrap", bootstrap_config),
         ("pipeline", str(materialized_parset), "debug", bootstrap_config),
     ]
+
+
+def _patch_pipeline_startup(monkeypatch, cluster_settings):
+    """Run _run_pipeline up to the runtime bootstrap with the given cluster settings."""
+    calls = []
+
+    class FakeParset:
+        def __init__(self, parset_file):
+            pass
+
+        def as_parset_dict(self):
+            return {"cluster_specific": dict(cluster_settings)}
+
+    @contextmanager
+    def fake_bootstrapped_runtime(execution_config):
+        calls.append(execution_config)
+        yield FakeRuntimePlan(execution_config)
+
+    monkeypatch.setattr("rapthor.lib.parset.Parset", FakeParset)
+    monkeypatch.setattr(
+        "rapthor.lib.parset_paths.materialize_parset_paths",
+        lambda source_parset, output_parset: output_parset,
+    )
+    monkeypatch.setattr(
+        "rapthor.execution.runtime_bootstrap.bootstrapped_runtime",
+        fake_bootstrapped_runtime,
+    )
+    monkeypatch.setattr(
+        "rapthor.execution.pipeline.flow.pipeline_flow",
+        lambda parset_file, *, logging_level, execution_config: None,
+    )
+    return calls
+
+
+@pytest.mark.parametrize("task_runner", [None, "external_dask"])
+def test_run_pipeline_uses_the_dask_scheduler_option(monkeypatch, task_runner):
+    monkeypatch.setenv("DASK_SCHEDULER", "tcp://environment:8786")
+    calls = _patch_pipeline_startup(
+        monkeypatch,
+        {"prefect_task_runner": task_runner, "dask_scheduler": "tcp://parset:8786"},
+    )
+
+    cli._run_pipeline(
+        "input.parset", logging_level="info", dask_scheduler="tcp://command-line:8786"
+    )
+
+    (execution_config,) = calls
+    assert execution_config.task_runner == "external_dask"
+    assert execution_config.dask_scheduler == "tcp://command-line:8786"
+
+
+def test_run_pipeline_keeps_the_parset_scheduler_without_the_option(monkeypatch):
+    monkeypatch.setenv("DASK_SCHEDULER", "tcp://environment:8786")
+    calls = _patch_pipeline_startup(
+        monkeypatch, {"prefect_task_runner": None, "dask_scheduler": "tcp://parset:8786"}
+    )
+
+    cli._run_pipeline("input.parset", logging_level="info", dask_scheduler=None)
+
+    (execution_config,) = calls
+    assert execution_config.dask_scheduler == "tcp://parset:8786"
+
+
+@pytest.mark.parametrize("task_runner", ["local_dask", "sync"])
+def test_run_pipeline_refuses_the_dask_scheduler_option_with_other_runners(
+    monkeypatch, task_runner
+):
+    calls = _patch_pipeline_startup(monkeypatch, {"prefect_task_runner": task_runner})
+
+    with pytest.raises(ValueError, match=f"prefect_task_runner = {task_runner}"):
+        cli._run_pipeline(
+            "input.parset", logging_level="info", dask_scheduler="tcp://127.0.0.1:8786"
+        )
+
+    assert calls == []
 
 
 def test_main_smoke_starts_from_user_parset(monkeypatch, tmp_path):
@@ -234,7 +325,7 @@ def test_main_smoke_starts_from_user_json_parset(monkeypatch, tmp_path):
 
 
 def test_main_returns_error_when_pipeline_fails(monkeypatch):
-    def fail_pipeline(parset_file, *, logging_level):
+    def fail_pipeline(parset_file, *, logging_level, dask_scheduler):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(cli, "_run_pipeline", fail_pipeline)
@@ -251,7 +342,7 @@ def test_main_prints_help_without_parset(capsys):
 
 
 def test_main_reports_a_working_directory_in_use_without_a_traceback(monkeypatch, caplog):
-    def refuse(parset_file, *, logging_level):
+    def refuse(parset_file, *, logging_level, dask_scheduler):
         raise WorkingDirectoryInUse("The working directory work is locked by a Rapthor reset.")
 
     monkeypatch.setattr(cli, "_run_pipeline", refuse)
