@@ -291,6 +291,36 @@ def test_polarization_differences_are_not_restored_without_the_cross_hands(tmp_p
     assert "pol difference" not in history
 
 
+@pytest.mark.parametrize("datause, merged", [("dual", True), ("full", False)])
+def test_without_the_cross_hands_each_polarization_has_its_own_reference(tmp_path, datause, merged):
+    """No station is solved in both polarizations of both sets: station 0 lacks YY
+    in set 0, and stations 1 and 2 lack XX in set 1. With datause=dual XX is
+    referenced to station 0 and YY to station 1. With the cross hands, restoring
+    the polarization difference needs a station solved in both, so the sample is
+    flagged."""
+    true_phases = np.array([[0.0, 0.6], [0.3, 0.1], [-1.0, 0.5]])[None, None, :, None, :]
+    set0 = true_phases.copy()
+    set0[..., 0, 0, 1] = np.nan
+    set1 = true_phases + np.array([1.2, -0.7])
+    set1[..., 1:, 0, 0] = np.nan
+    inputs = [
+        _write_set(tmp_path, index, phases=phases, polarizations=("XX", "YY"))
+        for index, phases in enumerate((set0, set1))
+    ]
+
+    values, weights, _ = _merge(tmp_path, inputs, datause=datause)
+
+    if merged:
+        # XX relative to station 0, YY relative to station 1
+        references = np.stack([true_phases[:, :, 0, :, 0], true_phases[:, :, 1, :, 1]], axis=-1)[
+            :, :, None
+        ]
+        _assert_phases_equal(values, true_phases - references)
+        np.testing.assert_array_equal(weights, 1.0)
+    else:
+        np.testing.assert_array_equal(weights, 0.0)
+
+
 def test_a_set_without_one_polarization_contributes_to_the_other(tmp_path):
     """Set 1 has no YY solutions at all: it still counts in XX, YY comes from set 0,
     and its polarization difference from set 0 alone."""

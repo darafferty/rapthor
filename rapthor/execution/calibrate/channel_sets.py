@@ -96,9 +96,10 @@ def merge_channel_set_h5parms(
     its own phase offset common to all stations, separately for each
     polarization. They are averaged as unit vectors. Where the solves use the
     cross-hand data (``datause`` is ``full``), which constrain the difference
-    between the polarizations, the mean difference of the reference station over
-    the sets solved in both polarizations is added back. Otherwise each
-    polarization has its own arbitrary offset, so the difference is left at 0.
+    between the polarizations, the reference is solved in every polarization and
+    its mean difference over the sets solved in both polarizations is added
+    back. Otherwise each polarization has its own arbitrary offset, so it is
+    referenced to a station of its own and the difference is left at 0.
     Amplitudes are averaged geometrically, with the same weights.
 
     A merged solution is flagged where it is flagged in every set, where the
@@ -241,6 +242,9 @@ def _merge_soltab(
         sets = [stack.enter_context(h5py.File(path, "r"))[SOLSET][name] for path in inputs]
         merged = stack.enter_context(h5py.File(output, "r+"))[SOLSET][name]
 
+        # Polarizations whose difference is not restored are referenced apart
+        per_polarization = not restore_pol_difference
+
         def read(slab):
             return _counted_solutions(
                 [_station_first(soltab["val"][slab], axes) for soltab in sets],
@@ -250,7 +254,9 @@ def _merge_soltab(
 
         # The same reference station wherever possible, over all time slots
         preferred = (
-            int(np.argmax(sum(_reference_counts(read(slab)[1]) for slab in slabs)))
+            int(
+                np.argmax(sum(_reference_counts(read(slab)[1], per_polarization) for slab in slabs))
+            )
             if is_phase
             else 0
         )
@@ -319,8 +325,11 @@ def _merge_phases(
     removes the difference between the polarizations of the reference station.
     The solves constrain it only when they use the cross-hand data, so only then
     is its mean over the sets solved in both polarizations there added back.
+    Otherwise each polarization can have a reference station of its own.
     """
-    reference, has_reference = _reference_stations(_usable_references(weights), preferred)
+    reference, has_reference = _reference_stations(
+        _usable_references(weights, per_polarization=not restore_pol_difference), preferred
+    )
     phasors, phasor_weights, differences, difference_weights = [], [], [], []
     for set_values, set_weights in zip(values, weights):
         index = np.broadcast_to(reference, (1, *set_values.shape[1:]))
@@ -356,28 +365,31 @@ def _circular_mean(phasors: list, weights: list) -> tuple[np.ndarray, np.ndarray
     return np.angle(mean), (total > 0) & (resultant >= MIN_PHASE_RESULTANT), resultant
 
 
-def _usable_references(weights: list) -> np.ndarray:
+def _usable_references(weights: list, per_polarization: bool) -> np.ndarray:
     """Return where each station can be the phase reference of a sample.
 
     The reference must be solved in every set and polarization in which that set
     has solutions at the sample; a set does not contribute to a polarization
-    without any there.
+    without any there. Per polarization, each polarization can have its own
+    reference.
     """
     usable = np.array(True)
     for set_weights in weights:
         solved = set_weights > 0
         contributes = np.any(solved, axis=0, keepdims=True)
-        usable = usable & np.all(solved | ~contributes, axis=-1, keepdims=True)
-    return usable
+        usable = usable & (solved | ~contributes)
+    return usable if per_polarization else np.all(usable, axis=-1, keepdims=True)
 
 
-def _reference_counts(weights: list) -> np.ndarray:
+def _reference_counts(weights: list, per_polarization: bool) -> np.ndarray:
     """Return the number of samples at which each station can be the phase reference.
 
     Unlike misc.get_reference_station, which ranks the stations of one soltab,
     this needs a station solved in all the contributing sets.
     """
-    return np.sum(_usable_references(weights), axis=tuple(range(1, weights[0].ndim)))
+    return np.sum(
+        _usable_references(weights, per_polarization), axis=tuple(range(1, weights[0].ndim))
+    )
 
 
 def _reference_stations(usable: np.ndarray, preferred: int) -> tuple[np.ndarray, np.ndarray]:
