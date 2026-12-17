@@ -68,14 +68,28 @@ is in progress:
     operation and task it belongs to, its start and end times, its exit status
     and the CPU time and memory it used.
 
+``logs/data.jsonl``
+    One line for each calibration, prediction and imaging operation that was
+    run, with the amount of data it processed: the number of chunks, and the
+    time slots, duration and number of visibilities of each chunk and in total,
+    with the fraction of the observations they make up. The visibilities are
+    counted over the baselines with data in each chunk, so stations removed from
+    the data but not from its ``ANTENNA`` table are not counted. Together with
+    the run times in ``logs/commands.jsonl``, it gives the processing time per
+    amount of data, for example to compare runs on different numbers of nodes. The same
+    amount is also given in the main log at the end of each of these operations.
+
 ``logs/diagnostics.txt``
     A summary of the selfcal, calibration and image diagnostics, written when
     the run finishes.
 
 These files do not depend on the dashboards described below. They are written
 when :term:`prefect_log_commands` is set, which is the default. A resumed run
-adds to them; a reset moves the entries of the reset operations to separate
-files (see :ref:`resetting_rapthor`).
+adds to them. It also records in ``logs/data.jsonl`` any operation it skips that
+is not recorded there yet, as when a run stopped just after the operation
+finished, with the data the operation processed (saved with it), even if the
+settings of the resumed run differ. A reset moves the entries of the reset operations to separate files
+(see :ref:`resetting_rapthor`).
 
 
 Environment of commands
@@ -309,9 +323,13 @@ example to load the software or to start the commands inside a container:
 The ``--local-directory`` option sets where a worker keeps its own temporary
 data; it should be a disk local to the node.
 
-When Rapthor uses all of the data (a data fraction of 1), each observation is
-split in time into about one chunk per node, so that calibration and
-prediction can run on all the nodes at once. WSClean can also spread the imaging of a sector
+Each observation is split in time into about one chunk per node, so that
+calibration and prediction can run on all the nodes at once. When only a fraction
+of the data is used, each selected time range is one chunk, or is split into
+several when there are fewer ranges than nodes. A chunk holds a whole number of the
+longest calibration solution intervals of the cycle, so a short observation may
+be split into fewer chunks in cycles that solve for slow gains than in cycles
+that solve only for phases. WSClean can also spread the imaging of a sector
 over several nodes if :term:`use_mpi` is set.
 
 .. note::
@@ -493,10 +511,15 @@ while using :term:`global_scratch_dir`, together with its link and recovery
 record (``.<operation>.scratch``) in ``dir_working/pipelines``. Files behind a
 link that does not point to such a workspace are left alone.
 
-The entries of the reset operations in ``logs/commands.jsonl`` and
-``logs/tasks.jsonl`` are moved to ``*.reset-<time>.jsonl`` files, named after
+The entries of the reset operations in ``logs/commands.jsonl``,
+``logs/tasks.jsonl`` and ``logs/data.jsonl`` are moved to ``*.reset-<time>.jsonl`` files, named after
 the UTC time of the reset, and ``logs/rapthor.log`` is renamed in the same way.
-The remaining records describe only the work whose products are kept.
+The entries of the sky-model processing at the start of each cycle
+(``skymodels_X``) are normally moved together with the entries of the reset
+operations of that cycle. They are kept when the reset starts after the first
+operation of the cycle, because the operations of that cycle that are kept were
+made from these sky models. The remaining records describe only the work whose
+products are kept.
 
 A run and a reset, or two runs, cannot share a working directory: each locks
 ``dir_working/.rapthor.lock`` until its process ends, and the one that starts

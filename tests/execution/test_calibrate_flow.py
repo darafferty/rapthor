@@ -12,11 +12,6 @@ import pytest
 import rapthor.execution.calibrate.collection as calibrate_collection
 import rapthor.execution.calibrate.flow as calibrate_module
 import rapthor.execution.calibrate.prediction as calibrate_prediction
-from rapthor.execution.artifacts import (
-    ArtifactWriters,
-    publish_plot_artifacts,
-    publish_plot_file_records,
-)
 from rapthor.execution.calibrate.builders import calibrate_payload_from_inputs
 from rapthor.execution.calibrate.commands import (
     PLOT_SOLUTIONS_MODULE,
@@ -158,10 +153,12 @@ def fake_calibrate_shell_operation_cls():
                 return "OK"
             if tokens[0] == "DP3":
                 for token in tokens:
-                    key = token.partition("=")[0]
+                    key, _, value = token.partition("=")
                     if key.startswith("solve") and key.split(".")[1:] == ["h5parm"]:
-                        output_path = cwd / token.split("=", 1)[1]
+                        output_path = cwd / value
                         output_path.write_text("h5parm")
+                    elif key == "msout" and value:
+                        (cwd / value).mkdir(exist_ok=True)
                 return "OK"
             if tokens[:2] == ["H5parm_collector.py", "-c"]:
                 output_name = next(
@@ -190,8 +187,9 @@ def fake_direct_calibrate_helpers(monkeypatch):
         "combine_h5parms": [],
         "make_region_file": [],
         "patch_names_from_region": [],
-        "frequency_chunks_for_ms": [],
+        "channel_frequencies": [],
         "process_gains": [],
+        "write_padded_skymodel": [],
     }
 
     def fake_adjust_h5parm_source_coordinates(skymodel, h5parm_file, solset_name="sol000"):
@@ -271,25 +269,15 @@ def fake_direct_calibrate_helpers(monkeypatch):
         calls["patch_names_from_region"].append(region_file)
         return ["patch1", "patch2"]
 
-    def fake_frequency_chunks_for_ms(
-        msin,
-        fallback_frequency_bandwidth,
-        *,
-        max_bandwidth_hz,
-    ):
-        calls["frequency_chunks_for_ms"].append(
-            {
-                "msin": msin,
-                "fallback_frequency_bandwidth": list(fallback_frequency_bandwidth),
-                "max_bandwidth_hz": max_bandwidth_hz,
-            }
+    def fake_measurement_set_channel_frequencies(msin):
+        calls["channel_frequencies"].append(msin)
+        return [149625000.0, 149875000.0, 150125000.0, 150375000.0]
+
+    def fake_write_padded_skymodel(skymodel_file, num_terms, output_file):
+        calls["write_padded_skymodel"].append(
+            {"skymodel_file": skymodel_file, "num_terms": num_terms, "output_file": output_file}
         )
-        return [
-            {
-                "frequency_bandwidth": [150000000.0, 1000000.0],
-                "channel_range": (0, 4),
-            }
-        ]
+        Path(output_file).write_text("padded")
 
     monkeypatch.setattr(
         calibrate_collection,
@@ -319,9 +307,10 @@ def fake_direct_calibrate_helpers(monkeypatch):
     )
     monkeypatch.setattr(
         calibrate_prediction,
-        "_frequency_chunks_for_ms",
-        fake_frequency_chunks_for_ms,
+        "_measurement_set_channel_frequencies",
+        fake_measurement_set_channel_frequencies,
     )
+    monkeypatch.setattr(calibrate_prediction, "_write_padded_skymodel", fake_write_padded_skymodel)
     return calls
 
 
@@ -343,10 +332,23 @@ class FailingShellOperation:
 
 class CalibrateObservationStub:
     channels_are_regular = True
+    numsamples = 10
+    timepersample = 1.0
+
+    def data_summary(self):
+        return {
+            "name": "obs.ms",
+            "time_slots": self.numsamples,
+            "duration_seconds": self.numsamples * self.timepersample,
+            "channels": 1,
+            "baselines": 1,
+            "visibilities": self.numsamples,
+        }
 
 
 class CalibrateFieldStub:
     solution_cycle_number = RapthorField.solution_cycle_number
+    fulljones_h5parm_is_supplied = RapthorField.fulljones_h5parm_is_supplied
 
     def __init__(self, tmp_path):
         self.parset = {
@@ -368,6 +370,7 @@ class CalibrateFieldStub:
             },
         }
         self.observations = [CalibrateObservationStub(), CalibrateObservationStub()]
+        self.full_observations = self.observations
         self.ntimechunks = 2
         self.use_array_beam = True
         self.calibration_diagnostics = []
@@ -420,6 +423,7 @@ class CalibrateFieldStub:
         self.use_image_based_predict = False
         self.use_wsclean_predict = False
         self.wsclean_predict_bw = 2.0e6
+        self.wsclean_predict_beam_interval = 120.0
         self.apply_normalizations = False
         self.normalize_h5parm = None
         self.fulljones_h5parm_filename = None
@@ -538,6 +542,7 @@ def _patch_dd_model_metadata(monkeypatch):
             ("12:00:00.0", "+45.00.00.0"),
             (1024, 1024),
             0.001,
+            1,
         ),
     )
 
@@ -976,6 +981,7 @@ def _dd_wsclean_predict_input_parms():
         {
             "dp3_steps": "[solve1,solve2]",
             "use_wsclean_predict": True,
+            "wsclean_predict_beam_interval": 60.0,
             "predict_facet_region_file": "predict_field_facets_ds9.reg",
         }
     )
@@ -1095,7 +1101,6 @@ def _di_fulljones_solve_slots():
             "antennaconstraint": "[]",
             "correctfreqsmearing": False,
             "correcttimesmearing": True,
-            "keepmodel": "True",
         }
     ]
 
@@ -1154,7 +1159,7 @@ def _di_scalar_phase_solve_slots():
             "smoothnessreffrequency": 0,
             "smoothnessrefdistance": None,
             "antennaconstraint": "[]",
-            "modeldatacolumns": "[MODEL_DATA]",
+            "reusemodel": "[solve1.*]",
         },
     ]
 
@@ -1188,14 +1193,13 @@ def _dd_fast_phase_solve_slots():
             "antennaconstraint": "[[CS001HBA0,CS002HBA0]]",
             "correctfreqsmearing": False,
             "correcttimesmearing": True,
-            "keepmodel": "True",
         }
     ]
 
 
 def _dd_fast_medium_solve_slots():
     return [
-        *_dd_fast_phase_solve_slots(),
+        {**_dd_fast_phase_solve_slots()[0], "keepmodel": "True"},
         {
             "slot": 2,
             "h5parm": "medium1_phase_0.h5parm",
@@ -1306,11 +1310,14 @@ def _wsclean_predict_options(**overrides) -> WscleanPredictOptions:
         "region_file": "predict_field_facets_ds9.reg",
         "model_column": "patch1",
         "facet": "patch1",
-        "model_root": "wsclean_predict_chunk_1_band_1",
-        "channel_range": (0, 4),
+        "model_root": "wsclean_predict_model_1",
+        "channels_out": 3,
         "model_storage_manager": "default",
         "num_threads": 4,
+        "beam_interval_s": 120.0,
         "apply_time_frequency_smearing": True,
+        "reuse_reordered": True,
+        "save_reordered": True,
     }
     values.update(overrides)
     return WscleanPredictOptions(**values)
@@ -1441,6 +1448,17 @@ def test_calibrate_command_builders_match_reference_fixtures():
         )
         == commands["calibrate"]["calibration_dd_fast_medium_image_predict_preapply"]
     )
+    wsclean_payload = calibrate_payload_from_inputs(
+        "dd", _dd_wsclean_predict_input_parms(), "/work/calibrate_1"
+    )
+    # The flow names the model columns once WSClean has predicted them.
+    wsclean_payload["modeldatacolumn"] = "[patch1,patch2]"
+    assert (
+        normalize_command(
+            build_calibrate_chunk_command(wsclean_payload, wsclean_payload["chunks"][0])
+        )
+        == commands["calibrate"]["calibration_dd_fast_medium_wsclean_predict"]
+    )
     assert (
         normalize_command(build_idgcal_solve_phase_command(_idgcal_screen_solve_options()))
         == commands["calibrate"]["idgcal_solve_phase"]
@@ -1455,10 +1473,21 @@ def test_calibrate_command_builders_match_reference_fixtures():
     )
 
 
-def test_calibration_solve_command_only_sets_array_factor_for_array_beam():
-    command = build_calibration_solve_command(_calibration_solve_options(use_array_beam=False))
+@pytest.mark.parametrize(
+    ("use_array_beam", "beam_mode"),
+    [pytest.param(True, "array_factor", id="array-beam"), pytest.param(False, "full", id="full")],
+)
+def test_calibration_solve_command_applies_the_same_beam_to_image_and_component_models(
+    use_array_beam, beam_mode
+):
+    command = build_calibration_solve_command(
+        _calibration_solve_options(use_array_beam=use_array_beam)
+    )
 
-    assert "solve1.beammode=array_factor" not in command
+    assert [token for token in command if "beammode=" in token] == [
+        f"applybeam.beammode={beam_mode}",
+        f"solve1.beammode={beam_mode}",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1503,21 +1532,32 @@ def test_calibrate_command_builders_create_reference_tokens():
         "-predict",
         "-facet-regions",
         "predict_field_facets_ds9.reg",
+        "-apply-facet-beam",
+        "-facet-beam-update",
+        "120.0",
+        "-no-min-grid-resolution",
         "-apply-time-frequency-smearing",
         "-model-column",
         "patch1",
         "-select-facets",
         "patch1",
         "-name",
-        "wsclean_predict_chunk_1_band_1",
-        "-channel-range",
-        "0",
-        "4",
+        "wsclean_predict_model_1",
+        "-channels-out",
+        "3",
         "-model-storage-manager",
         "default",
-        "-no-reorder",
+        "-parallel-reordering",
+        "4",
+        "-reuse-reordered",
+        "-save-reordered",
         "dd_obs_0_wsclean_predict.ms",
     ]
+    command = build_wsclean_predict_command(
+        _wsclean_predict_options(reuse_reordered=False, save_reordered=False)
+    )
+    assert "-reuse-reordered" not in command
+    assert "-save-reordered" not in command
     assert build_idgcal_solve_phase_command(
         _idgcal_screen_solve_options(model_images=["calibration_model-term-0.fits"])
     )[:6] == [
@@ -1600,7 +1640,7 @@ def test_calibrate_payload_from_inputs_builds_di_fulljones_payload(tmp_path):
                     "smoothnessreffrequency": None,
                     "smoothnessrefdistance": None,
                     "antennaconstraint": None,
-                    "keepmodel": "True",
+                    "keepmodel": None,
                     "reusemodel": None,
                     "initialsolutions_h5parm": None,
                 }
@@ -1630,7 +1670,7 @@ def test_calibrate_payload_from_inputs_builds_di_fulljones_payload(tmp_path):
                     "smoothnessreffrequency": None,
                     "smoothnessrefdistance": None,
                     "antennaconstraint": None,
-                    "keepmodel": "True",
+                    "keepmodel": None,
                     "reusemodel": None,
                     "initialsolutions_h5parm": None,
                 }
@@ -1739,7 +1779,7 @@ def test_calibrate_payload_from_inputs_builds_di_slow_payload(tmp_path):
         "smoothnessreffrequency": 0,
         "smoothnessrefdistance": None,
         "antennaconstraint": "[]",
-        "keepmodel": "True",
+        "keepmodel": None,
         "reusemodel": None,
         "initialsolutions_h5parm": None,
     }
@@ -1776,8 +1816,7 @@ def test_calibrate_payload_from_inputs_builds_di_phase_slow_payload(tmp_path):
         "smoothnessrefdistance": None,
         "antennaconstraint": "[]",
         "keepmodel": None,
-        "reusemodel": None,
-        "modeldatacolumns": "[MODEL_DATA]",
+        "reusemodel": "[solve1.*]",
         "initialsolutions_h5parm": None,
     }
 
@@ -1851,7 +1890,7 @@ def test_calibrate_payload_from_inputs_builds_dd_fast_phase_payload(tmp_path):
                 "smoothnessreffrequency": 150000000.0,
                 "smoothnessrefdistance": 2500.0,
                 "antennaconstraint": "[[CS001HBA0,CS002HBA0]]",
-                "keepmodel": "True",
+                "keepmodel": None,
                 "reusemodel": None,
                 "initialsolutions_h5parm": None,
             }
@@ -1887,7 +1926,7 @@ def test_calibrate_payload_from_inputs_builds_dd_slow_payload(tmp_path):
         "smoothnessreffrequency": 0,
         "smoothnessrefdistance": None,
         "antennaconstraint": "[[CS001HBA0,CS002HBA0]]",
-        "keepmodel": "True",
+        "keepmodel": None,
         "reusemodel": None,
         "initialsolutions_h5parm": None,
     }
@@ -2094,6 +2133,31 @@ def test_calibrate_payload_from_inputs_builds_dd_preapply_payload(tmp_path):
     assert payload["normalize_h5parm"] == "/solutions/normalize_solutions.h5"
 
 
+def _di_slow_preapply_input_parms():
+    """DI slow-gain solve on data corrected by a supplied full-Jones file."""
+    input_parms = _di_slow_input_parms()
+    input_parms.update(
+        {
+            "dp3_steps": "[applycal,solve1,null]",
+            "applycal_steps": "[fulljones]",
+            "fulljones_h5parm": file_record("/solutions/fulljones_solutions.h5"),
+        }
+    )
+    return _add_explicit_solve_metadata(input_parms)
+
+
+def test_calibrate_commands_preapply_fulljones_before_di_solve(tmp_path):
+    payload = calibrate_payload_from_inputs("di", _di_slow_preapply_input_parms(), tmp_path)
+
+    command = build_calibrate_chunk_command(payload, payload["chunks"][0])
+
+    assert payload["calibration_kind"] == "di_slow"
+    assert "steps=[applycal,solve1,null]" in command
+    assert "applycal.steps=[fulljones]" in command
+    assert "applycal.fulljones.parmdb=/solutions/fulljones_solutions.h5" in command
+    assert "null.type=null" in command
+
+
 def _dd_with_slow_preapply_input_parms():
     """Default fast/medium/slow/medium chain with DI pre-application and normalization."""
     input_parms = _dd_with_slow_input_parms()
@@ -2101,7 +2165,6 @@ def _dd_with_slow_preapply_input_parms():
         {
             "dp3_steps": "[applycal,solve1,solve2,solve3,solve4]",
             "applycal_steps": "[fastphase,normalization]",
-            "calibration_applycal_steps": "[normalization]",
             "applycal_h5parm": file_record("/solutions/di_solutions.h5"),
             "normalize_h5parm": file_record("/solutions/normalize_solutions.h5"),
         }
@@ -2124,28 +2187,7 @@ def test_calibrate_payload_from_inputs_forwards_solve_model_applycal_steps(tmp_p
     payload = calibrate_payload_from_inputs("dd", _dd_with_slow_preapply_input_parms(), tmp_path)
 
     assert payload["applycal_steps"] == "[fastphase,normalization]"
-    assert payload["calibration_applycal_steps"] == "[normalization]"
     assert payload["normalize_h5parm"] == "/solutions/normalize_solutions.h5"
-
-
-def test_calibrate_commands_normalize_model_in_the_predicting_solve_only(tmp_path):
-    payload = calibrate_payload_from_inputs("dd", _dd_with_slow_preapply_input_parms(), tmp_path)
-
-    command = build_calibrate_chunk_command(payload, payload["chunks"][0])
-
-    # The data is corrected by the stand-alone applycal step.
-    assert "steps=[applycal,solve1,solve2,solve3,solve4]" in command
-    assert "applycal.steps=[fastphase,normalization]" in command
-    assert "applycal.normalization.parmdb=/solutions/normalize_solutions.h5" in command
-    # The model is normalized where DP3 predicts it: solve1. DP3 does not apply
-    # DDECal applycal steps to a reused model, so the later solves inherit the
-    # kept model and get no applycal settings of their own.
-    assert "solve1.keepmodel=True" in command
-    assert "solve3.reusemodel=[solve1.*]" in command
-    assert sorted(_solve_applycal_tokens(command)) == [
-        "solve1.applycal.normalization.parmdb=/solutions/normalize_solutions.h5",
-        "solve1.applycal.steps=[normalization]",
-    ]
 
 
 def test_calibrate_commands_omit_solve_model_applycal_without_normalization(tmp_path):
@@ -2159,7 +2201,6 @@ def test_calibrate_commands_omit_solve_model_applycal_without_normalization(tmp_
 
 def test_calibrate_commands_omit_solve_model_applycal_for_external_prediction(tmp_path):
     input_parms = _dd_image_predict_preapply_input_parms()
-    input_parms["calibration_applycal_steps"] = "[normalization]"
     payload = calibrate_payload_from_inputs(
         "dd", _add_explicit_solve_metadata(input_parms), tmp_path
     )
@@ -2193,26 +2234,6 @@ def test_calibrate_payload_from_inputs_builds_dd_wsclean_predict_preapply_payloa
     assert "applycal.steps=[fastphase]" in command
     assert "applycal.parmdb=/solutions/di_solutions.h5" in command
     assert _solve_applycal_tokens(command) == []
-
-
-@pytest.mark.parametrize(
-    "overrides, message",
-    [
-        ({"calibration_applycal_steps": "[fastphase]"}, "Unsupported DDECal model applycal step"),
-        (
-            {"calibration_applycal_steps": "[normalization]", "normalize_h5parm": None},
-            "requires normalize_h5parm",
-        ),
-    ],
-)
-def test_calibrate_payload_from_inputs_rejects_invalid_solve_model_applycal(
-    tmp_path, overrides, message
-):
-    input_parms = _dd_fast_medium_input_parms()
-    input_parms.update(overrides)
-
-    with pytest.raises(ValueError, match=message):
-        calibrate_payload_from_inputs("dd", _add_explicit_solve_metadata(input_parms), tmp_path)
 
 
 def test_calibrate_payload_from_inputs_builds_dd_image_predict_payload(tmp_path):
@@ -2254,6 +2275,7 @@ def test_calibrate_payload_from_inputs_builds_dd_wsclean_predict_payload(tmp_pat
     assert payload["wsclean_predict"] is True
     assert payload["modeldatacolumn"] is None
     assert payload["image_predict"]["max_predict_bandwidth_hz"] == 2000000.0
+    assert payload["image_predict"]["predict_beam_interval_s"] == 60.0
     assert payload["image_predict"]["facet_region_file"] == "predict_field_facets_ds9.reg"
     assert payload["image_predict"]["facet_region_path"] == str(
         tmp_path / "predict_field_facets_ds9.reg"
@@ -2261,6 +2283,56 @@ def test_calibrate_payload_from_inputs_builds_dd_wsclean_predict_payload(tmp_pat
     assert payload["chunks"][0]["solve_slots"][0]["reusemodel"] is None
     assert payload["chunks"][0]["solve_slots"][1]["reusemodel"] is None
     assert "modeldatacolumns" not in payload["chunks"][0]["solve_slots"][1]
+
+
+@pytest.mark.parametrize(
+    "input_factory, dp3_steps",
+    [
+        pytest.param(
+            _dd_image_predict_input_parms,
+            "[predict,applybeam,bdaavg,solve1,solve2,null]",
+            id="image_based_predict",
+        ),
+        pytest.param(
+            _dd_wsclean_predict_input_parms, "[bdaavg,solve1,solve2,null]", id="wsclean_predict"
+        ),
+    ],
+)
+def test_calibrate_payload_from_inputs_accepts_bda_with_one_interval_per_direction(
+    tmp_path, input_factory, dp3_steps
+):
+    input_parms = input_factory()
+    input_parms.update({"dp3_steps": dp3_steps, "solve1_solutions_per_direction": [[1, 1], [1, 1]]})
+
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    assert payload["dp3_steps"] == dp3_steps
+
+
+def test_calibrate_commands_chain_wsclean_model_through_the_default_dd_solves(tmp_path):
+    input_parms = _dd_with_slow_input_parms()
+    wsclean_parms = _dd_wsclean_predict_input_parms()
+    input_parms.update({key: wsclean_parms[key] for key in wsclean_parms.keys() - input_parms})
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+    # The flow names the model columns once WSClean has predicted them.
+    payload["modeldatacolumn"] = "[patch1,patch2]"
+
+    command = build_calibrate_chunk_command(payload, payload["chunks"][0])
+
+    # msin reads the model columns once. Each solve reuses the model kept, and
+    # so corrected, by the solve before it, instead of reading the columns again.
+    assert payload["calibration_kind"] == "dd_phase_slow"
+    assert "steps=[solve1,solve2,solve3,solve4]" in command
+    assert "msin.extradatacolumns=[patch1,patch2]" in command
+    assert [token for token in command if ".reusemodel=" in token] == [
+        f"solve{slot}.reusemodel=[patch1,patch2]" for slot in range(1, 5)
+    ]
+    assert [token for token in command if ".keepmodel=" in token] == [
+        "solve1.keepmodel=True",
+        "solve2.keepmodel=True",
+        "solve3.keepmodel=True",
+    ]
+    assert not any("modeldatacolumns=" in token for token in command)
 
 
 def test_calibrate_payload_from_inputs_uses_configured_wsclean_predict_bandwidth(tmp_path):
@@ -2272,12 +2344,35 @@ def test_calibrate_payload_from_inputs_uses_configured_wsclean_predict_bandwidth
     assert payload["image_predict"]["max_predict_bandwidth_hz"] == 500000.0
 
 
-def test_calibrate_payload_from_inputs_rejects_invalid_wsclean_predict_bandwidth(tmp_path):
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("wsclean_predict_bw", 0.0),
+        ("wsclean_predict_beam_interval", 0.0),
+        ("wsclean_predict_beam_interval", -1.0),
+        ("wsclean_predict_beam_interval", float("nan")),
+        ("wsclean_predict_beam_interval", float("inf")),
+    ],
+)
+def test_calibrate_payload_from_inputs_rejects_invalid_wsclean_predict_option(
+    tmp_path, option, value
+):
     input_parms = _dd_wsclean_predict_input_parms()
-    input_parms["wsclean_predict_bw"] = 0.0
+    input_parms[option] = value
 
-    with pytest.raises(ValueError, match="wsclean_predict_bw"):
+    with pytest.raises(ValueError, match=option):
         calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+
+def test_calibrate_payload_from_inputs_ignores_wsclean_beam_interval_for_dp3_prediction(
+    tmp_path,
+):
+    input_parms = _dd_image_predict_input_parms()
+    input_parms["wsclean_predict_beam_interval"] = -1.0
+
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+
+    assert "predict_beam_interval_s" not in payload["image_predict"]
 
 
 def test_calibrate_payload_from_inputs_builds_dd_with_slow_payload(tmp_path):
@@ -2315,7 +2410,7 @@ def test_calibrate_payload_from_inputs_builds_dd_with_slow_payload(tmp_path):
         "smoothnessreffrequency": 0,
         "smoothnessrefdistance": None,
         "antennaconstraint": "[]",
-        "keepmodel": "true",
+        "keepmodel": "True",
         "reusemodel": "[solve1.*]",
         "datause": "full",
         "initialsolutions_h5parm": None,
@@ -2379,7 +2474,22 @@ def test_calibrate_payload_from_inputs_builds_dd_screen_slow_payload(tmp_path):
             "dd",
             _dd_image_predict_input_parms,
             {"dp3_steps": "[predict,solve1,solve2]"},
-            "DD image-based prediction requires predict and applybeam steps",
+            "DD DP3 image-based prediction requires predict and applybeam steps",
+        ),
+        (
+            "dd",
+            _dd_wsclean_predict_input_parms,
+            {"dp3_steps": "[avg,solve1,solve2,null]"},
+            "DD WSClean prediction does not support the avg step",
+        ),
+        (
+            "dd",
+            _dd_wsclean_predict_input_parms,
+            {
+                "dp3_steps": "[bdaavg,solve1,solve2,null]",
+                "solve1_solutions_per_direction": [[1, 2], [1, 2]],
+            },
+            "DD image-based prediction with BDA does not support direction-dependent",
         ),
         (
             "dd",
@@ -2419,6 +2529,22 @@ def test_calibrate_payload_from_inputs_builds_dd_screen_slow_payload(tmp_path):
                 "applycal_steps": "[fulljones]",
             },
             "DD pre-application requires fulljones_h5parm",
+        ),
+        (
+            "di",
+            _di_slow_input_parms,
+            {
+                "dp3_steps": "[applycal,solve1,null]",
+                "applycal_steps": "[fastphase]",
+                "applycal_h5parm": file_record("/solutions/di_solutions.h5"),
+            },
+            "Unsupported DI pre-apply step",
+        ),
+        (
+            "di",
+            _di_slow_input_parms,
+            {"dp3_steps": "[applycal,solve1,null]", "applycal_steps": "[fulljones]"},
+            "DI pre-application requires fulljones_h5parm",
         ),
         (
             "di",
@@ -2558,46 +2684,6 @@ def test_concurrent_plot_tasks_return_only_their_own_plots(
             },
         },
     ]
-
-
-def test_plot_task_and_operation_publish_each_plot_under_one_artifact_key(
-    tmp_path, monkeypatch, fake_calibrate_shell_operation_cls
-):
-    # A plot is published by its plot task and again from plots/calibrate_1/
-    # after the operation is finalized. Both must update the same artifact.
-    keys = []
-
-    def write(**kwargs):
-        keys.append(kwargs["key"])
-
-    publish_options = {
-        "artifact_writers": ArtifactWriters(image=write, link=write, markdown=write),
-        "in_run_context": lambda: True,
-    }
-    monkeypatch.setattr(
-        calibrate_collection,
-        "publish_plot_file_records",
-        partial(publish_plot_file_records, **publish_options),
-    )
-    pipeline_dir = tmp_path / "pipelines" / "calibrate_1"
-    pipeline_dir.mkdir(parents=True)
-    h5parm = pipeline_dir / "solutions.h5parm"
-    h5parm.write_text("h5parm")
-
-    plots = calibrate_collection.run_plot_solutions(
-        file_record(h5parm),
-        "phase",
-        str(pipeline_dir / "plots" / "solve1_phase"),
-        str(pipeline_dir),
-        ExecutionConfig(task_runner="sync"),
-        shell_operation_cls=fake_calibrate_shell_operation_cls,
-    )
-    Calibrate._copy_plots([plot["path"] for plot in plots], tmp_path / "plots" / "calibrate_1")
-    records = publish_plot_artifacts(tmp_path / "plots", publish_index=False, **publish_options)
-
-    assert [record["relative_path"] for record in records] == ["calibrate_1/phase_solutions.png"]
-    assert len(keys) == 2
-    assert keys[0] == keys[1]
 
 
 def test_run_calibrate_flow_supports_di_fulljones(
@@ -2807,10 +2893,18 @@ def test_run_calibrate_flow_supports_di_phase_slow(
     assert _command_names(commands) == _calibration_command_names_after_collect_split(1, 1, 2)
     assert "steps=[solve1,solve2,solve3]" in commands[0]
     assert "solve3.h5parm=slow_gains_di_0.h5parm" in commands[0]
-    assert "solve2.modeldatacolumns=[MODEL_DATA]" in commands[0]
-    assert "solve3.modeldatacolumns=[MODEL_DATA]" in commands[0]
-    assert "solve2.reusemodel=[solve1.*]" not in commands[0]
-    assert "solve3.reusemodel=[solve1.*]" not in commands[0]
+    # MODEL_DATA is read once; each later solve starts from the model kept,
+    # and so corrected, by the solve before it.
+    assert "solve1.modeldatacolumns=[MODEL_DATA]" in commands[0]
+    assert [
+        token for token in commands[0] if ".keepmodel=" in token or ".reusemodel=" in token
+    ] == [
+        "solve1.keepmodel=True",
+        "solve2.keepmodel=True",
+        "solve2.reusemodel=[solve1.*]",
+        "solve3.reusemodel=[solve1.*]",
+    ]
+    assert not any(token.startswith("solve2.modeldatacolumns") for token in commands[0])
     assert "--first-dir" in commands[5]
     assert "--first-dir" in commands[6]
     assert "--first-dir" in commands[7]
@@ -3078,7 +3172,7 @@ def test_run_calibrate_flow_supports_dd_preapply(
 
 
 def test_run_calibrate_flow_supports_dd_image_predict(
-    prefect_server, tmp_path, fake_calibrate_shell_operation_cls
+    prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_direct_calibrate_helpers
 ):
     payload = calibrate_payload_from_inputs("dd", _dd_image_predict_input_parms(), tmp_path)
 
@@ -3096,6 +3190,16 @@ def test_run_calibrate_flow_supports_dd_image_predict(
     assert not (tmp_path / "calibration_model-term-0.fits").exists()
     assert not (tmp_path / "calibration_model-term-1.fits").exists()
     assert not (tmp_path / "field_facets_ds9.reg").exists()
+    # The model is drawn from a copy of the sky model with two spectral terms per source
+    padded_skymodel = tmp_path / "calibration_model-skymodel.txt"
+    assert fake_direct_calibrate_helpers["write_padded_skymodel"] == [
+        {
+            "skymodel_file": "/data/calibration.skymodel",
+            "num_terms": 2,
+            "output_file": str(padded_skymodel),
+        }
+    ]
+    assert not padded_skymodel.exists()
 
     commands = [
         shlex.split(instance.kwargs["commands"][-1])
@@ -3108,7 +3212,7 @@ def test_run_calibrate_flow_supports_dd_image_predict(
         "-j",
         "4",
         "-draw-model",
-        "/data/calibration.skymodel",
+        str(padded_skymodel),
         "-draw-spectral-terms",
         "2",
         "-name",
@@ -3124,6 +3228,8 @@ def test_run_calibrate_flow_supports_dd_image_predict(
         "1024",
         "-scale",
         "0.001",
+        "-sinc-window-size",
+        "127",
     ]
     assert "steps=[predict,applybeam,solve1,solve2]" in commands[1]
     assert f"predict.regions={tmp_path / 'field_facets_ds9.reg'}" in commands[1]
@@ -3146,6 +3252,7 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
     keep_temporary_files,
 ):
     input_parms = _use_local_timechunk_dirs(_dd_wsclean_predict_input_parms(), tmp_path)
+    input_parms["data_colname"] = "CORRECTED_DATA"
     payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
 
     outputs = run_flow_for_test(
@@ -3162,29 +3269,39 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
     )
     assert Path(outputs["combined_solutions"]["path"]).is_file()
     assert (tmp_path / "predict_field_facets_ds9.reg").exists() is keep_temporary_files
+    # Both chunks have the same channels, so they share one model, drawn once
+    root = "wsclean_predict_model_1"
+    assert (tmp_path / f"{root}-term-0.fits").exists() is keep_temporary_files
+    model_link = tmp_path / f"{root}-model-fpb.fits"
+    assert (model_link.exists() or model_link.is_symlink()) is keep_temporary_files
     for index in range(2):
-        root = f"wsclean_predict_chunk_{index + 1}_band_1"
-        assert (tmp_path / f"{root}-term-0.fits").exists() is keep_temporary_files
-        model_link = tmp_path / f"{root}-model.fits"
-        assert (model_link.exists() or model_link.is_symlink()) is keep_temporary_files
-        assert (
-            tmp_path / f"input_chunk_{index}_wsclean_predict_{index + 1}.ms"
-        ).exists() is keep_temporary_files
+        assert (tmp_path / f"wsclean_predict_chunk_{index + 1}.ms").exists() is keep_temporary_files
         assert (tmp_path / f"input_chunk_{index}.ms").is_dir()
     assert fake_direct_calibrate_helpers["patch_names_from_region"] == [
         str(tmp_path / "predict_field_facets_ds9.reg")
     ]
-    assert [
-        call["max_bandwidth_hz"]
-        for call in fake_direct_calibrate_helpers["frequency_chunks_for_ms"]
-    ] == [2000000.0, 2000000.0]
+    assert fake_direct_calibrate_helpers["channel_frequencies"] == [
+        str(tmp_path / f"input_chunk_{index}.ms") for index in range(2)
+    ]
 
     commands = _command_tokens(fake_calibrate_shell_operation_cls)
     assert _command_names(commands) == _calibration_command_names_after_collect_split(
         1,
         1,
-        prefix=["wsclean", "wsclean", "wsclean", "wsclean", "wsclean", "wsclean"],
+        prefix=["DP3", "DP3", "wsclean", "wsclean", "wsclean", "wsclean", "wsclean"],
     )
+    for index, (starttime, ntimes) in enumerate([("50000.0", 10), ("50010.0", 12)]):
+        assert commands[index] == [
+            "DP3",
+            f"msin={tmp_path / f'input_chunk_{index}.ms'}",
+            "msin.datacolumn=CORRECTED_DATA",
+            f"msin.starttime={starttime}",
+            f"msin.ntimes={ntimes}",
+            "steps=[]",
+            f"msout={tmp_path / f'wsclean_predict_chunk_{index + 1}.ms'}",
+            "msout.overwrite=True",
+        ]
+    commands = commands[2:]
     assert "-draw-model" in commands[0]
     assert commands[1][1:] == [
         "-j",
@@ -3192,32 +3309,75 @@ def test_run_calibrate_flow_supports_dd_wsclean_predict(
         "-predict",
         "-facet-regions",
         str(tmp_path / "predict_field_facets_ds9.reg"),
+        "-apply-facet-beam",
+        "-facet-beam-update",
+        "60.0",
+        "-no-min-grid-resolution",
         "-apply-time-frequency-smearing",
+        "-temp-dir",
+        str(tmp_path / "wsclean_predict_chunk_1_tmp"),
         "-model-column",
         "patch1",
         "-select-facets",
         "patch1",
         "-name",
-        str(tmp_path / "wsclean_predict_chunk_1_band_1"),
-        "-channel-range",
-        "0",
-        "4",
+        str(tmp_path / "wsclean_predict_model_1"),
+        "-channels-out",
+        "1",
         "-model-storage-manager",
         "default",
-        "-no-reorder",
-        str(tmp_path / "input_chunk_0_wsclean_predict_1.ms"),
+        "-parallel-reordering",
+        "4",
+        "-save-reordered",
+        str(tmp_path / "wsclean_predict_chunk_1.ms"),
     ]
+    # The second facet reuses the data reordered for the first
+    assert commands[2][-4:] == [
+        "-parallel-reordering",
+        "4",
+        "-reuse-reordered",
+        str(tmp_path / "wsclean_predict_chunk_1.ms"),
+    ]
+    assert (tmp_path / "wsclean_predict_chunk_1_tmp").exists() is keep_temporary_files
 
-    solve_command = commands[6]
-    assert f"msin={tmp_path / 'input_chunk_0_wsclean_predict_1.ms'}" in solve_command
+    solve_command = commands[5]
+    assert f"msin={tmp_path / 'wsclean_predict_chunk_1.ms'}" in solve_command
+    assert "msin.datacolumn=DATA" in solve_command
+    assert not any(token.startswith("msin.starttime=") for token in solve_command)
+    assert "msin.ntimes=0" in solve_command
     assert "steps=[solve1,solve2]" in solve_command
-    assert "solve1.modeldatacolumns=[patch1,patch2]" in solve_command
-    assert "solve2.modeldatacolumns=[patch1,patch2]" in solve_command
+    assert "msin.extradatacolumns=[patch1,patch2]" in solve_command
+    assert "solve1.reusemodel=[patch1,patch2]" in solve_command
+    assert "solve2.reusemodel=[patch1,patch2]" in solve_command
+    assert not any("modeldatacolumns=" in token for token in solve_command)
     assert f"predict.regions={tmp_path / 'predict_field_facets_ds9.reg'}" in solve_command
     assert not any(token.startswith("predict.images=") for token in solve_command)
     assert not any(token.startswith("solve1.sourcedb=") for token in solve_command)
     assert not any(token.startswith("solve1.directions=") for token in solve_command)
-    assert "solve2.reusemodel=[solve1.*]" not in solve_command
+
+
+def test_calibrate_cleanup_removes_wsclean_chunk_copies_of_an_earlier_run(tmp_path):
+    """A failed run with more chunks leaves chunk copies that a rerun does not make; they
+    are removed with the rerun's copies, but an input MS is kept whatever its name."""
+    input_ms = tmp_path / "wsclean_predict_chunk_3.ms"
+    copies = [tmp_path / f"wsclean_predict_chunk_{index}.ms" for index in (1, 2, 4)]
+    for path in [input_ms, *copies]:
+        path.mkdir()
+    original_payload = {
+        "pipeline_working_dir": str(tmp_path),
+        "wsclean_predict": True,
+        "chunks": [{"msin": str(input_ms)}],
+        "image_predict": {
+            "facet_region_path": str(tmp_path / "facets.reg"),
+            "model_image_root": "calibration_model",
+        },
+    }
+    payload = {**original_payload, "chunks": [{"msin": str(copies[0])}]}
+
+    calibrate_module._cleanup_calibrate_intermediates(original_payload, payload, {})
+
+    assert input_ms.is_dir()
+    assert not any(path.exists() for path in copies)
 
 
 @pytest.mark.parametrize("keep_temporary_files", [False, True])
@@ -3337,11 +3497,56 @@ def test_run_calibrate_flow_retains_intermediates_on_late_failure(
         if payload["image_based_predict"]:
             assert all(Path(path).is_file() for path in payload["image_predict"]["model_images"])
         else:
+            assert (tmp_path / "wsclean_predict_model_1-term-0.fits").is_file()
+            assert (tmp_path / "wsclean_predict_model_1-model-fpb.fits").is_file()
             for index in range(2):
-                root = f"wsclean_predict_chunk_{index + 1}_band_1"
-                assert (tmp_path / f"{root}-term-0.fits").is_file()
-                assert (tmp_path / f"{root}-model.fits").is_file()
-                assert (tmp_path / f"input_chunk_{index}_wsclean_predict_{index + 1}.ms").is_dir()
+                assert (tmp_path / f"wsclean_predict_chunk_{index + 1}.ms").is_dir()
+
+
+def test_run_calibrate_flow_reruns_wsclean_prediction_over_retained_intermediates(
+    prefect_server, tmp_path, monkeypatch, fake_calibrate_shell_operation_cls
+):
+    """A rerun after a failed run overwrites the chunk copies and model images that the
+    failed run kept, and removes them once it succeeds."""
+    input_parms = _use_local_timechunk_dirs(_dd_wsclean_predict_input_parms(), tmp_path)
+    payload = calibrate_payload_from_inputs("dd", input_parms, tmp_path)
+    finalize = calibrate_module.finalize_processed_solution_products
+
+    def fail_after_final_outputs(*args, **kwargs):
+        finalize(*args, **kwargs)
+        raise RuntimeError("calibration finalization failed")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(
+            calibrate_module, "finalize_processed_solution_products", fail_after_final_outputs
+        )
+        with pytest.raises(RuntimeError, match="calibration finalization failed"):
+            run_flow_for_test(
+                calibrate_flow,
+                payload,
+                execution_config=ExecutionConfig(task_runner="sync"),
+                shell_operation_cls=fake_calibrate_shell_operation_cls,
+            )
+    retained = [tmp_path / f"wsclean_predict_chunk_{index + 1}.ms" for index in range(2)]
+    retained.append(tmp_path / "wsclean_predict_model_1-term-0.fits")
+    assert all(path.exists() for path in retained)
+
+    run_flow_for_test(
+        calibrate_flow,
+        payload,
+        execution_config=ExecutionConfig(task_runner="sync"),
+        shell_operation_cls=fake_calibrate_shell_operation_cls,
+    )
+
+    copy_commands = [
+        command
+        for command in _command_tokens(fake_calibrate_shell_operation_cls)
+        if command[0] == "DP3" and "steps=[]" in command
+    ]
+    assert len(copy_commands) == 4
+    assert all("msout.overwrite=True" in command for command in copy_commands)
+    assert not any(path.exists() for path in retained)
+    assert all((tmp_path / f"input_chunk_{index}.ms").is_dir() for index in range(2))
 
 
 def test_run_calibrate_flow_fails_when_image_predict_model_is_missing(
@@ -3411,7 +3616,9 @@ def test_run_calibrate_flow_supports_dd_image_predict_preapply(
     assert outputs["combined_solutions"] == file_record(
         tmp_path / "combined_fast_medium1_phases.h5parm"
     )
-    assert normalization.read_text() == "adjusted"
+    # The applycal step divides the data by the normalization, which DP3 can do
+    # only with its single direction, so it is not given one per patch
+    assert normalization.read_text() == "normalization input"
     commands = [
         shlex.split(instance.kwargs["commands"][-1])
         for instance in fake_calibrate_shell_operation_cls.instances
@@ -3428,9 +3635,11 @@ def test_run_calibrate_flow_supports_dd_image_predict_preapply(
     assert "solve2.reusemodel=[predict.*]" in commands[1]
 
 
-def test_run_calibrate_flow_skips_dd_source_adjustment_for_single_direction(
+def test_run_calibrate_flow_adjusts_dd_sources_for_single_direction(
     prefect_server, tmp_path, fake_calibrate_shell_operation_cls, fake_direct_calibrate_helpers
 ):
+    """DDECal gives a model read from a data column, as on the WSClean path, a placeholder
+    position also when there is one patch."""
     input_parms = _dd_fast_medium_input_parms()
     input_parms["calibrator_patch_names"] = ["patch1"]
     input_parms["calibrator_fluxes"] = [10.0]
@@ -3447,7 +3656,52 @@ def test_run_calibrate_flow_skips_dd_source_adjustment_for_single_direction(
     assert outputs["combined_solutions"] == file_record(
         tmp_path / "combined_fast_medium1_phases.h5parm"
     )
-    assert fake_direct_calibrate_helpers["adjust_h5parm_sources"] == []
+    assert sorted(
+        call["h5parm_file"] for call in fake_direct_calibrate_helpers["adjust_h5parm_sources"]
+    ) == [str(tmp_path / "fast_phases.h5parm"), str(tmp_path / "medium1_phases.h5parm")]
+
+
+def test_run_calibrate_flow_sets_patch_positions_before_processing_dd_solutions(
+    prefect_server,
+    tmp_path,
+    monkeypatch,
+    fake_calibrate_shell_operation_cls,
+    fake_direct_calibrate_helpers,
+):
+    # The fake adjustment writes "adjusted" into the h5parm, so the gain
+    # processing records what it was given
+    processed_contents = []
+
+    def record_process_gain_solutions(h5parmfile, **kwargs):
+        processed_contents.append(Path(h5parmfile).read_text())
+
+    monkeypatch.setattr(
+        calibrate_collection, "process_gain_solutions", record_process_gain_solutions
+    )
+    payload = calibrate_payload_from_inputs("dd", _dd_with_slow_input_parms(), tmp_path)
+
+    outputs = run_flow_for_test(
+        calibrate_flow,
+        payload,
+        execution_config=ExecutionConfig(task_runner="sync"),
+        shell_operation_cls=fake_calibrate_shell_operation_cls,
+    )
+
+    # Every per-solve h5parm is given the patch positions of the calibration sky
+    # model, and the combined h5parms inherit them, so none is adjusted again
+    adjusted = fake_direct_calibrate_helpers["adjust_h5parm_sources"]
+    assert sorted(call["h5parm_file"] for call in adjusted) == sorted(
+        str(tmp_path / filename)
+        for filename in (
+            "fast_phases.h5parm",
+            "medium1_phases.h5parm",
+            "slow_gains.h5parm",
+            "medium2_phases.h5parm",
+        )
+    )
+    assert {call["skymodel"] for call in adjusted} == {payload["sourcedb"]}
+    assert outputs["combined_solutions"] == file_record(tmp_path / "combined_solutions.h5")
+    assert processed_contents == ["adjusted"]
 
 
 @pytest.mark.parametrize("keep_temporary_files", [False, True])
@@ -3494,7 +3748,8 @@ def test_run_calibrate_flow_supports_dd_with_slow(
     assert _command_names(commands) == _calibration_command_names_after_collect_split(1, 1, 2, 1)
     assert "steps=[solve1,solve2,solve3,solve4]" in commands[0]
     assert "solve3.initialsolutions.soltab=[phase000,amplitude000]" in commands[0]
-    assert "solve3.keepmodel=true" in commands[0]
+    assert "solve3.keepmodel=True" in commands[0]
+    assert not any(token.startswith("solve4.keepmodel") for token in commands[0])
 
 
 @pytest.mark.parametrize("solution_combine_mode", ["p1p2a2_scalar", "p1p2a2_diagonal"])
@@ -3788,13 +4043,21 @@ def test_calibrate_dd_fast_medium_operation_run_uses_prefect_flow(
     assert field.dd_h5parm_filename == str(solutions_dir / "field-solutions.h5")
     assert field.fast_phases_h5parm_filename == str(solutions_dir / "field-solutions-fast-phase.h5")
     assert (solutions_dir / "field-solutions.h5").read_text() == "combined"
-    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "collected"
-    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "collected"
+    # The solutions of the single patch are given its position
+    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "adjusted"
+    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "adjusted"
     assert (plots_dir / "phase_solutions.png").is_file()
     assert (plots_dir / "medium1_phase_solutions.png").is_file()
     assert field.calibration_diagnostics == [{"cycle_number": 1, "solution_flagged_fraction": 0.0}]
     assert field.scan_h5parms_calls == 1
     assert len(fake_calibrate_shell_operation_cls.instances) == 6
+    data_log = Path(field.parset["dir_working"]) / "logs" / "data.jsonl"
+    (data_record,) = [json.loads(line) for line in data_log.read_text().splitlines()]
+    assert (data_record["operation"], data_record["num_chunks"]) == ("calibrate_1", 2)
+
+    # A resumed run skips the operation, so it is recorded once
+    Calibrate("dd", field, index=1).run()
+    assert len(data_log.read_text().splitlines()) == 1
 
 
 def test_calibrate_dd_operation_run_passes_only_current_cycle_initial_solutions_to_dp3(
@@ -3949,7 +4212,7 @@ def test_calibrate_dd_preapply_operation_run_uses_prefect_flow(
     commands = _command_tokens(fake_calibrate_shell_operation_cls)
     assert _command_names(commands) == _calibration_command_names_after_collect_split(1, 1)
     assert "steps=[applycal,solve1,solve2,null]" in commands[0]
-    assert "applycal.steps=[fastphase,slowgain,fulljones,normalization]" in commands[0]
+    assert "applycal.steps=[fulljones,fastphase,slowgain,normalization]" in commands[0]
     assert f"applycal.parmdb={di_h5parm}" in commands[0]
     assert f"applycal.fulljones.parmdb={fulljones_h5parm}" in commands[0]
     assert f"applycal.normalization.parmdb={normalize_h5parm}" in commands[0]
@@ -3987,7 +4250,7 @@ def test_calibrate_dd_image_predict_operation_run_uses_prefect_flow(
         "-j",
         "4",
         "-draw-model",
-        field.calibration_skymodel_file,
+        str(pipeline_dir / "calibration_model-skymodel.txt"),
         "-draw-spectral-terms",
         "1",
         "-name",
@@ -4003,6 +4266,8 @@ def test_calibrate_dd_image_predict_operation_run_uses_prefect_flow(
         "1024",
         "-scale",
         "0.001",
+        "-sinc-window-size",
+        "127",
     ]
     assert "steps=[predict,applybeam,solve1,solve2,null]" in commands[1]
     assert f"predict.regions={pipeline_dir / 'field_facets_ds9.reg'}" in commands[1]
@@ -4106,10 +4371,12 @@ def test_calibrate_dd_slow_source_adjusted_operation_run_uses_prefect_flow(
         solutions_dir / "field-solutions-medium2-phase.h5"
     )
     assert field.slow_gains_h5parm_filename == str(solutions_dir / "field-solutions-slow-gain.h5")
-    assert (solutions_dir / "field-solutions.h5").read_text() == "adjusted"
-    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "collected"
-    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "collected"
-    assert (solutions_dir / "field-solutions-medium2-phase.h5").read_text() == "collected"
+    # The per-solve h5parms are given the patch positions, which the combined
+    # h5parm inherits
+    assert (solutions_dir / "field-solutions.h5").read_text() == "combined"
+    assert (solutions_dir / "field-solutions-fast-phase.h5").read_text() == "adjusted"
+    assert (solutions_dir / "field-solutions-medium1-phase.h5").read_text() == "adjusted"
+    assert (solutions_dir / "field-solutions-medium2-phase.h5").read_text() == "adjusted"
     assert (solutions_dir / "field-solutions-slow-gain.h5").read_text() == "processed"
     assert (plots_dir / "phase_solutions.png").is_file()
     assert (plots_dir / "medium1_phase_solutions.png").is_file()

@@ -79,12 +79,20 @@ class Field(object):
         self.working_dir = self.parset["dir_working"]
         self.ms_filenames = self.parset["mss"]
         self.numMS = len(self.ms_filenames)
-        self.data_colname = self.parset["data_colname"]
+        # The column of the input data, that of the data the observations point at, and
+        # that of the data imaged after a prediction (the DD predict writes the data it
+        # peels or subtracts to DATA)
+        self.input_data_colname = self.parset["data_colname"]
+        self.data_colname = self.input_data_colname
+        self.imaging_data_colname = self.input_data_colname
         self.use_image_based_predict = self.parset["calibration_specific"][
             "use_image_based_predict"
         ]
         self.use_wsclean_predict = self.parset["calibration_specific"]["use_wsclean_predict"]
         self.wsclean_predict_bw = self.parset["calibration_specific"]["wsclean_predict_bw"]
+        self.wsclean_predict_beam_interval = self.parset["calibration_specific"][
+            "wsclean_predict_beam_interval"
+        ]
         self.calibrate_bda_timebase = self.parset["calibration_specific"]["bda_timebase"]
         self.calibrate_bda_frequencybase = self.parset["calibration_specific"]["bda_frequencybase"]
         self.dd_interval_factor = self.parset["calibration_specific"]["dd_interval_factor"]
@@ -242,6 +250,19 @@ class Field(object):
             self.full_observations.append(Observation(ms_filename))
         self.observations = self.full_observations[:]  # make copy so we don't alter originals
 
+        # Calibration, prediction and imaging read the input data from this column, so
+        # check it before any of them runs
+        missing_column = [
+            obs.ms_filename
+            for obs in self.full_observations
+            if self.input_data_colname not in obs.column_names
+        ]
+        if missing_column:
+            raise ValueError(
+                f"The data column {self.input_data_colname} (set by data_colname) is "
+                f"missing from MS file(s): {', '.join(missing_column)}"
+            )
+
         # Define a reference observation for the comparisons below
         obs0 = self.full_observations[0]
 
@@ -367,37 +388,6 @@ class Field(object):
         mid_index = np.argmin(np.abs(np.array(times) - mid_time))
         self.beam_ms_filename = self.full_observations[mid_index].ms_filename
 
-    def chunk_observations(self, mintime, prefer_high_el_periods=True, max_chunks=None):
-        """
-        Break existing observations into smaller observations
-
-        Parameters
-        ----------
-        mintime : float
-            Minimum duration in sec for a chunk
-        prefer_high_el_periods : bool, optional
-            Prefer periods for which the elevation is in the highest 80% of values for a
-            given observation. This option is useful for removing periods of lower
-            signal-to-noise (e.g., due to being at lower elevations where ionospheric
-            activity can increase and sensitivity decrease). If the requested mintime is
-            larger than the total time of the high-elevation period for a given
-            observation, then the full observation is used instead
-        max_chunks : int, optional
-            Maximum number of chunks per observation. The minimum chunk duration may
-            require fewer chunks
-        """
-        if mintime <= 0:
-            raise ValueError("mintime must be greater than zero")
-
-        chunked_observations = []
-        for obs in self.full_observations:
-            chunked_observations.extend(
-                obs.chunk_observation(mintime, prefer_high_el_periods, max_chunks=max_chunks)
-            )
-
-        # Update the observations in the field and imaging sectors with the new ones
-        self.update_observations(chunked_observations)
-
     def update_observations(self, new_observations):
         """
         Update the observations used for processing
@@ -418,6 +408,8 @@ class Field(object):
         # Predict points them at the peeled data) and unchunked observations
         # would otherwise be the original objects
         self.observations = [obs.copy() for obs in new_observations]
+        # The new observations read the input data, not data written by earlier operations
+        self.data_colname = self.input_data_colname
 
         # Update the copies stored in the imaging sectors (including the full-field
         # sector, used to make the initial sky model). The copies in other (non-
@@ -455,14 +447,25 @@ class Field(object):
         solution_intervals = {
             CALIBRATION_SOLVE_METADATA[solve].solution_interval_family for solve in solves
         }
+        # Only the DD solves can be done on BDA data, so only their intervals limit it
+        dd_solution_intervals = sorted(
+            {
+                CALIBRATION_SOLVE_METADATA[solve].solution_interval_family
+                for solve in strategy.get("dd", [])
+            }
+        )
         applied_solution_spacings = []
         if self.fulljones_h5parm_filename is not None:
             # As for the calibration pre-apply, only a full-Jones file from the
             # cycle or one without a cycle number is applied
-            fulljones_cycle_number = self.solution_cycle_number(
-                self.fulljones_h5parm_filename,
-                "fulljones_h5parm_cycle_number",
-                include_di_calibration=True,
+            fulljones_cycle_number = (
+                None
+                if self.fulljones_h5parm_is_supplied()
+                else self.solution_cycle_number(
+                    self.fulljones_h5parm_filename,
+                    "fulljones_h5parm_cycle_number",
+                    include_di_calibration=True,
+                )
             )
             if cycle_number is None or fulljones_cycle_number in (None, cycle_number):
                 solution_intervals.add("fulljones")
@@ -474,11 +477,9 @@ class Field(object):
         solution_intervals = sorted(solution_intervals)
         calibration_radius = self.get_calibration_radius()
 
-        ntimechunks = 0
         for obs in self.observations:
             obs.set_calibration_parameters(
                 self.parset,
-                len(self.observations),
                 self.calibrator_fluxes,
                 self.fast_timestep_sec,
                 self.medium_timestep_sec,
@@ -486,6 +487,7 @@ class Field(object):
                 self.fulljones_timestep_sec,
                 self.target_flux,
                 self.generate_screens,
+                dd_solution_intervals=dd_solution_intervals,
             )
             obs.set_calibration_averaging_parameters(
                 self.parset,
@@ -493,8 +495,8 @@ class Field(object):
                 solution_intervals,
                 applied_solution_spacings=applied_solution_spacings,
             )
-            ntimechunks += obs.ntimechunks
-        self.ntimechunks = ntimechunks
+        # Each observation is calibrated as one time chunk
+        self.ntimechunks = len(self.observations)
 
     def get_obs_parameters(self, parameter):
         """
@@ -508,9 +510,9 @@ class Field(object):
         Returns
         -------
         parameters : list
-            List of parameters of each observation
+            List of parameters, with one entry for each observation
         """
-        return sum([obs.parameters[parameter] for obs in self.observations], [])
+        return [obs.parameters[parameter] for obs in self.observations]
 
     def make_skymodels(
         self,
@@ -1768,6 +1770,22 @@ class Field(object):
         """
         self.wcs_pixel_scale = misc.WCS_PIXEL_SCALE
         self.wcs = make_wcs(self.ra, self.dec, self.wcs_pixel_scale)
+
+    def fulljones_h5parm_is_supplied(self):
+        """
+        Return whether the full-Jones h5parm is the one supplied in the parset.
+
+        A supplied file is applied in every cycle until a full_jones solve
+        replaces it, wherever it is stored: a file from an earlier run's
+        ``calibrate_di_<cycle>`` directory does not belong to that cycle of this
+        run. A full_jones solve records the cycle of its own product, also when
+        its finalizer runs again on a restart.
+        """
+        return (
+            self.fulljones_h5parm_filename is not None
+            and self.fulljones_h5parm_filename == self.parset.get("input_fulljones_h5parm")
+            and getattr(self, "fulljones_h5parm_cycle_number", None) is None
+        )
 
     def solution_cycle_number(self, filepath, cycle_attr, *, include_di_calibration=False):
         """

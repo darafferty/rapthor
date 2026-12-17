@@ -8,7 +8,7 @@ import pytest
 from losoto.h5parm import h5parm
 from matplotlib import pyplot as plt
 
-from rapthor.execution.pipeline.lifecycle import chunk_observations
+from rapthor.execution.pipeline.lifecycle import chunk_observations, rechunk_observations
 from rapthor.lib.field import Field, _ensure_skymodel_write_units
 from rapthor.lib.observation import Observation
 from rapthor.lib.strategy import check_and_adjust_parameters, set_user_strategy
@@ -33,6 +33,27 @@ def calibration_strategy_field():
     field = Field.__new__(Field)
     field.calibration_strategy = None
     return field
+
+
+@pytest.fixture
+def corrected_data_ms(test_ms, tmp_path):
+    """A copy of the test MS with a CORRECTED_DATA column, which the test MS lacks."""
+    target_ms = tmp_path / "corrected_data.ms"
+    shutil.copytree(test_ms, target_ms)
+    with pt.table(str(target_ms), readonly=False, ack=False) as table:
+        table.addcols(pt.makecoldesc("CORRECTED_DATA", table.getcoldesc("DATA")))
+        table.putcol("CORRECTED_DATA", table.getcol("DATA"))
+    return target_ms
+
+
+@pytest.fixture
+def corrected_data_parset(parset_for_field_test, corrected_data_ms):
+    """A parset that reads the input data from CORRECTED_DATA in corrected_data_ms."""
+    return {
+        **parset_for_field_test,
+        "data_colname": "CORRECTED_DATA",
+        "mss": [str(corrected_data_ms)],
+    }
 
 
 def test_scan_observations(field):
@@ -76,6 +97,22 @@ def _station_names(ms_file):
 def _set_station_names(ms_file, names):
     with pt.table(f"{ms_file}::ANTENNA", readonly=False, ack=False) as table:
         table.putcol("NAME", names)
+
+
+def test_scan_observations_rejects_a_missing_data_column(
+    corrected_data_parset, corrected_data_ms, test_ms
+):
+    with pytest.raises(ValueError, match=r"CORRECTED_DATA.*test\.ms") as error:
+        _field_for(corrected_data_parset, corrected_data_ms, test_ms)
+
+    # Only the MS without the column is listed
+    assert corrected_data_ms.name not in str(error.value)
+
+
+def test_scan_observations_accepts_a_data_column_in_every_ms(corrected_data_parset):
+    field = Field(corrected_data_parset, minimal=True)
+
+    assert field.input_data_colname == "CORRECTED_DATA"
 
 
 def test_scan_observations_with_the_same_stations(parset_for_field_test, test_ms, tmp_path):
@@ -170,10 +207,28 @@ def test_outlier_sectors(field):
     assert field.outlier_sectors == []
 
 
+def _chunk_observations(field, chunk_timesteps, **kwargs):
+    field.update_observations(
+        [
+            obs.chunk(*times)
+            for obs in field.full_observations
+            for times in obs.chunk_times(chunk_timesteps, **kwargs)
+        ]
+    )
+
+
+def _select_ranges(field, num_ranges, range_timesteps, **kwargs):
+    field.update_observations(
+        [
+            obs.chunk(*times)
+            for obs in field.full_observations
+            for times in obs.range_times(num_ranges, range_timesteps, **kwargs)
+        ]
+    )
+
+
 def test_chunk_observations(field):
-    for obs in field.full_observations:
-        obs.data_fraction = 0.8
-    field.chunk_observations(600.0, prefer_high_el_periods=False)
+    _select_ranges(field, 1, 5, prefer_high_el_periods=False)
     full_obs = field.full_observations[0]
     obs = field.imaging_sectors[0].observations[0]
     chunked_starttime = full_obs.starttime
@@ -183,9 +238,7 @@ def test_chunk_observations(field):
 
 
 def test_chunk_observations_high_el(field):
-    for obs in field.full_observations:
-        obs.data_fraction = 0.2
-    field.chunk_observations(600.0, prefer_high_el_periods=True)
+    _select_ranges(field, 1, 2, prefer_high_el_periods=True)
     full_obs = field.full_observations[0]
     obs = field.imaging_sectors[0].observations[0]
     chunked_starttime = full_obs.starttime + 2 * full_obs.timepersample
@@ -200,18 +253,18 @@ def test_chunk_observations_high_el(field):
     [
         (3594, [1198, 1198, 1198]),
         (3595, [1198, 1198, 1199]),
-        (3596, [1198, 1199, 1199]),
-        (4791, [1597, 1597, 1597]),
+        (3596, [1198, 1198, 1200]),
+        # The partial interval at the end joins the last chunk
+        (4791, [1198, 1198, 2395]),
     ],
 )
 def test_chunk_observations_full_data_remainder(field, mocker, num_samples, expected_sizes):
     obs = field.full_observations[0]
     obs.endtime += (num_samples - obs.numsamples) * obs.timepersample
     obs.numsamples = num_samples
-    obs.data_fraction = 1.0
     create_observation = mocker.patch("rapthor.lib.observation.Observation")
 
-    field.chunk_observations(1198 * obs.timepersample, prefer_high_el_periods=False)
+    _chunk_observations(field, 1198)
 
     boundaries = np.cumsum([0, *expected_sizes])
     starts = [call.kwargs["starttime"] for call in create_observation.call_args_list]
@@ -226,7 +279,7 @@ def test_chunk_observations_full_data_remainder(field, mocker, num_samples, expe
 
 @pytest.mark.parametrize(
     "num_samples, max_chunks, expected_sizes",
-    [(5, None, [2, 3]), (6, None, [2, 2, 2]), (6, 2, [3, 3]), (5, 3, [2, 3])],
+    [(5, None, [2, 3]), (6, None, [2, 2, 2]), (6, 2, [4, 2]), (5, 3, [2, 3])],
 )
 def test_chunk_observations_with_real_scan(field, num_samples, max_chunks, expected_sizes):
     ms_filename = field.full_observations[0].ms_filename
@@ -235,9 +288,7 @@ def test_chunk_observations_with_real_scan(field, num_samples, max_chunks, expec
     obs = Observation(ms_filename, starttime=times[0], endtime=times[num_samples - 1])
     field.full_observations = [obs]
 
-    field.chunk_observations(
-        2 * obs.timepersample, prefer_high_el_periods=False, max_chunks=max_chunks
-    )
+    _chunk_observations(field, 2, max_chunks=max_chunks)
 
     assert [chunk.numsamples for chunk in field.observations] == expected_sizes
     selected_times = [
@@ -335,6 +386,62 @@ def test_set_obs_parameters_fits_the_fulljones_solutions_applied_in_the_cycle(
     field.set_obs_parameters(cycle_number=2)
 
     assert calls == [(expected_solution_intervals, expected_spacings)] * len(field.observations)
+
+
+def test_set_obs_parameters_fits_a_supplied_fulljones_file_from_an_earlier_run(field, monkeypatch):
+    """The path of a supplied file names a cycle of the run that made it, not of this run."""
+    fulljones_h5parm = "/old_run/solutions/calibrate_di_3/fulljones-solutions.h5"
+    field.calibration_strategy = {"dd": ["fast_phase"], "di": []}
+    field.parset["input_fulljones_h5parm"] = fulljones_h5parm
+    field.fulljones_h5parm_filename = fulljones_h5parm
+    field.fulljones_solution_spacing = (600.0, 48828.125)
+    calls = []
+    monkeypatch.setattr(
+        Observation,
+        "set_calibration_averaging_parameters",
+        lambda obs, parset, radius, solution_intervals, **kwargs: calls.append(
+            (solution_intervals, kwargs["applied_solution_spacings"])
+        ),
+    )
+
+    field.set_obs_parameters(cycle_number=1)
+
+    assert calls == [(["fast", "fulljones"], [(600.0, 48828.125)])] * len(field.observations)
+
+
+@pytest.mark.parametrize(
+    "calibration_strategy, expected_dd_solution_intervals",
+    [
+        pytest.param(
+            {"dd": ["fast_phase", "medium_phase", "slow_gains"], "di": ["full_jones"]},
+            ["fast", "medium", "slow"],
+            id="di-full-jones",
+        ),
+        pytest.param(
+            {"dd": ["fast_phase", "full_jones"], "di": []},
+            ["fast", "fulljones"],
+            id="dd-full-jones",
+        ),
+    ],
+)
+def test_set_obs_parameters_limits_bda_by_the_dd_solves(
+    field, monkeypatch, calibration_strategy, expected_dd_solution_intervals
+):
+    """Only the DD solves are done on BDA data, so only their intervals limit it."""
+    field.calibration_strategy = calibration_strategy
+    calls = []
+    monkeypatch.setattr(
+        Observation,
+        "set_calibration_parameters",
+        lambda obs, *args, **kwargs: calls.append(kwargs["dd_solution_intervals"]),
+    )
+    monkeypatch.setattr(
+        Observation, "set_calibration_averaging_parameters", lambda *args, **kwargs: None
+    )
+
+    field.set_obs_parameters()
+
+    assert calls == [expected_dd_solution_intervals] * len(field.observations)
 
 
 def test_set_obs_parameters_does_not_average_by_default(field):
@@ -477,19 +584,26 @@ def _finish_cycle(field, cycle, tmp_path):
         sector.image_skymodel_file_apparent_sky = None
 
 
-@pytest.mark.parametrize("peel_outliers", [True, False], ids=["peeled", "not-peeled"])
+@pytest.mark.parametrize(
+    "peel_outliers, nsectors",
+    [(True, 1), (False, 1), (False, 2)],
+    ids=["peeled", "not-peeled", "not-peeled-two-sectors"],
+)
 def test_final_passes_peel_outliers_once_from_the_input_data(
-    parset_for_field_test, tmp_path, peel_outliers
+    corrected_data_parset, tmp_path, peel_outliers, nsectors
 ):
     """The final pass peels the input data again; its repeat reuses the peeled data.
 
-    The full data of a single node are used, so observations are not chunked.
+    The full data of a single node are used, so observations are not chunked. The
+    input data are read from the column set in the parset, and the peeled data from
+    DATA, in calibration and imaging.
     """
-    parset = parset_for_field_test
+    parset = corrected_data_parset
     parset["cluster_specific"]["max_nodes"] = 1
     # A small imaging sector leaves sources of the input sky model outside it
     parset["imaging_specific"]["grid_width_ra_deg"] = 1.5
     parset["imaging_specific"]["grid_width_dec_deg"] = 1.5
+    parset["imaging_specific"]["grid_nsectors_ra"] = nsectors
     field = Field(parset)
     input_ms = [obs.ms_filename for obs in field.full_observations]
     step = _cycle_step(peel_outliers)
@@ -503,25 +617,152 @@ def test_final_passes_peel_outliers_once_from_the_input_data(
         passes.append(
             {
                 "calibrated_ms": [obs.ms_filename for obs in field.observations],
+                "data_colname": field.data_colname,
                 "peels_outliers": bool(field.outlier_sectors and field.peel_outliers),
                 "calibration_sources": len(calibration_skymodel),
             }
         )
         _finish_cycle(field, cycle, tmp_path)
+        # As Image chooses its data: those chosen by a prediction, or the observations'
+        passes[-1]["imaging_data_colname"] = (
+            field.imaging_data_colname if field.do_predict else field.data_colname
+        )
 
     assert [obs.ms_filename for obs in field.full_observations] == input_ms
     selfcal, final_pass, repeat = passes
     assert selfcal["calibrated_ms"] == input_ms
     assert final_pass["calibrated_ms"] == input_ms
+    assert selfcal["data_colname"] == final_pass["data_colname"] == "CORRECTED_DATA"
     if peel_outliers:
+        assert repeat["data_colname"] == "DATA"
         assert [entry["peels_outliers"] for entry in passes] == [True, True, False]
         predict_dir = Path(field.working_dir, "pipelines", "predict_2")
         assert all(Path(ms).parent == predict_dir for ms in repeat["calibrated_ms"])
         # The repeat calibrates only the imaged sources, as the outliers are gone
         assert repeat["calibration_sources"] < final_pass["calibration_sources"]
+        assert [entry["imaging_data_colname"] for entry in passes] == ["DATA"] * 3
     else:
         assert [entry["peels_outliers"] for entry in passes] == [False, False, False]
         assert repeat["calibrated_ms"] == input_ms
+        # Calibration reads the input data, also after a prediction. With two
+        # imaging sectors, imaging reads the data with the other sector subtracted
+        assert repeat["data_colname"] == "CORRECTED_DATA"
+        imaging_colname = "DATA" if nsectors > 1 else "CORRECTED_DATA"
+        assert [entry["imaging_data_colname"] for entry in passes] == [imaging_colname] * 3
+
+
+def _write_peeled_data(observations, input_ms):
+    """Write the peeled data of each chunk, which Predict would write: the chunk's rows
+    of the input data, with DATA set to twice CORRECTED_DATA to tell them apart."""
+    for obs in observations:
+        with pt.table(input_ms, ack=False) as tab:
+            with tab.query(f"TIME >= {obs.starttime} && TIME <= {obs.endtime}") as rows:
+                rows.copy(obs.ms_filename, deep=True, valuecopy=True)
+        with pt.table(obs.ms_filename, readonly=False, ack=False) as tab:
+            tab.putcol("DATA", 2 * tab.getcol("CORRECTED_DATA"))
+
+
+def _rows(observations):
+    """Return the time, baseline and DATA of the rows of the observations, in order."""
+    rows = []
+    for obs in observations:
+        with pt.table(obs.ms_filename, ack=False) as tab:
+            with tab.query(
+                f"TIME >= {obs.starttime} && TIME <= {obs.endtime}",
+                sortlist="TIME, ANTENNA1, ANTENNA2",
+            ) as selection:
+                rows.append(
+                    (
+                        selection.getcol("TIME"),
+                        selection.getcol("ANTENNA1"),
+                        selection.getcol("ANTENNA2"),
+                        selection.getcol("DATA"),
+                    )
+                )
+    return [np.concatenate(columns) for columns in zip(*rows)]
+
+
+@pytest.mark.parametrize(
+    "first_fast_timestep_sec, second_fast_timestep_sec, num_peeled, num_rechunked",
+    [
+        pytest.param(20.0, 20.0, 3, 3, id="same_chunks"),
+        pytest.param(20.0, 60.0, 3, 1, id="longer_chunks"),
+        pytest.param(60.0, 20.0, 1, 3, id="shorter_chunks"),
+    ],
+)
+def test_selfcal_cycle_rechunks_the_peeled_data(
+    corrected_data_parset,
+    tmp_path,
+    first_fast_timestep_sec,
+    second_fast_timestep_sec,
+    num_peeled,
+    num_rechunked,
+):
+    """The first cycle peels the input data in chunks of its own solves. A later cycle
+    with other chunks cuts them from the same peeled data, so it does not peel again
+    and calibrates the same data whatever the number of nodes: the peeled chunks of
+    each range are joined in time when a new chunk spans them.
+
+    The input data are read from the column set in the parset, and the peeled data
+    from DATA.
+    """
+    parset = corrected_data_parset
+    parset["cluster_specific"]["max_nodes"] = 3
+    # A small imaging sector leaves sources of the input sky model outside it
+    parset["imaging_specific"]["grid_width_ra_deg"] = 1.5
+    parset["imaging_specific"]["grid_width_dec_deg"] = 1.5
+    field = Field(parset)
+    steps = [
+        {**_cycle_step(True), "fast_timestep_sec": first_fast_timestep_sec},
+        {**_cycle_step(False), "fast_timestep_sec": second_fast_timestep_sec},
+    ]
+    chunk_observations(field, steps[:1], 1.0)
+    field.update(dict(steps[0]), 1)
+    _finish_cycle(field, 1, tmp_path)
+    peeled = field.observations
+    predict_dir = Path(field.working_dir, "pipelines", "predict_1")
+    assert len(peeled) == num_peeled
+    assert all(Path(obs.ms_filename).parent == predict_dir for obs in peeled)
+    _write_peeled_data(peeled, field.full_observations[0].ms_filename)
+
+    rechunk_observations(field, steps, 1)
+    field.update(dict(steps[1]), 2)
+
+    assert [step["peel_outliers"] for step in steps] == [True, False]
+    assert len(field.observations) == num_rechunked
+    assert all(Path(obs.ms_filename).parent == predict_dir for obs in field.observations)
+    assert field.data_colname == "DATA"
+    assert not (field.outlier_sectors and field.peel_outliers)
+    for rechunked_column, peeled_column in zip(_rows(field.observations), _rows(peeled)):
+        np.testing.assert_array_equal(rechunked_column, peeled_column)
+    if num_rechunked == num_peeled:
+        assert field.observations is peeled
+
+
+def test_selfcal_cycle_rechunks_the_input_data_when_not_peeled(corrected_data_parset, tmp_path):
+    """Without peeling, a later cycle with other chunks cuts them from the input data,
+    read from the column set in the parset, after a prediction for two imaging
+    sectors."""
+    parset = corrected_data_parset
+    parset["cluster_specific"]["max_nodes"] = 3
+    parset["imaging_specific"]["grid_nsectors_ra"] = 2
+    field = Field(parset)
+    input_ms = [obs.ms_filename for obs in field.full_observations]
+    steps = [
+        {**_cycle_step(False), "fast_timestep_sec": 20.0},
+        {**_cycle_step(False), "fast_timestep_sec": 60.0},
+    ]
+    chunk_observations(field, steps[:1], 1.0)
+    field.update(dict(steps[0]), 1)
+    _finish_cycle(field, 1, tmp_path)
+    assert field.do_predict
+    assert len(field.observations) == 3
+
+    rechunk_observations(field, steps, 1)
+    field.update(dict(steps[1]), 2)
+
+    assert [obs.ms_filename for obs in field.observations] == input_ms
+    assert field.data_colname == "CORRECTED_DATA"
 
 
 def test_update_skymodels_allows_target_number_without_target_flux(parset_for_field_test):

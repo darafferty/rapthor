@@ -242,7 +242,7 @@ def _solution_interval_seconds(
     if strategy_step is not None:
         return _strategy_setting(field, strategy_step, metadata.target_timestep_key)
 
-    solution_interval_samples = max(observation.parameters[metadata.timestep_key])
+    solution_interval_samples = observation.parameters[metadata.timestep_key]
     return solution_interval_samples * observation.timepersample
 
 
@@ -265,11 +265,9 @@ def _averaging_steps(
         or field.use_wsclean_predict
     ):
         return 1, 1
-    # All time chunks of an observation share one value; the smallest step is
-    # the conservative choice
     return (
-        min(observation.parameters["calibration_timestep"]),
-        min(observation.parameters["calibration_freqstep"]),
+        observation.parameters["calibration_timestep"],
+        observation.parameters["calibration_freqstep"],
     )
 
 

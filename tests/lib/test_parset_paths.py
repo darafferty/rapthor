@@ -91,7 +91,7 @@ def test_materialize_parset_paths_reads_json_values(tmp_path):
                     "input_ms": ["a.ms", "b.ms"],
                     "input_skymodel": None,
                     "regroup_input_skymodel": True,
-                    "selfcal_data_fraction": 0.2,
+                    "final_data_fraction": 0.2,
                 },
                 "imaging": {"dde_method": "single", "cellsize_arcsec": 1.5},
             }
@@ -106,7 +106,7 @@ def test_materialize_parset_paths_reads_json_values(tmp_path):
     assert parser["global"]["input_ms"] == f"[{tmp_path / 'a.ms'}, {tmp_path / 'b.ms'}]"
     assert parser["global"]["input_skymodel"] == "None"
     assert parser["global"]["regroup_input_skymodel"] == "True"
-    assert parser["global"]["selfcal_data_fraction"] == "0.2"
+    assert parser["global"]["final_data_fraction"] == "0.2"
     assert parser["imaging"]["dde_method"] == "single"
     assert parser["imaging"]["cellsize_arcsec"] == "1.5"
 

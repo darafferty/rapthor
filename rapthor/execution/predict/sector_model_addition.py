@@ -146,8 +146,8 @@ def add_sector_models(
         desc["name"] = out_column
         tout.addcols(desc)
 
-    # Copy the DATA column from the input MS file to the output one
-    data = tin.getcol("DATA", startrow=input_rows.startrow, nrow=input_rows.nrows)
+    # Copy the input column from the input MS file to the DATA column of the output one
+    data = tin.getcol(msin_column, startrow=input_rows.startrow, nrow=input_rows.nrows)
     tout.putcol("DATA", data, startrow=0, nrow=input_rows.nrows)
     tout.flush()
 

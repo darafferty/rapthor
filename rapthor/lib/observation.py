@@ -3,6 +3,7 @@ Definition of the Observation class that holds parameters for each measurement s
 """
 
 import copy
+import functools
 import logging
 import math
 import os
@@ -10,10 +11,10 @@ import os
 import casacore.tables as pt
 import numpy as np
 from lsmtool.operations_lib import normalize_ra_dec
+from scipy.constants import speed_of_light
 from scipy.special import erf
 
 from rapthor.lib import miscellaneous as misc
-from rapthor.lib.cluster import get_chunk_size
 
 
 def get_largest_divisor(number, limit):
@@ -62,7 +63,17 @@ class Observation(object):
         self.log = logging.getLogger(f"rapthor:{self.name}")
         self.starttime = starttime
         self.endtime = endtime
-        self.data_fraction = 1.0
+        # The number of time slots in the longest solution interval of the steps that
+        # share their chunks (set when the observation is chunked, see
+        # chunk_observations)
+        self.shared_interval_timesteps = None
+        # The name and times with which the observation was planned as a chunk (see
+        # chunk), as scan_ms moves the times to those of the first and last samples
+        self.planned_times = None
+        # The Measurement Set of the full observation that the observation is part of,
+        # which stays the same when a chunk is pointed at data written from it, such as
+        # its peeled data
+        self.full_ms_filename = self.ms_filename
         self.parameters = {}
         self.scan_ms()
 
@@ -93,6 +104,7 @@ class Observation(object):
         """
         # Get time info
         with pt.table(self.ms_filename, ack=False) as tab:
+            self.column_names = tab.colnames()
             if self.starttime is None:
                 self.starttime = np.min(tab.getcol("TIME"))
             else:
@@ -229,7 +241,6 @@ class Observation(object):
     def set_calibration_parameters(
         self,
         parset,
-        nobs,
         calibrator_fluxes,
         target_fast_timestep,
         target_medium_timestep,
@@ -237,7 +248,7 @@ class Observation(object):
         target_fulljones_timestep,
         target_flux=None,
         generate_screens=False,
-        chunk_by_time=False,
+        dd_solution_intervals=(),
     ):
         """
         Sets the calibration parameters
@@ -246,8 +257,6 @@ class Observation(object):
         ----------
         parset : dict
             Parset with processing parameters
-        nobs : int
-            Number of observations in total
         calibrator_fluxes : list
             List of calibrator apparent flux densities in Jy
         target_fast_timestep : float
@@ -264,8 +273,10 @@ class Observation(object):
         generate_screens : bool, optional
             If True, adjust parameters to account for differences in the way
             solving is done for screens (IDGCal)
-        chunk_by_time : bool, optional
-            If True, chunking over time is done during calibration
+        dd_solution_intervals : iterable of str, optional
+            Solution interval families ("fast", "medium", "slow" or "fulljones") of
+            the DD solves. Besides the fast and slow intervals, the BDA limits fit
+            these intervals
         """
         # Get the target solution intervals and maximum factor by which they can
         # be increased when using direction-dependent solution intervals
@@ -283,60 +294,18 @@ class Observation(object):
             solve_max_factor = parset["calibration_specific"]["dd_interval_factor"]
             smoothness_max_factor = parset["calibration_specific"]["dd_smoothness_factor"]
 
-        if chunk_by_time:
-            # Find the maximum solution interval in time that can be used in any solve
-            solint_max_timestep = self.get_max_solint_timesteps(
-                [
-                    target_fast_timestep,
-                    target_medium_timestep,
-                    target_slow_timestep,
-                    target_fulljones_timestep,
-                ],
-                solve_max_factor,
-            )
-
-            # Determine how many calibration chunks to make (to allow parallel jobs)
-            samplesperchunk = get_chunk_size(
-                parset["cluster_specific"], self.numsamples, nobs, solint_max_timestep
-            )
-            nchunks = int(np.ceil(self.numsamples / samplesperchunk))
-
-            chunk_size = samplesperchunk * self.timepersample
-            starttimes = [self.starttime + (chunk_size * i) for i in range(nchunks)]
-            # Make sure the last start time does not equal or exceed the end time
-            if starttimes[-1] >= self.endtime:
-                starttimes.pop(-1)
-                nchunks -= 1
-        else:
-            samplesperchunk = self.numsamples
-            nchunks = 1
-            starttimes = [self.starttime]
-
-        self.ntimechunks = nchunks
-        self.log.debug(
-            "Using %s time chunk%s for calibration",
-            self.ntimechunks,
-            "s" if self.ntimechunks > 1 else "",
-        )
+        # Each observation is calibrated as one time chunk: observations are chunked
+        # beforehand for multi-node runs and data fractions
         if self.antenna == "LBA":
             # For LBA, use the MS files with non-calibrator sources subtracted
-            self.parameters["timechunk_filename"] = [self.ms_predict_nc_filename] * self.ntimechunks
+            self.parameters["timechunk_filename"] = self.ms_predict_nc_filename
         else:
             # For other data, use the primary MS files
-            self.parameters["timechunk_filename"] = [self.ms_filename] * self.ntimechunks
-        self.parameters["predict_di_output_filename"] = [
-            self.ms_predict_di_filename
-        ] * self.ntimechunks
-        self.parameters["starttime"] = [misc.convert_mjd2mvt(t) for t in starttimes]
-        self.parameters["ntimes"] = [samplesperchunk] * self.ntimechunks
-
-        # Set last entry in ntimes list to extend to end of observation
-        if self.goesto_endofms:
-            self.parameters["ntimes"][-1] = 0
-        else:
-            self.parameters["ntimes"][-1] += int(
-                self.numsamples - (samplesperchunk * self.ntimechunks)
-            )
+            self.parameters["timechunk_filename"] = self.ms_filename
+        self.parameters["predict_di_output_filename"] = self.ms_predict_di_filename
+        self.parameters["starttime"] = misc.convert_mjd2mvt(self.starttime)
+        # Extend to the end of the observation (0 means to the end of the MS)
+        self.parameters["ntimes"] = 0 if self.goesto_endofms else self.numsamples
 
         # Find solution intervals for fast-phase and gain solves.
         # The solve is split into time chunks instead of frequency chunks, since
@@ -361,20 +330,24 @@ class Observation(object):
         # Define the BDA (baseline-dependent averaging) max interval constraints. They
         # are set to the solution intervals *before* adjusting for the DD intervals
         # to ensure that they match the smallest interval used in the solves (since
-        # maxinterval cannot exceed solint in DP3 calibration)
+        # maxinterval cannot exceed solint in DP3 calibration). A DD medium-phase or
+        # full-Jones solve can have the shortest interval, so it limits them too
+        bda_solution_intervals = {"fast", "slow", *dd_solution_intervals}
         min_timestep = min(
-            self.parameters["solint_fast_timestep"][0],
-            self.parameters["solint_slow_timestep"][0],
+            # The full-Jones intervals are not adjusted for the DD intervals
+            self.parameters[f"solint_{solve_type}_timestep"]
+            / (1 if solve_type == "fulljones" else solve_max_factor)
+            for solve_type in bda_solution_intervals
         )
-        bda_maxinterval = max(1.0, int(min_timestep / solve_max_factor) * self.timepersample)  # sec
-        self.parameters["bda_maxinterval"] = [bda_maxinterval] * self.ntimechunks
+        bda_maxinterval = max(1.0, int(min_timestep) * self.timepersample)  # sec
+        self.parameters["bda_maxinterval"] = bda_maxinterval
 
         min_freqstep = min(
-            self.parameters["solint_fast_freqstep"][0],
-            self.parameters["solint_slow_freqstep"][0],
+            self.parameters[f"solint_{solve_type}_freqstep"]
+            for solve_type in bda_solution_intervals
         )
         bda_minchannels = max(1, int(self.numchannels / min_freqstep))  # channels
-        self.parameters["bda_minchannels"] = [bda_minchannels] * self.ntimechunks
+        self.parameters["bda_minchannels"] = bda_minchannels
 
         # Define the direction-dependent solution interval list for the fast and
         # slow solves (the full-Jones solve is direction-independent so is not included).
@@ -396,7 +369,7 @@ class Observation(object):
         else:
             smoothness_dd_factors = [1] * len(calibrator_fluxes)
         for solve_type in ["fast", "medium", "slow"]:
-            solint = self.parameters[input_solint_keys[solve_type]][0]  # number of time slots
+            solint = self.parameters[input_solint_keys[solve_type]]  # number of time slots
 
             if solve_max_factor > 1:
                 # Find the initial estimate for the number of solutions, relative to that
@@ -419,20 +392,16 @@ class Observation(object):
                     while solint % n_sols:
                         n_sols -= 1
                     solutions_per_direction.append(n_sols)
-                self.parameters[f"{solve_type}_solutions_per_direction"] = [
-                    solutions_per_direction
-                ] * self.ntimechunks
+                self.parameters[f"{solve_type}_solutions_per_direction"] = solutions_per_direction
 
             else:
-                self.parameters[f"{solve_type}_solutions_per_direction"] = [
-                    [1] * len(calibrator_fluxes)
-                ] * self.ntimechunks
+                self.parameters[f"{solve_type}_solutions_per_direction"] = [1] * len(
+                    calibrator_fluxes
+                )
 
             # Set the smoothness_dd_factors so that brighter sources have smaller
             # smoothing factors
-            self.parameters[f"{solve_type}_smoothness_dd_factors"] = [
-                smoothness_dd_factors
-            ] * self.ntimechunks
+            self.parameters[f"{solve_type}_smoothness_dd_factors"] = smoothness_dd_factors
 
         # Set the smoothnessreffrequency for the fast solves, if not set by the user
         fast_smoothnessreffrequency = parset["calibration_specific"]["fast_smoothnessreffrequency"]
@@ -442,17 +411,13 @@ class Observation(object):
             elif self.antenna == "LBA":
                 # Select a frequency at the midpoint of the frequency coverage of this observation
                 fast_smoothnessreffrequency = (self.startfreq + self.endfreq) / 2.0
-        self.parameters["fast_smoothnessreffrequency"] = [
-            fast_smoothnessreffrequency
-        ] * self.ntimechunks
+        self.parameters["fast_smoothnessreffrequency"] = fast_smoothnessreffrequency
         medium_smoothnessreffrequency = parset["calibration_specific"][
             "medium_smoothnessreffrequency"
         ]
         if medium_smoothnessreffrequency is None:
             medium_smoothnessreffrequency = fast_smoothnessreffrequency
-        self.parameters["medium_smoothnessreffrequency"] = [
-            medium_smoothnessreffrequency
-        ] * self.ntimechunks
+        self.parameters["medium_smoothnessreffrequency"] = medium_smoothnessreffrequency
 
     def set_calibration_averaging_parameters(
         self, parset, calibration_radius, solution_intervals, applied_solution_spacings=None
@@ -498,14 +463,12 @@ class Observation(object):
             # time slots must also fit. The full-Jones solutions are direction
             # independent
             solint_timesteps = [
-                self.parameters[f"solint_{interval}_timestep"][0] // n_solutions
+                self.parameters[f"solint_{interval}_timestep"] // n_solutions
                 for interval in solution_intervals
-                for n_solutions in self.parameters.get(
-                    f"{interval}_solutions_per_direction", [[1]]
-                )[0]
+                for n_solutions in self.parameters.get(f"{interval}_solutions_per_direction", [1])
             ]
             solint_freqsteps = [
-                self.parameters[f"solint_{interval}_freqstep"][0] for interval in solution_intervals
+                self.parameters[f"solint_{interval}_freqstep"] for interval in solution_intervals
             ]
 
             # The solutions of supplied files have their own grid, which the
@@ -553,10 +516,9 @@ class Observation(object):
             # DP3's BDA does not limit the minimum number of channels to the number
             # of averaged channels, so it would add channels otherwise
             averaged_numchannels = self.numchannels // freqstep
-            self.parameters["bda_minchannels"] = [
-                min(minchannels, averaged_numchannels)
-                for minchannels in self.parameters["bda_minchannels"]
-            ]
+            self.parameters["bda_minchannels"] = min(
+                self.parameters["bda_minchannels"], averaged_numchannels
+            )
             self.log.debug(
                 "Using averaging steps of %s channel%s and %s time slot%s for calibration",
                 freqstep,
@@ -565,31 +527,8 @@ class Observation(object):
                 "s" if timestep > 1 else "",
             )
 
-        self.parameters["calibration_timestep"] = [timestep] * self.ntimechunks
-        self.parameters["calibration_freqstep"] = [freqstep] * self.ntimechunks
-
-    def get_max_solint_timesteps(self, solints_seconds: list, solve_max_factor: int) -> int:
-        """
-        Get the maximum solution interval that can be used based on the provided
-        solution intervals.
-
-        Parameters
-        ----------
-        solints_seconds : list
-            List of solution intervals for different solution types in seconds.
-        solve_max_factor : int
-            Maximum factor by which the solution intervals can be increased.
-
-        Returns
-        -------
-        max_solint_timesteps: int
-            The maximum solution interval in number of timesteps.
-        """
-        max_solint_seconds = max(solints_seconds)
-        max_solint_timesteps = max(
-            1, math.ceil(max_solint_seconds / self.timepersample) * solve_max_factor
-        )
-        return max_solint_timesteps
+        self.parameters["calibration_timestep"] = timestep
+        self.parameters["calibration_freqstep"] = freqstep
 
     def set_prediction_parameters(self, sector_name, patch_names):
         """
@@ -644,6 +583,7 @@ class Observation(object):
         min_solve_freqstep,
         min_solve_freqstep_short_baselines,
         preapply_dd_solutions,
+        average_visibilities=True,
     ):
         """
         Sets the imaging parameters
@@ -669,6 +609,9 @@ class Observation(object):
         preapply_dd_solutions : bool
             If True, use setup appropriate for case in which all DD
             solutions are preapplied before imaging is done
+        average_visibilities : bool, optional
+            If True, the data are averaged with the image_freqstep and
+            image_timestep steps before imaging
         """
         chan_width_hz = self.channelwidth
         nchan = self.numchannels
@@ -690,9 +633,8 @@ class Observation(object):
         if self.numsamples == 1:
             raise RuntimeError(
                 "Only one time slot is availble for imaging, but at least "
-                "two are required. Please increase the fraction of data "
-                "processed with the selfcal_data_fraction parameter or supply a "
-                "measurement set with more time slots."
+                "two are required. Please supply a measurement set with more "
+                "time slots."
             )
         delta_theta_deg = max(width_ra, width_dec) / 2.0
         target_timewidth_sec, target_bandwidth_hz = self.get_target_averaging_widths(
@@ -729,6 +671,10 @@ class Observation(object):
             "s" if self.parameters["image_timestep"] > 1 else "",
         )
 
+        # The number of channels that the imaging preparation writes
+        averaged_nchan = nchan // (self.parameters["image_freqstep"] if average_visibilities else 1)
+        self.parameters["image_numchannels"] = averaged_nchan
+
         # BDA limits apply to the shortest baselines, so only consider solutions
         # that are relevant on those baselines.
         target_maxinterval = max(
@@ -747,12 +693,42 @@ class Observation(object):
                 self.get_nearest_freqstep(min_solve_freqstep_short_baselines / chan_width_hz),
             ),
         )
-        self.parameters["image_bda_minchannels"] = max(1, int(nchan / target_freqstep))
+        # DP3's BDA averager refuses a minimum number of channels above the number
+        # of channels it receives, which the averaging before it can reduce below
+        # the number of solution intervals
+        self.parameters["image_bda_minchannels"] = min(
+            max(1, int(nchan / target_freqstep)), averaged_nchan
+        )
         self.log.debug(
             "If BDA is enabled, maxinterval = %.1f s and minchannels = %d will be used for imaging",
             target_maxinterval * timestep_sec,
             self.parameters["image_bda_minchannels"],
         )
+
+    def get_max_uvw_wavelengths(self):
+        """
+        Returns the largest baseline coordinates of the observation
+
+        Returns
+        -------
+        max_uv : float
+            Largest absolute u or v coordinate in wavelengths at the highest channel
+            frequency
+        max_w : float
+            Largest absolute w coordinate in wavelengths at the highest channel
+            frequency
+        """
+        if not hasattr(self, "_max_uvw_m"):
+            # Read once, as it reads the UVW column of all rows in the time range
+            maxima = pt.taql(
+                "SELECT gmax(abs(UVW[0])) AS u, gmax(abs(UVW[1])) AS v, gmax(abs(UVW[2])) AS w "
+                f"FROM {self.ms_filename} "
+                f"WHERE TIME >= {self.starttime} AND TIME <= {self.endtime}"
+            )
+            self._max_uvw_m = [float(maxima.getcell(axis, 0)) for axis in ("u", "v", "w")]
+        wavelength = speed_of_light / self.endfreq
+        max_u, max_v, max_w = self._max_uvw_m
+        return max(max_u, max_v) / wavelength, max_w / wavelength
 
     def get_nearest_freqstep(self, freqstep):
         """
@@ -797,13 +773,11 @@ class Observation(object):
             Maximum factor by which the solution interval can be increased when using
             direction-dependent solution intervals
         """
-        timestep = max(
-            1, int(round(target_timestep / round(self.timepersample)) * solve_max_factor)
-        )
+        timestep = self.solution_interval_timesteps(target_timestep, solve_max_factor)
         freqstep = max(1, self.get_nearest_freqstep(target_freqstep / self.channelwidth))
 
-        self.parameters[f"solint_{solve_type}_timestep"] = [timestep] * self.ntimechunks
-        self.parameters[f"solint_{solve_type}_freqstep"] = [freqstep] * self.ntimechunks
+        self.parameters[f"solint_{solve_type}_timestep"] = timestep
+        self.parameters[f"solint_{solve_type}_freqstep"] = freqstep
 
     def get_target_averaging_widths(self, delta_theta, cellsize_arcsec, max_peak_smearing):
         """
@@ -844,6 +818,25 @@ class Observation(object):
         )
 
         return timewidth, bandwidth
+
+    def solution_interval_timesteps(self, target_timestep, solve_max_factor):
+        """
+        Returns the solution interval in time slots that DP3 uses for a target interval
+
+        Parameters
+        ----------
+        target_timestep : float
+            Target solution interval in seconds
+        solve_max_factor : int
+            Maximum factor by which the solution interval can be increased when using
+            direction-dependent solution intervals
+
+        Returns
+        -------
+        timestep : int
+            Solution interval in time slots
+        """
+        return max(1, int(round(target_timestep / round(self.timepersample)) * solve_max_factor))
 
     def get_target_timewidth(self, delta_theta, resolution, reduction_factor):
         """
@@ -940,131 +933,205 @@ class Observation(object):
 
         return low
 
-    def chunk_observation(self, mintime, prefer_high_el_periods=True, max_chunks=None):
+    @functools.cached_property
+    def num_baselines(self):
         """
-        Break existing observation into smaller observations (chunks).
+        The number of baselines with data in the time range of the observation.
+
+        Autocorrelations are not counted. The baselines are counted in the data, as
+        stations removed from the data (by a DP3 filter step, for example) can stay
+        in the ANTENNA table.
+        """
+        query = (
+            f"SELECT DISTINCT ANTENNA1, ANTENNA2 FROM {self.ms_filename} "
+            f"WHERE ANTENNA1 != ANTENNA2 AND TIME >= {self.starttime} "
+            f"AND TIME <= {self.endtime}"
+        )
+        with pt.taql(query) as baselines:
+            return baselines.nrows()
+
+    def data_summary(self):
+        """
+        Return the amount of data in the observation, as plain values.
+
+        The visibilities are counted for each correlation, over the baselines
+        with data in the time range of the observation (without autocorrelations).
+        """
+        num_baselines = self.num_baselines
+        return {
+            "name": self.name,
+            "time_slots": int(self.numsamples),
+            "duration_seconds": float(self.numsamples * self.timepersample),
+            "channels": int(self.numchannels),
+            "baselines": num_baselines,
+            "visibilities": int(self.numsamples * self.numchannels * num_baselines),
+        }
+
+    def chunk(self, name, starttime, endtime):
+        """
+        Return the chunk with the given name and times (see chunk_times).
+        """
+        if name == self.name:
+            chunk = self
+        else:
+            chunk = Observation(self.ms_filename, starttime=starttime, endtime=endtime, name=name)
+        chunk.planned_times = (name, starttime, endtime)
+        return chunk
+
+    def chunk_times(self, interval_timesteps, max_chunks=None):
+        """
+        Plan the chunks of the whole observation, without reading the data.
 
         Parameters
         ----------
-        mintime : float
-            Minimum duration in sec for a chunk
+        interval_timesteps : int
+            Number of time slots in a solution interval (normally the longest one).
+            Chunks hold whole multiples of it, and only the last chunk may hold a
+            partial one, or a chunk of its own if fewer than max_chunks would
+            otherwise be made
+        max_chunks : int, optional
+            Maximum number of chunks. The minimum chunk duration may require fewer
+            chunks
+
+        Returns
+        -------
+        chunks : list of (str, float, float)
+            The name, start time and end time of each chunk. An observation that is not
+            chunked keeps its name and times
+        """
+        sample_boundaries = _split_into_intervals(
+            0, self.numsamples, interval_timesteps, max_chunks
+        )
+        if len(sample_boundaries) == 1:
+            return [(self.name, self.starttime, self.endtime)]
+        return self._named_chunk_times(
+            self.starttime, self.endtime, self.numsamples, sample_boundaries
+        )
+
+    def range_times(
+        self,
+        num_ranges,
+        range_timesteps,
+        prefer_high_el_periods=True,
+        interval_timesteps=None,
+        chunks_per_range=1,
+    ):
+        """
+        Plan chunks of time ranges spread evenly over the observation, without reading
+        the data.
+
+        Parameters
+        ----------
+        num_ranges : int
+            Number of time ranges, each of which is a chunk unless it is split (see
+            chunks_per_range)
+        range_timesteps : int
+            Number of time slots in each range
         prefer_high_el_periods : bool, optional
             Prefer periods for which the elevation is in the highest 80% of values for a
             given observation. This option is useful for removing periods of lower
             signal-to-noise (e.g., due to being at lower elevations where ionospheric
-            activity can increase and sensitivity decrease). If the requested mintime is
-            larger than the total time of the high-elevation period for a given
-            observation, then the full observation is used instead
-        max_chunks : int, optional
-            Maximum number of chunks. The minimum chunk duration may require fewer
-            chunks
+            activity can increase and sensitivity decrease). If the ranges do not fit in
+            the high-elevation period, they are spread over the whole observation
+            instead
+        interval_timesteps : int, optional
+            Number of time slots in a solution interval (normally the longest one) of
+            the chunks. Required if chunks_per_range is more than one
+        chunks_per_range : int, optional
+            Number of contiguous chunks of whole solution intervals to split each range
+            into (see _split_into_intervals)
+
+        Returns
+        -------
+        chunks : list of (str, float, float)
+            The name, start time and end time of each chunk
         """
-
-        # The computations below first determine the number of samples, e.g., per chunk, and
-        # then derive the corresponding time intervals.
-        num_samples_in_chunk = int(np.ceil(mintime / self.timepersample))
-
         # Due to a limitation in Dysco, we make sure to have at least two time slots
         # per observation, otherwise the output MS cannot be written with compression.
-        num_samples_in_chunk = max(num_samples_in_chunk, 2)
+        range_timesteps = min(max(range_timesteps, 2), self.numsamples)
 
         target_starttime = self.starttime
         target_endtime = self.endtime
         num_samples = self.numsamples
         # Add one interval, since starttime and endtime are mid points.
-        total_time = self.endtime - self.starttime + self.timepersample
         total_high_el_time = self.high_el_endtime - self.high_el_starttime + self.timepersample
-        data_fraction = self.data_fraction
+        num_high_el_samples = round(total_high_el_time / self.timepersample)
+        if prefer_high_el_periods and num_ranges * range_timesteps <= num_high_el_samples:
+            # The high-elevation times can be those of samples. Pad them like the
+            # observation's own times (see scan_ms), so that the chunk times derived
+            # from them select whole samples, but stay within the observation
+            margin = self.timepersample / 100
+            target_starttime = max(self.starttime, self.high_el_starttime - margin)
+            target_endtime = min(self.endtime, self.high_el_endtime + margin)
+            num_samples = num_high_el_samples
 
-        if prefer_high_el_periods and data_fraction < total_high_el_time / total_time:
-            # Use high-elevation period for chunking. We increase the data fraction
-            # to account for the decreased total observation time so that the
-            # amount of data used is kept the same
-            data_fraction = min(1, data_fraction * total_time / total_high_el_time)
-            target_starttime = self.high_el_starttime
-            target_endtime = self.high_el_endtime
-            num_samples = round(total_high_el_time / self.timepersample)
-
-        num_chunks = max(1, int(data_fraction * num_samples / num_samples_in_chunk))
-        if max_chunks is not None:
-            num_chunks = min(num_chunks, max_chunks)
-
-        if num_chunks == 1:
-            return list(
-                self._chunk_single(
-                    target_starttime,
-                    target_endtime,
-                    data_fraction,
-                    num_samples,
-                )
-            )
-        else:
-            return list(
-                self._chunk_multiple(
-                    target_starttime,
-                    target_endtime,
-                    data_fraction,
-                    num_samples,
-                    num_chunks,
-                    num_samples_in_chunk,
-                )
-            )
-
-    def _chunk_single(self, target_starttime, target_endtime, data_fraction, num_samples):
-        if data_fraction < 1.0:
-            # Center the chunk at the midpoint (which is generally the most
+        if num_ranges == 1:
+            # Center the range at the midpoint (which is generally the most
             # sensitive, near transit)
-            # Keep enough samples for Dysco, without extending beyond the observation.
-            num_samples_in_chunk = min(num_samples, max(2, round(data_fraction * num_samples)))
-            num_samples_from_start = (num_samples - num_samples_in_chunk) // 2
-            num_samples_from_end = num_samples - num_samples_from_start - num_samples_in_chunk
-            yield Observation(
-                self.ms_filename,
-                starttime=target_starttime + num_samples_from_start * self.timepersample,
-                endtime=target_endtime - num_samples_from_end * self.timepersample,
-                name=f"{os.path.basename(self.ms_filename)}_chunk1",
-            )
+            firsts = [(num_samples - range_timesteps) // 2]
         else:
-            yield self
+            # Spread the ranges across the observation:
+            # |range1|---gap---|range2|---gap---|range3|
+            # Divide the skipped samples equally between the gaps; leave leftovers at the
+            # end.
+            num_samples_per_gap = (num_samples - num_ranges * range_timesteps) // (num_ranges - 1)
+            num_samples_in_step = num_samples_per_gap + range_timesteps
+            firsts = range(0, num_ranges * num_samples_in_step, num_samples_in_step)
+        sample_boundaries = [(first, first + range_timesteps) for first in firsts]
+        if chunks_per_range > 1:
+            sample_boundaries = [
+                chunk
+                for first, end in sample_boundaries
+                for chunk in _split_into_intervals(first, end, interval_timesteps, chunks_per_range)
+            ]
+        return self._named_chunk_times(
+            target_starttime, target_endtime, num_samples, sample_boundaries
+        )
 
-    def _chunk_multiple(
-        self,
-        target_starttime,
-        target_endtime,
-        data_fraction,
-        num_samples,
-        num_chunks,
-        num_samples_in_chunk,
+    def _named_chunk_times(self, starttime, endtime, num_samples, sample_boundaries):
+        """Return the name, start and end time of chunks of the samples of a period."""
+        # Start and end times refer to the chunk's first and last samples.
+        return [
+            (
+                f"{os.path.basename(self.ms_filename)}_chunk{index + 1}",
+                starttime + first * self.timepersample,
+                endtime - (num_samples - end) * self.timepersample,
+            )
+            for index, (first, end) in enumerate(sample_boundaries)
+        ]
+
+
+def _split_into_intervals(first, end, interval_timesteps, max_chunks=None):
+    """
+    Return the first and end (exclusive) samples of contiguous chunks of a time range
+
+    The whole solution intervals are divided between the chunks, differing in number
+    by at most one, and the last chunk also takes any partial interval at the end
+    (as when the range is not chunked), unless a chunk is spare for it (see below).
+    The first chunk always holds the most whole intervals and the last the fewest,
+    with any others in between (for example 3, 2, 3, 2 and 2 for twelve intervals in
+    five chunks), so that the last chunk is not also the largest. Each chunk holds at
+    least two time slots, for Dysco.
+    """
+    num_intervals = (end - first) // interval_timesteps
+    num_chunks = max(1, num_intervals // math.ceil(2 / interval_timesteps))
+    if max_chunks is not None:
+        num_chunks = min(num_chunks, max_chunks)
+    # Round the interval boundaries up (ceiling division), so that the first chunk is
+    # one of the largest and the last one of the smallest
+    boundaries = [
+        first - (-index * num_intervals // num_chunks) * interval_timesteps
+        for index in range(num_chunks)
+    ] + [end]
+    # A partial interval takes a spare chunk, so that the last chunk is no longer than
+    # one whole interval (with no chunk spare, the last chunk is the best place for it).
+    # DP3 solves a partial interval on its own either way, so the solutions do not change
+    partial_timesteps = (end - first) % interval_timesteps
+    if (
+        num_intervals > 0
+        and max_chunks is not None
+        and num_chunks < max_chunks
+        and partial_timesteps >= 2
     ):
-        if data_fraction == 1.0:
-            # Divide all samples into contiguous chunks differing in size by at most one.
-            sample_boundaries = np.arange(num_chunks + 1) * num_samples // num_chunks
-            chunk_start_times = target_starttime + sample_boundaries[:-1] * self.timepersample
-            chunk_end_times = (
-                target_endtime - (num_samples - sample_boundaries[1:]) * self.timepersample
-            )
-        else:
-            # Spread equal-sized chunks across the observation:
-            # |chunk1|---gap---|chunk2|---gap---|chunk3|
-            num_samples_selected = num_chunks * num_samples_in_chunk
-            num_samples_skipped = num_samples - num_samples_selected
-            num_gaps_between_chunks = num_chunks - 1
-            # Divide the skipped samples equally between the gaps; leave leftovers at the end.
-            num_samples_per_gap = int(num_samples_skipped / num_gaps_between_chunks)
-            num_samples_in_step = num_samples_per_gap + num_samples_in_chunk
-
-            # Count the samples before and after each chunk.
-            samples_before_chunk = np.arange(num_chunks) * num_samples_in_step
-            samples_after_chunk = num_samples - samples_before_chunk - num_samples_in_chunk
-
-            # Start and end times refer to the chunk's first and last samples.
-            chunk_start_times = target_starttime + samples_before_chunk * self.timepersample
-            chunk_end_times = target_endtime - samples_after_chunk * self.timepersample
-
-        for index, (starttime, endtime) in enumerate(zip(chunk_start_times, chunk_end_times)):
-            yield Observation(
-                self.ms_filename,
-                starttime=starttime,
-                endtime=endtime,
-                name=f"{os.path.basename(self.ms_filename)}_chunk{index + 1}",
-            )
+        boundaries.insert(-1, end - partial_timesteps)
+    return list(zip(boundaries[:-1], boundaries[1:]))

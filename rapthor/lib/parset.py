@@ -16,6 +16,7 @@ import astropy.coordinates
 import rapthor.lib.miscellaneous as misc
 from rapthor._logging import set_log_file
 from rapthor._version import __version__
+from rapthor.lib.calibration import wsclean_predict_beam_interval
 
 log = logging.getLogger("rapthor:parset")
 
@@ -234,22 +235,16 @@ class Parset:
         """
         # Global options
         options = settings["global"]
-        selfcal_data_fraction = options["selfcal_data_fraction"]
-        if not 0.0 < selfcal_data_fraction <= 1.0:
+        min_selfcal_data_minutes = options["min_selfcal_data_minutes"]
+        if not min_selfcal_data_minutes > 0:
             raise ValueError(
-                f"The selfcal_data_fraction parameter is {selfcal_data_fraction}; "
-                f"it must be > 0 and <= 1"
+                f"The min_selfcal_data_minutes parameter is {min_selfcal_data_minutes}. It must be > 0"
             )
         final_data_fraction = options["final_data_fraction"]
         if not 0.0 < final_data_fraction <= 1.0:
             raise ValueError(
                 f"The final_data_fraction parameter is {final_data_fraction}. "
                 f"It must be > 0 and <= 1"
-            )
-        if final_data_fraction < selfcal_data_fraction:
-            log.warning(
-                f"The final_data_fraction ({final_data_fraction}) "
-                f"is less than selfcal_data_fraction ({selfcal_data_fraction})"
             )
         if options["generate_initial_skymodel"] and options["download_initial_skymodel"]:
             raise ValueError(
@@ -301,22 +296,19 @@ class Parset:
             raise ValueError(
                 f"The dd_smoothness_factor parameter is {dd_smoothness_factor}; it must be >= 1"
             )
+        wsclean_predict_beam_interval(options["wsclean_predict_beam_interval"])
         dd_interval_factor = options["dd_interval_factor"]
         solveralgorithm = options["solveralgorithm"]
         if dd_interval_factor < 1:
             raise ValueError(
                 f"The dd_interval_factor parameter is {dd_interval_factor}; it must be >= 1"
             )
-        elif dd_interval_factor > 1 and solveralgorithm != "directioniterative":
-            log.warning(
-                f"Switching from the '{solveralgorithm}' solver to the "
-                "'directioniterative' solver, since dd_interval_factor > 1."
-            )
-            options["solveralgorithm"] = "directioniterative"
-        if dd_interval_factor > 1:
+        elif dd_interval_factor > 1:
             # TODO: direction-dependent solution intervals cannot yet be used with
-            # multi-calibration; once they can be, the restriction on their use
-            # should be removed
+            # multi-calibration, because DP3 cannot apply them to the model that
+            # later solves reuse; once they can be, remove this restriction and
+            # switch to the 'directioniterative' solver, the only one that supports
+            # them
             log.warning(
                 "Switching off direction-dependent intervals, since they are not yet supported."
             )
@@ -339,15 +331,6 @@ class Parset:
                 "exclusive. Turning off use_image_based_predict."
             )
             options["use_image_based_predict"] = False
-
-        if (options["use_image_based_predict"] or options["use_wsclean_predict"]) and (
-            options["bda_timebase"] > 0 or options["bda_frequencybase"] > 0
-        ):
-            log.warning(
-                "Switching off BDA during solving, since image-based prediction is activated."
-            )
-            options["bda_timebase"] = 0
-            options["bda_frequencybase"] = 0
 
         # Imaging options
         options = settings["imaging"]
@@ -456,8 +439,6 @@ class Parset:
             raise ValueError("The option 'filter_skymodel_ncores' must be greater than 0")
         if not options["deconvolution_threads"]:
             options["deconvolution_threads"] = max(1, min(14, max_threads * 2 // 5))
-        if not options["parallel_gridding_tasks"]:
-            options["parallel_gridding_tasks"] = max(1, max_threads // 8)
 
     def read_file(self, parset_file):
         """

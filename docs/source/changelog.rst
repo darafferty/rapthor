@@ -8,6 +8,19 @@ Version 3.1 (unreleased)
 
 This release includes the following changes:
 
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      calibration solves now use baseline-dependent averaging (see
+      :term:`bda_timebase <bda_timebase (calibration)>`), which makes them
+      faster and lowers their memory use. DP3 averages the predicted model with
+      the data, after the beam and the corrections are applied. It was switched
+      off, with a warning, because DP3 6.6 ignores the seed solutions of BDA
+      solves, which DP3 commit 31211497 fixes.
+    - The baseline-dependent averaging of the calibration (see
+      :term:`bda_timebase <bda_timebase (calibration)>`) now also fits the
+      solution intervals of medium-phase and direction-dependent full-Jones
+      solves. Earlier versions used only the fast-phase and slow-gain
+      intervals, so DP3 stopped when a medium-phase solve had the shortest
+      interval.
     - The visibilities can now be averaged before the direction-dependent
       calibration solves, which speeds up calibration and reduces memory usage 
       (see :term:`average_visibilities <average_visibilities (calibration)>`).
@@ -29,12 +42,256 @@ This release includes the following changes:
       in seconds. Earlier versions passed the number of time slots, which DP3
       took as seconds, so the short baselines were averaged over fewer time
       slots than intended.
+    - The amount of data processed by each calibration, prediction and imaging
+      operation is recorded in ``logs/data.jsonl`` and given in the main log,
+      for benchmarking (see :ref:`monitoring_rapthor`).
+    - Imaging no longer fails when averaging leaves 2 or 3 channels, as it can
+      when the direction-dependent solutions are applied before imaging
+      (:term:`dde_method` = ``single``). The number of WSClean output channels
+      is now limited to the channels left after averaging, but is at least 2,
+      for the MFS images. The minimum number of channels of the
+      baseline-dependent averaging is limited to them as well. Earlier versions
+      asked for at least 4 output channels and for one channel per solution
+      interval, which WSClean and DP3 refuse when there are fewer channels.
     - The selfcal summary in ``logs/diagnostics.txt`` now describes the result
       of selfcal after a final cycle. Earlier versions reported that no selfcal
       was done whenever a final cycle followed it. The summary also no longer
       reports convergence when selfcal stopped at its last cycle without
       converging, and gives the cycle in which selfcal stopped when the final
       cycle is repeated.
+    - The processing of the sky models at the start of each cycle is now a
+      Prefect task, ``process_skymodels_X``, so it is shown in the Prefect
+      dashboard and its run time is recorded in ``dir_working/logs/tasks.jsonl``.
+    - Runs that use Prefect's temporary local API/server no longer log
+      "Service 'EventsWorker' failed" errors.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      model images now cover the outlier sources whenever they are included in
+      the calibration, such as in the first final cycle. Earlier versions
+      made the model images only as large as the imaging sectors after the
+      first cycle, so the outlier sources were left out of the model.
+    - Calibration, prediction and imaging now always read the input data from
+      the column set by :term:`data_colname`, and read ``DATA`` only from the
+      data that Rapthor wrote. Earlier versions read the ``DATA`` column of the
+      input data after a direction-dependent prediction in the final cycles,
+      and in later selfcal cycles when the outliers were not peeled but the
+      prediction was needed for two or more imaging sectors, reweighting or
+      peeling of bright sources. The full-Jones calibration read the ``DATA``
+      column of the input data whenever the outliers were not peeled. Rapthor
+      now also checks at the start that every input MS file has this column.
+    - When the frequency bands of one epoch are concatenated and another epoch
+      is a single MS file, that file is now also written by the Concatenate
+      operation if the data are read from a column other than ``DATA`` or the
+      full beam is used (see :term:`use_array_beam`). Earlier versions read its
+      ``DATA`` column instead of :term:`data_colname`, and did not undo the
+      array beam in it as in the concatenated data. A run whose concatenation
+      an earlier version finished keeps its files.
+    - Plots are now published to the Prefect server only when they are new or
+      have changed. Earlier versions published every file in
+      ``dir_working/plots`` after every operation, which could fill the Prefect
+      server's disk on long runs.
+    - FITS previews (:term:`prefect_publish_fits_previews`) are now published
+      only by the task that makes the image. Earlier versions also made and
+      published a second preview of every image in ``dir_working/images``
+      after every operation.
+    - Calibration solution plots and image diagnostics are now published only
+      from ``dir_working/plots``, when the operation that made them finishes.
+      Earlier versions also published them from the task that made them, so
+      each was stored twice. As a result, the plots of an operation that fails
+      are no longer published.
+    - The image diagnostics of the flux-scale normalization are now saved in
+      ``dir_working/plots/normalize_X``. Earlier versions deleted them.
+    - Setting :term:`dd_interval_factor` above 1 no longer switches the solver
+      to ``directioniterative``. Direction-dependent solution intervals are not
+      supported yet, so the factor is reset to 1 and the requested
+      :term:`solveralgorithm` is kept.
+    - The full-Jones solutions supplied through
+      :term:`input_fulljones_h5parm` are now also applied before imaging when
+      the calibration strategy has no ``full_jones`` solve, before any other
+      solutions, as before the calibration solves. Earlier versions left
+      them out of the imaging, including in runs that only image. A run that
+      only images can now be given just :term:`input_fulljones_h5parm`, without
+      :term:`input_h5parm` (unless :term:`dde_mode` is ``hybrid``). The image
+      for the flux-scale normalization also applies them when there are no
+      scalar solutions, so the flux scale is measured on data corrected like
+      the images it normalizes. A supplied
+      file is now also applied when it is stored in the solutions directory of
+      an earlier run, such as ``solutions/calibrate_di_3``: earlier versions took
+      it for a product of that cycle of the current run and skipped it.
+    - When the direction-dependent solutions are applied before imaging
+      (:term:`dde_method` = ``single``), the full-Jones solutions are now
+      applied before them also when the calibration strategy does the
+      direction-dependent solves first. Earlier versions applied them last
+      in that case, which gives wrong corrections when slow-gain solutions
+      are applied, as these do not commute with full-Jones solutions.
+    - The full-Jones solutions supplied through
+      :term:`input_fulljones_h5parm` are now also applied to the data before
+      the direction-independent solves, and before the direction-independent
+      solutions when these are applied before the direction-dependent solves.
+      Earlier versions did the direction-independent solves on data not
+      corrected by them, so their gains could absorb part of the full-Jones
+      solutions, which were then removed a second time.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      pixel size of the model images is now set by the longest baseline of the
+      data at its highest frequency, instead of by the :term:`cellsize_arcsec`
+      of the imaging, so that WSClean draws both point and Gaussian sources
+      correctly for all baselines. The images are coarser, and so faster to
+      predict from, when the imaging cells are smaller than needed. They also
+      keep 64 pixels beyond the farthest source, for the window in which WSClean
+      draws each source; a margin of one pixel changed the model of a source
+      near the edge by about 30%. A model image that would exceed 16384 pixels
+      on a side gets pixels no smaller than a third of the imaging cells
+      instead, with a warning that gives the longest baseline for which the
+      model is then correct, and a warning is logged when a model image still
+      exceeds that size. Rapthor stops with an error, rather than a
+      "math domain error", if the sky model has sources so far from the phase
+      centre that the model image would reach beyond the horizon.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      model images are now always centred on the phase centre. After the first
+      cycle they were centred on the middle of the imaging sectors, but DP3 and
+      WSClean place a model image at the phase centre, so the model was wrong
+      whenever the sectors were not centred on it, for example with
+      :term:`grid_center_ra` and :term:`grid_center_dec` or with sectors
+      defined by the user.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      calibration facets now cover exactly the model image. They were 20%
+      wider.
+    - With :term:`use_image_based_predict` and :term:`use_array_beam` set to
+      ``False``, DP3 now applies the full beam to the model predicted from the
+      model images. Earlier versions applied only the array factor, so the
+      direction-dependent solutions absorbed the element beam.
+    - With :term:`use_wsclean_predict`, WSClean again applies the full beam to
+      the model, divided by the beam already applied to the data, as in version
+      2.2. Version 3.0 predicted the model without the beam, so the
+      direction-dependent solutions absorbed it. The option
+      :term:`wsclean_predict_beam_interval` of version 2.2, which sets how often
+      the beam is updated, is restored. It must now be more than 0.
+    - With :term:`use_wsclean_predict`, each calibration solve now starts from
+      the model with the solutions of the earlier solves of the cycle applied,
+      as with the other prediction methods. Earlier versions gave the later
+      solves, such as the medium-phase and slow-gain solves, the model without
+      those solutions, so they solved again for the corrections that the
+      earlier solves had already found.
+      The same applied to the direction-independent ``["fast_phase",
+      "medium_phase", "slow_gains"]`` strategy, which is fixed as well.
+    - With :term:`use_image_based_predict` or :term:`use_wsclean_predict`, the
+      calibration no longer fails when a flux-scale normalization is applied and
+      there is more than one calibration patch, and it no longer changes the
+      normalization h5parm, which may be the :term:`input_normalization_h5parm`.
+      Earlier versions gave the file itself one direction per calibration patch,
+      which DP3 cannot use when it divides the data by the normalization, and
+      which imaging and later cycles with a different number of patches could
+      not use either. An :term:`input_normalization_h5parm` that was rewritten in
+      this way should be replaced by the original file.
+    - With :term:`use_wsclean_predict`, WSClean now predicts the model only for
+      the time range of each calibration chunk, which DP3 copies from the input
+      data. Earlier versions copied the whole Measurement Set for every chunk
+      and predicted all of it. The model image of each frequency band is drawn
+      once, instead of once for every chunk, and WSClean predicts the model of
+      each calibration patch for all bands in one run, reusing the data that it
+      reordered for the first patch. WSClean also now divides the model by the beam
+      applied to the data in :term:`data_colname`, instead of the one applied to
+      the ``DATA`` column.
+    - With :term:`use_wsclean_predict`, WSClean now predicts the model from the
+      model images at their own resolution. It resampled them to the resolution
+      of the longest baseline when their cells were smaller than needed, which
+      changed the model by up to 1%.
+    - With :term:`use_wsclean_predict`, the calibration solutions now record the
+      sky position of each calibration patch. DP3 has no position for a model
+      that WSClean predicts, so earlier versions recorded the same position for
+      every patch. The slow-gain normalization therefore did not scale its limit
+      with the distance of each patch from the phase centre (see
+      :term:`scale_normalization_delta`), and, in cycles with only one
+      phase solve, imaging applied the solutions of one patch to every facet.
+      With a single patch, its solutions recorded a placeholder position (RA 0,
+      Dec 90).
+    - With :term:`use_wsclean_predict`, the direction-dependent solves no longer
+      start from the solutions of the previous cycle. DP3 does not know the
+      positions of the model columns that WSClean predicts, so it started every
+      direction from the solutions of the same one, which could make the solves
+      of the other directions converge to wrong phases.
+    - With :term:`use_image_based_predict`, a calibration sky model whose
+      sources have different numbers of spectral indices is now predicted
+      correctly. WSClean drew the higher spectral terms of the sources with
+      fewer indices from values beyond the end of their lists, which made the
+      model wrong by many orders of magnitude. Each source is now drawn with
+      its list padded with zeros, and with an explicit ``LogarithmicSI`` value
+      as DP3 reads it: WSClean read a blank value under a default of ``false``
+      in the ``FORMAT`` line, or a value such as ``False``, as true. With
+      :term:`use_wsclean_predict`, the model images are now drawn from the same
+      copy, so such ordinary polynomial spectra are no longer drawn as
+      logarithmic ones either.
+    - With :term:`use_image_based_predict`, the spectra of the sources now
+      follow the sky model across the whole band. The model images were drawn
+      for 1 MHz around the reference frequency of the sky model, and the
+      polynomial that WSClean fits to a logarithmic spectrum there was
+      extrapolated to the other channels: for a spectral index of -0.8, the
+      model was wrong by 2% at the edges of a 120-168 MHz band, and by about
+      15% at 30 and 80 MHz. The model images are now drawn for the band of the
+      data, with enough spectral terms to follow a logarithmic spectrum of
+      index -0.8 to 0.1% (for example, 4 terms for 110-190 MHz and 6 for 30-80
+      MHz, up to 8, with a warning if 8 terms do not suffice). Each term is one
+      more model image to draw and predict from, so prediction from a sky model
+      with logarithmic spectra takes longer and needs more memory: WSClean
+      keeps every term in memory for each thread that draws them. When the
+      terms of a model image would together exceed 1 GB, its pixels are made
+      no smaller than a third of the imaging cells, as for a model image of
+      more than 16384 pixels on a side. Rapthor now stops with an error before
+      drawing model images that are still too large for WSClean to draw with
+      more than one thread, and draws them with at least two threads, as
+      WSClean 3.7 can hang with one. Sky
+      models with ordinary polynomial spectra, such as those that Rapthor makes
+      after the first cycle, keep their own number of terms. The model images
+      of screen generation are now drawn at the centre of the band.
+    - With the full beam (:term:`use_array_beam` = ``False``), the beam applied
+      to the input data is now undone whether or not the data are
+      concatenated, so that calibration and prediction do not model the beam
+      on data that are already corrected for it. Earlier versions undid it
+      only in concatenated data. This writes a copy of the data at the start
+      of the run. A run whose other operations started without this step, such
+      as a full-beam run started with an earlier version, stops with
+      instructions to reset it, as its results come from the data as they were.
+    - Self calibration now uses a minimum time of each observation, set by
+      :term:`min_selfcal_data_minutes` (30 minutes by default), or 20% of the
+      observation if that is longer, rather than a fraction. The
+      ``selfcal_data_fraction`` option is ignored with a warning. A shorter
+      observation is used in full. Otherwise, the time is taken in ranges
+      spread evenly over the observation. Each range is the fewest whole
+      solution intervals (of the longest solve of the selfcal cycles) that last
+      at least 10 minutes, so that the data are not cut into many short pieces.
+      The number of ranges is the time to use divided by the length of a range,
+      rounded to the nearest whole number, but at least one. A
+      :term:`final_data_fraction` below 1 is rounded in the same way.
+    - The data are chunked in time for each selfcal cycle, using the longest
+      solution interval of the solves done in that cycle (now including the
+      medium-phase solve). Earlier versions used the longest fast-phase,
+      slow-gain or full-Jones interval of all selfcal cycles, whether or not
+      those solves were done. All selfcal cycles still use the same data,
+      chosen with the longest interval of any selfcal cycle, so that their
+      images can be compared, but cycles that solve only for phases can split
+      them into more chunks and spread them over more nodes. A cycle that does
+      not calibrate keeps the chunks of the cycle before it. When a cycle needs
+      different chunks from the cycle before it, they are cut from the data of
+      that cycle, so outliers that an earlier cycle peeled are not peeled
+      again, and every number of nodes calibrates the same peeled data.
+    - Chunks now hold whole numbers of the longest solution interval of the
+      cycle, counted in samples as DP3 counts them, so that only the end of an
+      observation, or of each time range chosen with a longer interval of
+      another selfcal cycle, holds a partial longest interval with fewer
+      samples. When a node would otherwise be idle, a partial interval gets a
+      chunk of its own, which gives the same solutions, as DP3 solves it on its
+      own either way. Shorter solution intervals can still be cut at the chunk
+      edges: with 8-second samples, for example, a 15-sample medium-phase
+      interval is not a whole number of 4-sample fast-phase intervals. Earlier
+      versions split the data into chunks with equal numbers of samples, so the
+      last solution interval of most chunks was partial.
+    - The final cycle is now done when :term:`skip_final_major_iteration` (the
+      default), :term:`save_image_cube` or :term:`save_residual_visibilities` is
+      set, even if the last selfcal cycle used the same settings and data, as
+      only the final cycle does the final WSClean major iteration and writes
+      these products. Earlier versions skipped it, so the final image lacked
+      that iteration and these products were not written, when the final
+      strategy step matched the last selfcal step and
+      :term:`final_data_fraction` equalled ``selfcal_data_fraction``.
 
 
 Version 3.0 (unreleased)
@@ -67,6 +324,17 @@ This release includes the following changes:
     - The number of cores used to filter the sky model with PyBDSF can now be
       set with :term:`filter_skymodel_ncores`. By default, :term:`max_threads`
       cores are used, as before.
+    - The number of parallel gridding tasks of WSClean is now chosen for each
+      imaging sector from the number of facets inside its image, the output
+      channels per node and the number of threads that WSClean actually uses
+      (see :term:`parallel_gridding_tasks`). When :term:`shared_facet_rw` is
+      enabled, shared facet reads and writes are used unless they would more
+      than halve the number of parallel gridding tasks. For data averaged in
+      frequency with baseline-dependent averaging, sharing needs a WSClean
+      build from 18 November 2026 or later.
+    - Imaging with MPI (:term:`use_mpi`) makes better use of the nodes when
+      facets are used: all facets of an output channel are sent to its node
+      together, and a sector uses no more nodes than it has output channels.
     - An :term:`input_h5parm` with direction-independent solutions can now be
       used in image-only cycles. Its solutions are applied before imaging, and
       no input sky model is needed. When no calibration is done, the solution
@@ -83,9 +351,8 @@ This release includes the following changes:
       applied.
     - ``field-solutions.h5`` now always holds the slow-gain amplitudes when
       the ``slow_gains`` solve is done.
-    - The flux-scale normalization is now applied to the model used in the
-      slow-gain solve. With :term:`use_wsclean_predict`, DP3 cannot apply the
-      normalization to the model and Rapthor logs a warning.
+    - The flux-scale normalization is now applied to the data before the
+      calibration solves, with every kind of model prediction.
     - The prediction before a direction-independent solve can now apply
       a flux-scale normalization when no other solutions are applied.
     - Ensured that for :term:`dde_method` = ``single``, the direction-dependent

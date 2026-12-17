@@ -61,6 +61,8 @@ The available options are described below under their respective sections.
 
     data_colname
         Data column to be read from the input MS files (default = ``DATA``).
+        Every input MS file must have this column: Rapthor checks this when it
+        starts and stops with an error that lists the files without it.
 
     generate_initial_skymodel
         Generate an initial target sky model from the input data (default = ``True``).
@@ -125,14 +127,40 @@ The available options are described below under their respective sections.
         making a custom strategy file.
 
     selfcal_data_fraction
-        Fraction of data to use (default = 0.2). If less than one, the input data are
-        divided by time into chunks that sum to the requested fraction, spaced out evenly
-        over the full time range. Using a low value (0.2 or so) is strongly recommended
-        for typical 8-hour, full-bandwidth observations.
+        No longer used: if it is set, Rapthor logs a warning and ignores it. Use
+        :term:`min_selfcal_data_minutes` instead.
+
+    min_selfcal_data_minutes
+        Minimum time in minutes of each observation to use for self calibration
+        (default = 30). Rapthor uses this time or 20% of the observation, whichever is
+        longer, or all of an observation that is shorter. 
+
+        When only part of an observation is used, it is taken in time ranges spread
+        evenly over the observation, preferring its high-elevation part. Each range is
+        the fewest whole solution intervals of the longest solve of all selfcal cycles
+        (see :term:`calibration_strategy`) that last at least 10 minutes, so that short
+        solves do not cut the data into many short pieces. The number of ranges is the
+        time to use divided by the length of a range, rounded to the nearest whole number,
+        but at least one. With 10-minute solves, for example, 96 minutes (20%) of an 8-hour
+        observation are ten ranges, and 30 minutes of a 2-hour observation are three.
+
+        All selfcal cycles use the same data, so that the convergence check compares
+        images of the same data: the ranges are chosen with the longest solution
+        interval of all selfcal cycles. When there are fewer ranges than nodes, each
+        cycle splits each range into as many chunks of whole solution intervals of its
+        own solves as fit on the nodes at once, so cycles that solve only for phases,
+        such as the first cycles of the default strategy, can use more chunks, which
+        can be shorter than 10 minutes. When a cycle's chunks differ from those of the
+        cycle before it, the data are chunked again: once the outliers are peeled, the
+        new chunks are cut from the peeled data, so the outliers are not peeled again.
+        A cycle that does not calibrate keeps the chunks of the cycle before it, whose
+        solutions it applies.
 
     final_data_fraction
-        A final data fraction can be specified (default = 1.0) such that a final
-        processing pass (i.e., after selfcal finishes) is done with a different fraction.
+        Fraction of the data to use in the final processing pass, i.e., after selfcal
+        finishes (default = 1.0). When it is less than one, time ranges are used as in
+        self-calibration (see :term:`min_selfcal_data_minutes`), and their number is
+        rounded in the same way, so the fraction used can differ from the requested one.
 
     ntimes_to_repeat_final_cycle
         Number of times to repeat the final cycle, if done (default = 0). Setting this
@@ -168,9 +196,11 @@ The available options are described below under their respective sections.
         solutions (default = None). This file is used if no full-Jones
         calibration is to be done: it is used in every cycle until a
         ``full_jones`` solve in the calibration strategy (see :doc:`strategy`)
-        replaces it. The solutions are applied to the data before the
-        direction-dependent solves, separately from the scalar phase or
-        diagonal slow-gain products supplied through :term:`input_h5parm`. If
+        replaces it, including cycles that only image. The solutions are
+        applied to the data before any other solutions, before the
+        direction-independent and direction-dependent solves and before
+        imaging, separately from the scalar phase or diagonal slow-gain
+        products supplied through :term:`input_h5parm`. If
         the visibilities are averaged before calibration (see
         :term:`average_visibilities <average_visibilities (calibration)>`), the
         averaging is limited so that it fits the time and frequency spacing of
@@ -180,9 +210,6 @@ The available options are described below under their respective sections.
         Full path to an H5parm file with flux-scale normalization solutions (default =
         None). This file is used if no flux-scale normalization is to be done: it
         is used in every cycle until a cycle with :term:`do_normalize` replaces it.
-        Before imaging, the corrections are applied to the data. During calibration
-        and when sources are subtracted, the data are left unchanged and the
-        corrections scale the predicted model to the flux scale of the data instead.
 
     facet_layout
         Full path to a text file that defines the facet layout (default = None). This file
@@ -215,6 +242,11 @@ The available options are described below under their respective sections.
 
             The ``hybrid`` mode should be considered experimental.
 
+            IDGCal solves the screens against the calibration sky model at the
+            centre of the band of the data only, so the spectral indices of the
+            sources are ignored, although the model images are still drawn with
+            all their spectral terms, at a cost in memory and time.
+
 
 .. _parset_calibration_options:
 
@@ -231,12 +263,46 @@ The available options are described below under their respective sections.
         Use image-based prediction (default = ``False``)? Image-based prediction can be
         faster than the normal prediction, especially for large sky models.
 
+        The sky model is drawn into a model image whose pixels are small enough for
+        the longest baseline of the data at its highest frequency, whatever the
+        :term:`cellsize_arcsec` of the imaging, and which covers all sources (see
+        `Sky model resampling
+        <https://wsclean.readthedocs.io/en/latest/skymodel_resampling.html>`_ in the
+        WSClean documentation). Its size therefore grows with the longest baseline
+        and the extent of the sky model. If it would exceed 16384 pixels on a side,
+        or its spectral terms together would exceed 1 GB (WSClean keeps all of them
+        in memory for each thread that draws them), its pixels are made no smaller
+        than a third of :term:`cellsize_arcsec` instead, to limit the memory that it
+        needs, and Rapthor logs a warning that gives the longest baseline for which
+        the model is then correct. Rapthor also logs a warning when the image is
+        still that large.
+        WSClean draws the image in the SIN projection, which shows only the sky in
+        front of the phase center, so Rapthor stops with an error if the sky model has
+        sources so far from the phase center that the image would reach beyond the
+        horizon.
+
+        Baseline-dependent averaging in the calibration (see :term:`bda_timebase
+        <bda_timebase (calibration)>`) averages the predicted model with the data,
+        after the beam and the corrections are applied.
+
+        DP3 evaluates the beam once for each calibration patch, at the patch
+        position, whereas prediction from the sky model evaluates it for each source
+        unless :term:`onebeamperpatch` is enabled. The spectrum of each source is
+        represented by a polynomial across the band of the data: an ordinary
+        polynomial spectrum exactly, and a logarithmic spectrum with enough terms
+        (up to 8) to follow a spectral index of -0.8 to within 0.1% across up to two
+        octaves; steeper spectra are followed less closely, to about 0.9% for an
+        index of -2 at 30-80 MHz and 1.6% across two octaves. Each term is one more
+        model image, which WSClean keeps in memory for each thread that draws it and
+        DP3 predicts from, so more terms need more memory and time.
+
         .. note::
 
-            Currently, correction for time and frequency smearing cannot be done
-            when image-based prediction is used. If the averaging of the input data
-            is such that time or frequency smearing is significant within the field
-            of view of interest, then the use of image-based prediction is not
+            Time and frequency smearing cannot be included in the model when this
+            option is used (see :term:`correct_time_frequency_smearing
+            <correct_time_frequency_smearing (calibration)>`). If the averaging of
+            the input data is such that time or frequency smearing is significant
+            within the field of view of interest, then the use of this option is not
             recommended.
 
     use_wsclean_predict
@@ -244,17 +310,56 @@ The available options are described below under their respective sections.
         (default = ``False``)? This is an alternative image-based prediction path for
         large sky models. It is mutually exclusive with :term:`use_image_based_predict`;
         if both are enabled, Rapthor keeps ``use_wsclean_predict`` and disables
-        ``use_image_based_predict``. Direction-independent solutions are still applied
-        to the data before the solves. Note that DP3 cannot apply the flux-scale
-        normalization to model data columns, so with this option the slow-gain
-        amplitudes absorb the normalization instead; Rapthor logs a warning when this
-        happens.
+        ``use_image_based_predict``. The model images have the same pixels and extent
+        as for :term:`use_image_based_predict`, but one is drawn for each band of
+        :term:`wsclean_predict_bw`, with one spectral term. Both paths draw from a copy
+        of the calibration sky model that gives each source an explicit
+        ``LogarithmicSI`` value, as DP3 reads it. Direction-independent solutions are
+        still applied to the data before the solves, as is the flux-scale
+        normalization.
+        Baseline-dependent averaging in the calibration (see :term:`bda_timebase
+        <bda_timebase (calibration)>`) averages the predicted model with the data,
+        after the beam and the corrections are applied.
+        WSClean applies the full beam, whatever the setting of :term:`use_array_beam`,
+        divided by the beam already applied to the data. It evaluates the beam once for
+        each calibration patch, at the patch position, whereas prediction from the sky
+        model evaluates it for each source unless :term:`onebeamperpatch` is enabled. If
+        :term:`correct_time_frequency_smearing
+        <correct_time_frequency_smearing (calibration)>` is enabled, WSClean includes
+        the time and frequency smearing of the data in the model, also evaluated at
+        the patch position.
+        WSClean predicts each band of :term:`wsclean_predict_bw` from the model at
+        its centre frequency, so the model spectrum is flat within each band: for a
+        spectral index of -0.8 and the default 2 MHz bands, the model is wrong by up
+        to about 0.5% at the band edges at 150 MHz and about 2.7% at 30 MHz, and
+        smaller bands reduce this error.
+
+        The solves do not start from the solutions of the previous cycle, as they
+        do with the other prediction methods. DP3 starts each direction from the
+        earlier solution nearest to it on the sky, but it does not know the
+        positions of the model columns that WSClean predicts, so it would start
+        every direction from the same earlier solution. The solves may therefore
+        need more iterations to converge.
+
+        WSClean predicts into an uncompressed copy of the data of each calibration
+        time chunk, which is kept in :term:`dir_working` and removed when the
+        calibration has finished. Each copy also holds one model column per
+        calibration patch, each as large as the data.
 
     wsclean_predict_bw
         Bandwidth in Hz for each model image drawn during WSClean-based prediction
         (default = ``2e6``). Wide-band data are split into channel groups no wider
-        than this value before model images are drawn and predicted into temporary
-        model-data columns.
+        than this value, and a model image is drawn for each group. WSClean predicts
+        the model of each calibration patch for all groups at once. The model
+        spectrum is flat within each group (see :term:`use_wsclean_predict`), so
+        smaller groups follow the source spectra more closely, at the cost of more
+        model images.
+
+    wsclean_predict_beam_interval
+        Time interval in seconds at which WSClean updates the beam that it applies to
+        the model during WSClean-based prediction (default = ``120``). It must be more
+        than 0; an interval no longer than the integration time of the data updates the
+        beam at every time sample (see :term:`use_wsclean_predict`).
 
     llssolver
         The linear least-squares solver to use (one of ``qr``, ``svd``, or ``lsmr``;
@@ -279,11 +384,15 @@ The available options are described below under their respective sections.
         also reduce the quality when the patches are large.
 
     use_array_beam
-        Use the DP3 array-factor beam mode during prediction (default = ``True``)? When
-        disabled, DP3 uses the full beam mode. When only the array beam is used, a small
-        beam error remains in the data, caused by not correcting for the differential
-        element beam. Use of the array beam leads to four times faster predict compared to
-        using the full beam.
+        Use the array-factor beam mode when DP3 predicts the calibration model (default =
+        ``True``)? This applies to prediction from the sky model and from model images (see
+        :term:`use_image_based_predict`). When disabled, DP3 uses the full beam mode. When
+        only the array beam is used, a small beam error remains in the data, caused by not
+        correcting for the differential element beam. DP3 predicts about four times faster
+        with the array beam than with the full beam. Prediction with WSClean (see
+        :term:`use_wsclean_predict`) always uses the full beam. With the full beam, the
+        beam applied to the input data (for example by LINC) is undone at the start of
+        the run, which writes a copy of the data (see :ref:`structure`).
 
     parallelbaselines
         Parallelize model calculation over baselines, instead of parallelizing over
@@ -420,14 +529,8 @@ The available options are described below under their respective sections.
         .. note::
 
             Direction-dependent solution intervals are not currently supported;
-            they will be re-enabled in a future update.
-
-        .. note::
-
-            Currently, only :term:`solveralgorithm` = ``directioniterative`` is supported
-            when using direction-dependent solution intervals. If direction-dependent
-            solution intervals are activated and a different solver is specified, the
-            solver will be automatically switched to the ``directioniterative`` one.
+            they will be re-enabled in a future update. A value greater than 1 is
+            reset to 1 and does not change :term:`solveralgorithm`.
 
     dd_smoothness_factor
         Maximum factor by which the smoothnessconstraint can be increased, so that
@@ -454,7 +557,18 @@ The available options are described below under their respective sections.
         calibration, in m (default = 20000). A value of 0 will disable the averaging.
         Depending on the solution time step used during the calibration,
         activating this option may improve the speed of the solve and lower the memory
-        usage during solving.
+        usage during solving. The short baselines are averaged over no more than the
+        shortest solution interval of the direction-dependent solves of the cycle,
+        including any medium-phase or full-Jones solves, and keep at least one
+        channel in each of their solution intervals in frequency.
+
+        .. note::
+
+            DP3 builds without commit 31211497 ("Support initial solutions in
+            the BDA version of DDECal", December 2026), including DP3 6.6,
+            ignore the initial solutions of a solve whenever BDA is used, which
+            is the default. The solves then do not start from the solutions of
+            the earlier cycles.
 
     bda_frequencybase (calibration)
         Maximum baseline used in baseline-dependent frequency averaging (BDA) during the
@@ -511,7 +625,8 @@ The available options are described below under their respective sections.
         data. If :term:`correct_time_frequency_smearing
         <correct_time_frequency_smearing (calibration)>` is enabled, the model
         visibilities predicted from the sky model include the smearing caused by
-        the averaging. Image-based prediction does not correct for smearing.
+        the averaging. Prediction from model images with
+        :term:`use_image_based_predict` does not include the smearing.
 
         .. note::
 
@@ -740,7 +855,12 @@ The available options are described below under their respective sections.
         ``True`` and more than one node can be allocated to each WSClean job (i.e.,
         ``max_nodes`` / ``num_images`` >= 2), then distributed imaging will be used (only
         available if :term:`batch_system` = ``slurm`` or ``slurm_static``). WSClean is
-        started with ``mpirun``, with one process on each node.
+        started with ``mpirun``, with one process on each node. WSClean
+        distributes the output channels over the nodes, so a sector uses no
+        more nodes than it has output channels. With facets, all facets of
+        an output channel are sent to its node together (WSClean's
+        ``-compound-tasks``, or shared reads and writes if
+        :term:`shared_facet_rw` is used), so that no node waits for work.
 
         .. note::
 
@@ -755,12 +875,43 @@ The available options are described below under their respective sections.
             full reduction.
 
     shared_facet_rw
-        When using facet-based imaging runs WSClean with the options
-        -shared-facet-reads and -shared-facet-writes
-        (https://wsclean.readthedocs.io/en/latest/facet_based_imaging.html#enabling-shared-reads).
+        Permit WSClean's ``-shared-facet-reads`` and ``-shared-facet-writes``
+        during facet imaging (default = ``False``). With sharing, WSClean reads
+        the data of an output channel once for all facets and grids the facets
+        of one channel at a time. Without sharing, it reads and grids every
+        facet of every output channel separately. When requested, Rapthor
+        chooses both flags together for each sector, and uses sharing unless
+        it would more than halve the number of parallel gridding tasks:
+
+        * One facet: sharing is disabled.
+        * Two or more facets: sharing is enabled when the number of parallel
+          gridding tasks with sharing is at least half the number without
+          sharing. Otherwise sharing is disabled.
+
+        The number of parallel gridding tasks respects the requested
+        :term:`parallel_gridding_tasks`, :term:`max_cores`, and WSClean's actual
+        thread budget. The number of facets is the number of calibration
+        facets that overlap with the image of the sector, since WSClean skips
+        the other facets; DD-PSF regions do not count. Sectors with different
+        numbers of facets or output channels may use different sharing modes.
+        Setting this option to ``False`` disables sharing at every facet count
+        and node count.
+
+        For data averaged in frequency with baseline-dependent averaging
+        (:term:`bda_frequencybase (imaging)`, on by default), sharing needs a
+        WSClean build from 18 November 2026 or later. WSClean 3.8 and earlier
+        stop with "Can't use bulk inversion with BDA yet". With those
+        versions, set :term:`bda_frequencybase (imaging)` to 0 to use sharing.
+
+        This resource-based comparison is an experimental heuristic, not a
+        measured performance crossover. See the
+        `WSClean facet documentation
+        <https://wsclean.readthedocs.io/en/latest/facet_based_imaging.html#enabling-shared-reads>`_.
 
         .. warning::
-            This option is currently experimental and should be used with caution.
+            This option and its selection policy are experimental. Shared I/O
+            can save repeated reads and writes, but gain/beam corrections and
+            facet geometry can outweigh those savings.
 
     reweight
         Reweight the visibility data before imaging (default = ``False``). If ``True``,
@@ -896,11 +1047,24 @@ for how these options are used.
         When :term:`batch_system` is ``slurm`` or ``slurm_static``, the number
         of nodes of the cluster to use. The default is 0, which results in a
         value of 1 for ``single_machine`` and 12 for the Slurm batch systems.
-        Set this to the number of nodes in your Slurm job. When all of the data
-        are used (a data fraction of 1), each observation is split in time
-        into up to this many balanced chunks, subject to the minimum calibration
-        duration and two samples per chunk, so that the nodes can work on them
-        at the same time.
+        Set this to the number of nodes in your Slurm job. Each observation is
+        split in time into chunks that the nodes can work on at the same time.
+        When all of an observation is used, it is split into up to this many
+        balanced chunks; when only part of it is used, each of its time ranges
+        is a chunk, or is split into several when there are fewer ranges than
+        nodes (see :term:`min_selfcal_data_minutes`). Each chunk holds a whole
+        number of the longest calibration solution intervals of the cycle and
+        at least two samples, so cycles that solve only for phases can use more
+        chunks than cycles that also solve for slow gains. All selfcal cycles
+        use the same data, chosen with the longest solution interval of any of
+        them, and cycles that split them into the same chunks share them, so
+        that the data are not chunked again between them. Only the last chunk
+        of the observation, or of each time range when only part of the
+        observation is used, may also hold part of an interval: the ranges are
+        whole numbers of the longest interval of any selfcal cycle, which need
+        not be a whole number of the cycle's own. With 4-minute solves in one
+        cycle and 10-minute solves in a later one, for example, each 10-minute
+        range ends with half a 4-minute interval in the first cycle.
 
     local_dask_workers
         Number of Dask workers to start when Rapthor uses the ``single_machine``
@@ -990,11 +1154,75 @@ for how these options are used.
         ``max_threads``, but not more than 14).
 
     parallel_gridding_tasks
-        Number of task groups WSClean can use for parallel gridding. If this is
-        set to 0 (default), Rapthor uses ``max_threads // 8`` with a minimum of
-        1. During imaging, Rapthor reduces the value when there are fewer facet
-        or channel work units available, and chooses a divisor of
-        :term:`max_cores` so gridding threads are distributed evenly.
+        Number of task groups WSClean can use for parallel gridding. This
+        option is not used when screens are applied, because WSClean cannot
+        grid in parallel in that case. If this is
+        set to 0 (default), Rapthor uses one task for every eight threads of
+        WSClean (:term:`max_threads` locally, or :term:`cpus_per_task` with
+        MPI), with a minimum of 1. Rapthor caps the value by
+        :term:`max_cores` and by
+        the gridding work that is available on a node. With shared facet I/O
+        this is the number of facets. Without sharing, it is the number of
+        output channels per node (rounded down, with a minimum of one) times
+        the number of facets, or the output channels per node when facets are
+        not used.
+        It then prefers a value that divides WSClean's actual ``-j`` thread
+        count (:term:`max_threads` locally, or :term:`cpus_per_task` with MPI),
+        so that every task gets the same number of threads. If that would give
+        up more than a quarter of the tasks, as with a prime number of threads,
+        the capped value is used and WSClean rounds the threads per task up.
+
+        For example, with 20 output channels, 192 threads per rank,
+        ``max_cores = 192`` and a requested limit of 24 tasks, the number of
+        parallel gridding tasks is as follows when :term:`shared_facet_rw` is
+        enabled:
+
+        .. list-table:: Parallel gridding tasks for 20 output channels
+            :header-rows: 1
+
+            * - Nodes
+              - 1 facet
+              - 2 facets
+              - 6 facets
+              - 12 facets
+              - 24 facets
+            * - 1
+              - 16
+              - 24
+              - 24
+              - 12 (shared)
+              - 24 (shared)
+            * - 3
+              - 6
+              - 12
+              - 24
+              - 12 (shared)
+              - 24 (shared)
+            * - 5
+              - 4
+              - 8
+              - 24
+              - 12 (shared)
+              - 24 (shared)
+            * - 10
+              - 2
+              - 2 (shared)
+              - 6 (shared)
+              - 12 (shared)
+              - 24 (shared)
+            * - 20
+              - 1
+              - 2 (shared)
+              - 6 (shared)
+              - 12 (shared)
+              - 24 (shared)
+
+        When :term:`shared_facet_rw` is disabled, sharing is never used. The
+        cells that are marked as shared then have the same number of tasks or
+        twice as many. These examples describe the policy, not measured
+        optimal node counts or runtimes.
+        The facet count, sharing mode, channels, nodes, threads and
+        gridding concurrency are recorded in the Rapthor log for each sector.
 
     local_scratch_dir
         Full path to a local disk on the nodes for the temporary files of each
@@ -1010,6 +1238,11 @@ for how these options are used.
         If this parameter is not set, WSClean writes its temporary files to
         :term:`dir_working`, and the other commands use the default temporary
         directory of the node.
+
+        With :term:`use_wsclean_predict`, WSClean keeps the reordered data of a
+        calibration time chunk here while it predicts the model of each
+        calibration patch, which needs space for about one copy of the data of
+        the chunk.
 
         When Rapthor is run on a single machine, the Dask workers that it
         starts also use this directory for their own temporary data. If you

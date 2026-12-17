@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from rapthor.lib.records import file_record
-from rapthor.lib.strategy import set_selfcal_strategy
+from rapthor.lib.strategy import set_image_strategy, set_selfcal_strategy
 from rapthor.operations.image.base import Image
 from rapthor.operations.image.diagnostics import report_sector_diagnostics
 from rapthor.operations.image.initial import ImageInitial
@@ -18,6 +18,7 @@ from rapthor.operations.image.plan import (
     adjust_parallel_gridding_tasks,
     build_image_applycal_steps,
     build_image_facet_solution_controls,
+    build_image_gridding_controls,
     build_image_mpi_resource_controls,
     build_image_prepare_data_steps,
     build_image_screen_interval,
@@ -183,6 +184,16 @@ def _initialize_operation(
     return operation
 
 
+def _mock_facet_count(monkeypatch, facet_count):
+    """
+    Set the number of facets that are found inside the image of every sector.
+    """
+    monkeypatch.setattr(
+        "rapthor.operations.image.base.count_facets_in_image",
+        lambda *args, **kwargs: facet_count,
+    )
+
+
 @pytest.fixture
 def h5parm_file(tmp_path):
     """
@@ -296,6 +307,28 @@ class TestImage:
             == field.imaging_sectors[0].observations[0].ms_filename
         )
 
+    @pytest.mark.parametrize(
+        "do_predict, expected_colname", [(True, "DATA"), (False, "CORRECTED_DATA")]
+    )
+    def test_set_input_parameters_reads_the_column_of_the_imaged_data(
+        self, field, do_predict, expected_colname
+    ):
+        """With a prediction, imaging reads the data the prediction chose for it (here
+        subtracted data, in DATA), and otherwise the observations' data."""
+        _prepare_field_for_image(field)
+        field.data_colname = "CORRECTED_DATA"
+        field.imaging_data_colname = "DATA"
+        field.do_predict = do_predict
+        for sector in field.imaging_sectors:
+            for obs in sector.observations:
+                obs.ms_imaging_filename = f"{obs.ms_filename}.subtracted"
+
+        image = Image(field=field, index=1)
+        image.set_parset_parameters()
+        image.set_input_parameters()
+
+        assert image.input_parms["data_colname"] == expected_colname
+
     def test_finalize(self, image):
         image.run()
         image.finalize()
@@ -382,25 +415,42 @@ class TestImage:
         image.run()
         assert image.is_done()
 
+    def test_wsclean_resources_are_logged_when_imaging_runs(self, image, caplog):
+        with caplog.at_level("INFO"):
+            image.run()
+        assert caplog.text.count("WSClean resources for sector_1: facets=1,") == 1
+
+        # On a restart, a finished operation is set up again but does not run
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            image.run()
+        assert "WSClean resources" not in caplog.text
+
     @pytest.mark.parametrize(
-        ("shared_facet_rw", "use_facets", "num_patches", "expected_shared_facet_rw"),
+        ("shared_facet_rw", "use_facets", "facet_count", "expected_local", "expected_mpi"),
         [
-            (True, True, 4, True),
-            (True, True, 1, False),
-            (True, True, 0, False),
-            (True, False, 4, False),
-            (False, True, 4, False),
+            (True, True, 6, (True, 6), (True, 6)),
+            (True, True, 5, (True, 4), (True, 4)),
+            (True, True, 4, (True, 4), (True, 4)),
+            (True, True, 3, (True, 3), (True, 3)),
+            (True, True, 2, (False, 6), (True, 2)),
+            (True, True, 1, (False, 4), (False, 1)),
+            (True, True, 0, (False, 4), (False, 1)),
+            (True, False, 6, (False, 4), (False, 1)),
+            (False, True, 6, (False, 6), (False, 6)),
         ],
     )
     @pytest.mark.parametrize("use_mpi", [True, False])
     def test_setting_shared_facet_rw(
         self,
         field,
+        monkeypatch,
         h5parm_file,
         shared_facet_rw,
         use_facets,
-        num_patches,
-        expected_shared_facet_rw,
+        facet_count,
+        expected_local,
+        expected_mpi,
         use_mpi,
     ):
         field.parset["imaging_specific"]["use_mpi"] = use_mpi
@@ -408,37 +458,224 @@ class TestImage:
         field.parset["imaging_specific"]["shared_facet_rw"] = shared_facet_rw
         field.parset["cluster_specific"]["parallel_gridding_tasks"] = 6
         field.parset["cluster_specific"]["max_cores"] = 12
+        field.parset["cluster_specific"]["max_threads"] = 12
+        field.parset["cluster_specific"]["cpus_per_task"] = 12
+        field.parset["cluster_specific"]["batch_system"] = (
+            "slurm_static" if use_mpi else "single_machine"
+        )
+        field.parset["cluster_specific"]["max_nodes"] = 3 if use_mpi else 1
         _prepare_field_for_image(field, h5parm_filename=h5parm_file)
-        field.num_patches = num_patches
+        _mock_facet_count(monkeypatch, facet_count)
         image = _initialize_operation(
             Image(field, index=1),
             do_predict=False,
             use_facets=use_facets,
         )
-        assert image.input_parms["shared_facet_rw"] is expected_shared_facet_rw
-        channels_out = int(image.input_parms["channels_out"][0])
-        channels_out_per_node = channels_out
+        expected_shared, expected_gridding = expected_mpi if use_mpi else expected_local
+        assert image.input_parms["channels_out"] == [4]
+        assert image.input_parms["shared_facet_rw"] == [expected_shared]
+        assert image.input_parms["parallel_gridding_tasks"] == [expected_gridding]
         if use_mpi:
-            expected_resources = build_image_mpi_resource_controls(
-                nsectors=len(field.imaging_sectors),
-                max_nodes=field.parset["cluster_specific"]["max_nodes"],
-                cpus_per_task=field.parset["cluster_specific"]["cpus_per_task"],
-                batch_system=image.batch_system,
-            )
-            assert image.input_parms["mpi_nnodes"] == expected_resources["mpi_nnodes"]
-            assert image.input_parms["mpi_cpus_per_task"] == expected_resources["mpi_cpus_per_task"]
-            channels_out_per_node = max(1, channels_out // expected_resources["mpi_nnodes"][0])
+            assert image.input_parms["mpi_nnodes"] == [3]
+            assert image.input_parms["mpi_cpus_per_task"] == [12]
 
-        expected_work_units = (
-            num_patches if use_facets and num_patches > 1 else channels_out_per_node
+    @pytest.mark.parametrize(
+        ("timebase", "frequencybase", "channels_are_regular"),
+        [
+            (0.0, 0.0, True),
+            (20000.0, 0.0, True),
+            (0.0, 5000.0, True),
+            (20000.0, 5000.0, True),
+            # BDA is not applied to observations with irregular channels
+            (20000.0, 5000.0, False),
+        ],
+    )
+    def test_shared_facet_rw_is_used_with_bda(
+        self,
+        field,
+        monkeypatch,
+        expected_image_output,
+        h5parm_file,
+        caplog,
+        timebase,
+        frequencybase,
+        channels_are_regular,
+    ):
+        field.parset["imaging_specific"]["shared_facet_rw"] = True
+        field.parset["cluster_specific"].update(
+            parallel_gridding_tasks=6, max_cores=12, max_threads=12
         )
-        assert image.input_parms["parallel_gridding_tasks"] == [
-            adjust_parallel_gridding_tasks(
-                max_cores=12,
-                parallel_gridding_tasks=6,
-                max_work_units=expected_work_units,
+        _prepare_field_for_image(field, h5parm_filename=h5parm_file)
+        field.image_bda_timebase = timebase
+        field.image_bda_frequencybase = frequencybase
+        field.observations[0].channels_are_regular = channels_are_regular
+        _mock_facet_count(monkeypatch, 6)
+        _mock_image_flow(monkeypatch, expected_image_output)
+        with caplog.at_level("WARNING"):
+            image = _initialize_operation(Image(field, index=1), do_predict=False, use_facets=True)
+
+        uses_bda = (timebase > 0 or frequencybase > 0) and channels_are_regular
+        assert ("bdaavg" in image.input_parms["prepare_data_steps"]) is uses_bda
+        assert image.input_parms["shared_facet_rw"] == [True]
+        with caplog.at_level("WARNING"):
+            image.run()
+        assert "Shared facet reads and writes" not in caplog.text
+
+    @pytest.mark.parametrize(
+        ("nodes", "expected"),
+        [
+            (1, [(False, 16), (False, 24), (False, 24), (True, 12), (True, 24)]),
+            (3, [(False, 6), (False, 12), (False, 24), (True, 12), (True, 24)]),
+            (5, [(False, 4), (False, 8), (False, 24), (True, 12), (True, 24)]),
+            (10, [(False, 2), (True, 2), (True, 6), (True, 12), (True, 24)]),
+            (20, [(False, 1), (True, 2), (True, 6), (True, 12), (True, 24)]),
+        ],
+    )
+    def test_benchmark_gridding_policy(self, nodes, expected):
+        for facets, controls in zip([1, 2, 6, 12, 24], expected):
+            assert (
+                build_image_gridding_controls(
+                    facet_count=facets,
+                    shared_facet_rw=True,
+                    channels_out=20,
+                    nnodes=nodes,
+                    num_threads=192,
+                    max_cores=192,
+                    parallel_gridding_tasks=24,
+                )
+                == controls
             )
-        ]
+
+    @pytest.mark.parametrize(
+        ("facets", "expected"),
+        [(11, (False, 24)), (12, (True, 12)), (23, (True, 23)), (24, (True, 24))],
+    )
+    def test_gridding_policy_shares_unless_it_more_than_halves_the_gridders(self, facets, expected):
+        assert (
+            build_image_gridding_controls(
+                facet_count=facets,
+                shared_facet_rw=True,
+                channels_out=20,
+                nnodes=3,
+                num_threads=192,
+                max_cores=192,
+                parallel_gridding_tasks=24,
+            )
+            == expected
+        )
+
+    def test_gridding_policy_accepts_numbers_as_strings(self):
+        assert build_image_gridding_controls(
+            facet_count="24",
+            shared_facet_rw=True,
+            channels_out="20",
+            nnodes="3",
+            num_threads="192",
+            max_cores="192",
+            parallel_gridding_tasks="24",
+        ) == (True, 24)
+
+    @pytest.mark.parametrize("nodes", [1, 3, 5, 10, 20])
+    @pytest.mark.parametrize("facets", [2, 4, 12, 16])
+    def test_gridding_policy_honours_explicitly_disabled_sharing(self, nodes, facets):
+        shared, _ = build_image_gridding_controls(
+            facet_count=facets,
+            shared_facet_rw=False,
+            channels_out=20,
+            nnodes=nodes,
+            num_threads=192,
+            max_cores=192,
+            parallel_gridding_tasks=24,
+        )
+        assert shared is False
+
+    @pytest.mark.parametrize(
+        ("nodes", "threads", "channels_out", "facets", "requested", "expected"),
+        [
+            (1, 64, 4, 30, 8, 8),
+            (4, 64, 4, 30, 8, 8),
+            (6, 48, 6, 40, 6, 6),
+            (3, 192, 20, 30, 24, 24),
+            (20, 192, 20, 12, 24, 12),
+        ],
+    )
+    def test_gridding_policy_grids_facets_in_parallel_without_sharing(
+        self, nodes, threads, channels_out, facets, requested, expected
+    ):
+        # Without shared I/O, WSClean grids every facet of every output channel
+        # as a separate task, so adding nodes must not serialise the facets
+        assert build_image_gridding_controls(
+            facet_count=facets,
+            shared_facet_rw=False,
+            channels_out=channels_out,
+            nnodes=nodes,
+            num_threads=threads,
+            max_cores=threads,
+            parallel_gridding_tasks=requested,
+        ) == (False, expected)
+
+    @pytest.mark.parametrize(
+        ("use_mpi", "max_threads", "cpus_per_task", "max_cores", "requested", "facets", "expected"),
+        [
+            (False, 8, 192, 192, 24, 2, (False, 8)),
+            (False, 10, 192, 192, 6, 2, (False, 5)),
+            (False, 192, 192, 4, 24, 2, (True, 2)),
+            (True, 192, 8, 192, 24, 2, (False, 8)),
+            (True, 192, 10, 192, 24, 2, (False, 10)),
+            (True, 8, 192, 192, 24, 2, (False, 12)),
+            (True, 192, 192, 4, 24, 2, (True, 2)),
+            (True, 192, 192, 192, 2, 2, (True, 2)),
+            (True, 192, 1, 192, 24, 2, (True, 1)),
+            (False, 8, 192, 192, 24, 12, (True, 8)),
+            (True, 192, 10, 192, 24, 12, (True, 10)),
+            (True, 192, 4, 192, 24, 4, (True, 4)),
+            (False, 4, 192, 192, 24, 4, (True, 4)),
+            (True, 192, 192, 2, 24, 2, (True, 2)),
+            # A request of 0 means one task per eight WSClean threads
+            (False, 16, 96, 96, 0, 12, (True, 2)),
+            (True, 16, 96, 96, 0, 12, (True, 12)),
+        ],
+    )
+    def test_gridding_policy_uses_wsclean_threads_and_respects_limits(
+        self,
+        field,
+        use_mpi,
+        max_threads,
+        cpus_per_task,
+        max_cores,
+        requested,
+        facets,
+        expected,
+    ):
+        field.use_mpi = use_mpi
+        field.parset["imaging_specific"].update(use_mpi=use_mpi, shared_facet_rw=True)
+        field.parset["cluster_specific"].update(
+            batch_system="slurm_static" if use_mpi else "single_machine",
+            max_nodes=3 if use_mpi else 1,
+            max_cores=max_cores,
+            max_threads=max_threads,
+            cpus_per_task=cpus_per_task,
+            parallel_gridding_tasks=requested,
+        )
+        image = Image(field, index=1)
+        image.facet_counts = [facets]
+        image.input_parms = {
+            "channels_out": [20],
+            "max_threads": max_threads,
+            "mpi_nnodes": [3],
+            "mpi_cpus_per_task": [cpus_per_task],
+        }
+
+        assert image._gridding_controls_for_sector(0, True) == expected
+
+    def test_gridding_policy_uses_one_gridder_for_screens(self, field):
+        field.parset["cluster_specific"].update(max_cores=192, parallel_gridding_tasks=24)
+        image = Image(field, index=1)
+        image.apply_screens = True
+        image.facet_counts = [0]
+        image.input_parms = {"channels_out": [20], "max_threads": 192}
+
+        assert image._gridding_controls_for_sector(0, True) == (False, 1)
 
     @pytest.mark.parametrize("solution_attr", ["di_h5parm_filename", "fulljones_h5parm_filename"])
     def test_set_parset_parameters_disables_facets_without_dd_facet_h5parm(
@@ -672,7 +909,7 @@ class TestImage:
                 False,
                 False,
                 False,
-                "[fastphase,fulljones]",
+                "[fulljones,fastphase]",
             ),
             (
                 {"dd": ["fast_phase", "medium_phase"]},
@@ -693,7 +930,7 @@ class TestImage:
                 False,
                 True,
                 True,
-                "[fastphase,slowgain,fulljones,normalization]",
+                "[fulljones,fastphase,slowgain,normalization]",
             ),
             (
                 {},
@@ -728,7 +965,7 @@ class TestImage:
                 False,
                 True,
                 True,
-                "[slowgain,fastphase,fulljones,normalization]",
+                "[fulljones,slowgain,fastphase,normalization]",
             ),
             (
                 {"di": ["full_jones"], "dd": ["fast_phase", "slow_gains"]},
@@ -757,7 +994,7 @@ class TestImage:
                 False,
                 False,
                 True,
-                "[fastphase,slowgain,fulljones]",
+                "[fulljones,fastphase,slowgain]",
             ),
             (
                 {"di": ["full_jones"], "dd": ["fast_phase", "slow_gains"]},
@@ -808,14 +1045,14 @@ class TestImage:
                 False,
                 True,
                 True,
-                "[slowgain,fulljones,normalization]",
+                "[fulljones,slowgain,normalization]",
             ),
             (
                 {"di": ["slow_gains", "full_jones"]},
                 False,
                 False,
                 True,
-                "[slowgain,fulljones]",
+                "[fulljones,slowgain]",
             ),
             # Edge case: slow_gains in strategy but no amplitude solutions present
             # (e.g. the slow-gain solve failed). slowgain must be omitted to prevent
@@ -930,6 +1167,63 @@ class TestImage:
 
         assert steps == ["fastphase", "slowgain"]
         assert selected_h5parm == "dd-solutions.h5"
+
+    @pytest.mark.parametrize(
+        "calibration_strategy, dd_h5parm, di_h5parm, use_facets, expected_steps",
+        [
+            (
+                {"dd": ["fast_phase", "slow_gains"]},
+                "dd-solutions.h5",
+                None,
+                False,
+                ["fulljones", "fastphase", "slowgain", "normalization"],
+            ),
+            (
+                {"di": ["slow_gains"]},
+                None,
+                "di-solutions.h5",
+                False,
+                ["fulljones", "slowgain", "normalization"],
+            ),
+            (
+                {"dd": ["fast_phase", "slow_gains"]},
+                "dd-solutions.h5",
+                None,
+                True,
+                ["fulljones", "normalization"],
+            ),
+            (
+                {"dd": ["fast_phase", "slow_gains"], "di": ["full_jones"]},
+                "dd-solutions.h5",
+                None,
+                False,
+                ["fulljones", "fastphase", "slowgain", "normalization"],
+            ),
+        ],
+        ids=["before-dd-steps", "before-di-steps", "facets", "with-full-jones-solve"],
+    )
+    def test_build_image_applycal_steps_places_supplied_fulljones(
+        self, calibration_strategy, dd_h5parm, di_h5parm, use_facets, expected_steps
+    ):
+        """A supplied full-Jones file is applied first, as calibration pre-applies it.
+
+        Calibration removes it from the data before the DI and DD solves. A
+        full_jones solve in the strategy does not move the step.
+        """
+        steps, selected_h5parm = build_image_applycal_steps(
+            calibration_strategy,
+            dd_h5parm=dd_h5parm,
+            di_h5parm=di_h5parm,
+            has_fulljones_h5parm=True,
+            use_facets=use_facets,
+            apply_amplitudes=True,
+            apply_normalizations=True,
+            apply_none=False,
+            apply_supplied_fulljones=True,
+        )
+
+        assert steps == expected_steps
+        assert selected_h5parm == (dd_h5parm or di_h5parm)
 
     @pytest.mark.parametrize(
         "preapply, average, bda_timebase, bda_frequencybase, regular, screens, expected_steps",
@@ -1061,24 +1355,26 @@ class TestImage:
         )
 
     @pytest.mark.parametrize(
-        "batch_system, max_nodes, nsectors, expected_nnodes",
+        "batch_system, max_nodes, channels_out, expected_nnodes",
         [
-            ("slurm_static", 8, 2, [4, 4]),
-            ("slurm", 8, 2, [3, 3]),
-            ("slurm", 2, 4, [1, 1, 1, 1]),
+            ("slurm_static", 8, [20, 20], [4, 4]),
+            ("slurm", 8, [20, 20], [3, 3]),
+            ("slurm", 2, [20, 20, 20, 20], [1, 1, 1, 1]),
+            # WSClean gives a node no work beyond one output channel per node
+            ("slurm_static", 12, [4, 20], [4, 6]),
         ],
     )
     def test_build_image_mpi_resource_controls(
-        self, batch_system, max_nodes, nsectors, expected_nnodes
+        self, batch_system, max_nodes, channels_out, expected_nnodes
     ):
         assert build_image_mpi_resource_controls(
-            nsectors=nsectors,
+            channels_out=channels_out,
             max_nodes=max_nodes,
             cpus_per_task=12,
             batch_system=batch_system,
         ) == {
             "mpi_nnodes": expected_nnodes,
-            "mpi_cpus_per_task": [12] * nsectors,
+            "mpi_cpus_per_task": [12] * len(channels_out),
         }
 
     def test_build_applycal_steps_uses_dd_h5parm_for_facets_without_preapply(
@@ -1155,6 +1451,134 @@ class TestImage:
 
         assert steps is None
         assert fulljones_h5parm is None
+
+    @pytest.mark.parametrize("with_input_h5parm", [False, True], ids=["fulljones-only", "both"])
+    def test_build_applycal_steps_applies_supplied_fulljones_in_image_only_run(
+        self, field, h5parm_file, tmp_path, with_input_h5parm
+    ):
+        """A supplied input_fulljones_h5parm is applied when the strategy only images.
+
+        The image strategy sets no calibration_strategy, so the field falls back to
+        the default one, which has no full-Jones solve. The supplied file has no
+        cycle number and must still be applied, as the CWL version did.
+        """
+        input_h5parm = tmp_path / "input_h5parm.h5"
+        input_h5parm.touch()
+        field.parset["regroup_input_skymodel"] = False
+        field.h5parm_filename = str(input_h5parm) if with_input_h5parm else None
+        field.parset["input_fulljones_h5parm"] = str(h5parm_file)
+        field.fulljones_h5parm_filename = str(h5parm_file)
+        field.scan_observations()
+        steps = set_image_strategy(field)
+        field.update(steps[0], index=1, final_cycle_number=0)
+        field.do_predict = False
+        field.image_pol = "I"
+        field.skip_final_major_iteration = True
+
+        image = Image(field=field, index=1)
+        image.use_facets = False
+        image.apply_normalizations = False
+        image.set_parset_parameters()
+
+        steps, _, fulljones_h5parm, _ = image._build_applycal_steps()
+
+        assert steps is not None
+        assert "fulljones" in steps.strip("[]").split(",")
+        assert fulljones_h5parm is not None
+        assert fulljones_h5parm["path"] == str(h5parm_file)
+
+    def test_image_only_run_with_only_supplied_fulljones_and_single_dde_method(
+        self, field, h5parm_file
+    ):
+        """An image-only run with only full-Jones solutions selects no DD direction.
+
+        Without a sky model the sectors have no central patch. The full-Jones
+        solutions are still applied before averaging, so the data are averaged
+        as when the DD solutions are pre-applied.
+        """
+        field.parset["regroup_input_skymodel"] = False
+        field.h5parm_filename = None
+        field.parset["input_fulljones_h5parm"] = str(h5parm_file)
+        field.fulljones_h5parm_filename = str(h5parm_file)
+        field.scan_observations()
+        steps = set_image_strategy(field)
+        field.update(steps[0], index=1, final_cycle_number=0)
+        field.image_pol = "I"
+        field.skip_final_major_iteration = True
+        field.dde_method = "single"
+        for sector in field.imaging_sectors:
+            # As without a sky model
+            del sector.central_patch
+
+        image = _initialize_operation(Image(field=field, index=1), do_predict=False)
+
+        assert image.preapply_dd_solutions is True
+        assert "central_patch_name" not in image.input_parms
+        assert image.input_parms["prepare_data_applycal_steps"] == "[fulljones]"
+        assert image.input_parms["fulljones_h5parm"]["path"] == str(h5parm_file)
+
+    @pytest.mark.parametrize(
+        "do_calibrate, use_facets, solution_dir, supplied, expected_steps",
+        [
+            (True, False, "input", True, "[fulljones,fastphase]"),
+            (False, False, "input", True, "[fulljones,fastphase]"),
+            (False, True, "input", True, "[fulljones]"),
+            (True, False, "old_run/solutions/calibrate_di_3", True, "[fulljones,fastphase]"),
+            (False, False, "old_run/solutions/calibrate_3", True, "[fulljones,fastphase]"),
+            (False, False, "solutions/calibrate_di_1", False, "[fastphase]"),
+        ],
+        ids=[
+            "supplied-calibrating",
+            "supplied-image-only",
+            "supplied-facets",
+            "supplied-from-earlier-di-run-calibrating",
+            "supplied-from-earlier-dd-run-image-only",
+            "solved-in-cycle-1",
+        ],
+    )
+    def test_build_applycal_steps_fulljones_outside_strategy(
+        self,
+        field,
+        h5parm_file,
+        tmp_path,
+        do_calibrate,
+        use_facets,
+        solution_dir,
+        supplied,
+        expected_steps,
+    ):
+        """Only the supplied full-Jones file is applied when the strategy has no full-Jones solve.
+
+        A file from Rapthor's own full-Jones solve belongs to the cycle that made it:
+        a later strategy without that solve calibrated without it.
+        """
+        fulljones_h5parm = tmp_path / solution_dir / "fulljones-solutions.h5"
+        fulljones_h5parm.parent.mkdir(parents=True)
+        fulljones_h5parm.touch()
+        _prepare_field_for_image(field, h5parm_filename=h5parm_file)
+        field.dd_h5parm_filename = str(h5parm_file)
+        field.dd_h5parm_cycle_number = 2 if do_calibrate else 1
+        field.fulljones_h5parm_filename = str(fulljones_h5parm)
+        if supplied:
+            field.parset["input_fulljones_h5parm"] = str(fulljones_h5parm)
+        else:
+            field.fulljones_h5parm_cycle_number = 1
+        field.calibration_strategy = {"dd": ["fast_phase"]}
+        field.do_image = True
+        field.do_calibrate = do_calibrate
+
+        image = Image(field=field, index=2)
+        image.use_facets = use_facets
+        image.apply_normalizations = False
+        image.set_parset_parameters()
+
+        steps, _, fulljones_record, _ = image._build_applycal_steps()
+
+        assert steps == expected_steps
+        if "fulljones" in expected_steps:
+            assert fulljones_record["path"] == str(fulljones_h5parm)
+        else:
+            assert fulljones_record is None
 
     def test_set_input_parameters_dd_slow_only_facets_get_h5parm(self, field, h5parm_file):
         """Single DD slow-gain phase solves still provide an h5parm to WSClean facets."""
@@ -1459,13 +1883,71 @@ class TestImageNormalize:
         assert image_normalize.imaging_parameters["robust"] == -0.5
         assert image_normalize.imaging_parameters["taper_arcsec"] == 24.0
 
+    @pytest.mark.parametrize("supplied", [True, False], ids=["supplied", "none"])
+    def test_supplied_fulljones_is_applied_without_scalar_solutions(
+        self, field, h5parm_file, supplied
+    ):
+        """The normalization image is corrected like the images it normalizes.
+
+        Without scalar solutions, a supplied full-Jones file is still applied to the
+        later images, so the flux scale must be measured on data corrected by it.
+        """
+        _prepare_field_for_normalize_image(field)
+        field.h5parm_filename = None
+        field.dde_method = "single"
+        if supplied:
+            field.parset["input_fulljones_h5parm"] = str(h5parm_file)
+            field.fulljones_h5parm_filename = str(h5parm_file)
+
+        image_norm = _initialize_operation(ImageNormalize(field, index=1), do_predict=False)
+
+        assert image_norm.apply_none is not supplied
+        # No solutions are applied after the averaging
+        assert image_norm.preapply_dd_solutions is True
+        assert "central_patch_name" not in image_norm.input_parms
+        if supplied:
+            assert image_norm.input_parms["prepare_data_applycal_steps"] == "[fulljones]"
+            assert image_norm.input_parms["fulljones_h5parm"]["path"] == str(h5parm_file)
+        else:
+            assert image_norm.input_parms["prepare_data_applycal_steps"] is None
+
     def test_finalize(self, image_normalize):
         image_normalize.run()
         image_normalize.finalize()
 
+    def test_finalize_saves_diagnostics_for_publishing(self, image_normalize):
+        image_normalize.run()
+
+        plots_dir = Path(image_normalize.parset["dir_working"]) / "plots" / image_normalize.name
+        diagnostics_path = Path(image_normalize.outputs["sector_diagnostics"][0]["path"])
+        assert diagnostics_path.parent == plots_dir
+        assert diagnostics_path.is_file()
+
     def test_run(self, image_normalize):
         image_normalize.run()
         assert image_normalize.is_done()
+
+    def test_facets_are_counted_in_the_image_that_wsclean_makes(
+        self, field, monkeypatch, h5parm_file
+    ):
+        # From the second cycle, the normalization sector is copied from an
+        # imaging sector with its image size, and imaged with 6" pixels
+        # instead, without a new image size
+        _prepare_field_for_image(field, h5parm_filename=h5parm_file)
+        field.imaging_sectors[0].imsize = [400, 300]
+        field.define_normalize_sector()
+        image_sizes = []
+
+        def fake_count_facets_in_image(facets, **image):
+            image_sizes.append((image["image_width_ra"], image["image_width_dec"]))
+            return 1
+
+        monkeypatch.setattr(
+            "rapthor.operations.image.base.count_facets_in_image", fake_count_facets_in_image
+        )
+        _initialize_operation(ImageNormalize(field, index=1), do_predict=False, use_facets=True)
+
+        assert image_sizes == [(pytest.approx(400 * 6 / 3600), pytest.approx(300 * 6 / 3600))]
 
     def test_save_model_image(self, field):
         field.parset["imaging_specific"]["save_filtered_model_image"] = True
@@ -1565,19 +2047,26 @@ def test_get_max_divisor_less_than_or_equal(number, limit, expected):
 
 
 @pytest.mark.parametrize(
-    ("max_cores", "requested_tasks", "max_work_units", "expected"),
+    ("num_threads", "requested_tasks", "max_work_units", "expected"),
     [
         (12, 8, 5, 4),
         (12, 6, 6, 6),
         (12, 99, 3, 3),
-        (11, 8, 4, 1),
+        (192, 24, 20, 16),
         (0, 0, 0, 1),
+        # No divisor of the thread count is close to the allowed task count
+        (11, 8, 4, 4),
+        (47, 8, 30, 8),
+        (94, 11, 30, 11),
+        (192, 24, 23, 23),
+        # Never more tasks than threads
+        (4, 24, 30, 4),
     ],
 )
-def test_adjust_parallel_gridding_tasks_caps_to_work_units_and_core_divisor(
-    max_cores, requested_tasks, max_work_units, expected
+def test_adjust_parallel_gridding_tasks_caps_to_work_units_and_prefers_thread_divisor(
+    num_threads, requested_tasks, max_work_units, expected
 ):
-    assert adjust_parallel_gridding_tasks(max_cores, requested_tasks, max_work_units) == expected
+    assert adjust_parallel_gridding_tasks(num_threads, requested_tasks, max_work_units) == expected
 
 
 @pytest.mark.parametrize("image_pol, makes_filtered_model", [("I", True), ("IQUV", False)])

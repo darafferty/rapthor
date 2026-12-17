@@ -39,8 +39,11 @@ OPERATION_ORDER = (
 # and the strategy is not read, so selecting any of them resets all of them.
 CALIBRATION_OPERATIONS = {"predict_nc", "calibrate", "predict_di", "calibrate_di"}
 # Logs with one JSON record per line, each naming its operation
-OPERATION_RECORD_LOGS = ("commands.jsonl", "tasks.jsonl")
+OPERATION_RECORD_LOGS = ("commands.jsonl", "tasks.jsonl", "data.jsonl")
 MAIN_LOG = "rapthor.log"
+# The sky-model processing of a cycle runs after these operations of the first
+# cycle and before all the others of its cycle
+PRE_SKYMODEL_OPERATIONS = {"concatenate", "initial_image"}
 _OPERATION_DIRECTORY = re.compile(r"(?P<operation>[a-z_]+?)(?:_(?P<index>[0-9]+))?")
 
 
@@ -114,11 +117,32 @@ def _reset_start(pipelines, selected):
             return position
 
 
+def skymodel_records(pipelines, start):
+    """
+    Return the names of the sky-model processing records reset from position 'start'.
+
+    The sky-model processing of a cycle has no operation directory, and its records
+    in the logs are named skymodels_<cycle>. They are reset with the operations
+    that run after it. When the reset starts part way through a cycle, the
+    operations that are kept were made from its sky models, so its records are
+    kept. A run that stopped during the processing of the cycle after the last
+    operation left records for that cycle as well.
+    """
+    first_index, _ = _parse_operation(pipelines[start])
+    for name in pipelines[:start]:
+        index, operation = _parse_operation(name)
+        if index == first_index and operation not in PRE_SKYMODEL_OPERATIONS:
+            first_index += 1
+            break
+    last_index, _ = _parse_operation(pipelines[-1])
+    return [f"skymodels_{index}" for index in range(first_index, last_index + 2)]
+
+
 def archive_reset_logs(logs_dir, operations, now=None):
     """
     Move the log records of reset operations to files named after the reset.
 
-    commands.jsonl and tasks.jsonl hold one record per line for the whole run,
+    commands.jsonl, tasks.jsonl and data.jsonl hold one record per line for the whole run,
     each naming its operation. The records of the reset operations are moved to,
     for example, commands.reset-20250102T030405Z.jsonl and the others stay, so
     that the logs only describe the work whose products are kept. rapthor.log has
@@ -300,7 +324,9 @@ def _reset(parset):
             # way still lists the operations and can be repeated
             logs_dir = working_dir / "logs"
             if logs_dir.is_dir():
-                attempt = archive_reset_logs(logs_dir, pipelines[start:])
+                attempt = archive_reset_logs(
+                    logs_dir, pipelines[start:] + skymodel_records(pipelines, start)
+                )
                 if attempt is not None:
                     print(f"Logs of the reset operations were moved to logs/*.{attempt}.*")
 

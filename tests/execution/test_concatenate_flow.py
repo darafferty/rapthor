@@ -62,6 +62,7 @@ def fake_select_concatenation_command(monkeypatch):
         concat_property="frequency",
         overwrite=False,
         use_array_beam=True,
+        copy_single=True,
     ):
         calls.append(
             {
@@ -71,6 +72,7 @@ def fake_select_concatenation_command(monkeypatch):
                 "concat_property": concat_property,
                 "overwrite": overwrite,
                 "use_array_beam": use_array_beam,
+                "copy_single": copy_single,
             }
         )
         return [
@@ -244,6 +246,8 @@ def test_run_concatenate_flow_executes_commands_and_returns_records(
             "concat_property": "frequency",
             "overwrite": True,
             "use_array_beam": True,
+            # A single MS of an epoch is sent only when it must be converted
+            "copy_single": False,
         }
     ]
 
@@ -431,9 +435,11 @@ def test_concatenate_finalizer_accepts_prefect_outputs(
     operation.outputs = outputs
     operation.finalize()
 
+    # The single MS of the second epoch is converted too, as the data are read from
+    # CORRECTED_DATA
     assert field.ms_filenames == [
         str(Path(operation.pipeline_working_dir) / "epoch_0_concatenated.ms"),
-        "epoch_1_single.ms",
+        str(Path(operation.pipeline_working_dir) / "epoch_1_concatenated.ms"),
     ]
     assert field.data_colname == "DATA"
     assert field.scan_count == 1
@@ -458,21 +464,20 @@ def test_concatenate_operation_run_uses_prefect_flow(
 
     operation.run()
 
-    expected_output = directory_record(
-        Path(operation.pipeline_working_dir) / "epoch_0_concatenated.ms"
-    )
-    assert operation.outputs == {"concatenated_filenames": [expected_output]}
-    assert json.loads(Path(operation.outputs_file).read_text()) == {
-        "concatenated_filenames": [expected_output]
-    }
+    # The single MS of the second epoch is converted too, as the data are read from
+    # CORRECTED_DATA
+    made = [
+        Path(operation.pipeline_working_dir) / "epoch_0_concatenated.ms",
+        Path(operation.pipeline_working_dir) / "epoch_1_concatenated.ms",
+    ]
+    expected_outputs = {"concatenated_filenames": [directory_record(path) for path in made]}
+    assert operation.outputs == expected_outputs
+    assert json.loads(Path(operation.outputs_file).read_text()) == expected_outputs
     assert Path(operation.done_file).is_file()
     assert Path(operation.pipeline_inputs_file).is_file()
-    assert field.ms_filenames == [
-        str(Path(operation.pipeline_working_dir) / "epoch_0_concatenated.ms"),
-        "epoch_1_single.ms",
-    ]
+    assert field.ms_filenames == [str(path) for path in made]
     assert field.scan_count == 1
-    assert len(fake_shell_operation_cls.instances) == 1
+    assert len(fake_shell_operation_cls.instances) == 2
 
 
 def test_concatenate_operation_run_reuses_prefect_outputs_when_done(
@@ -490,6 +495,8 @@ def test_concatenate_operation_run_reuses_prefect_outputs_when_done(
         ],
     )
     operation = Concatenate(field, index=0)
+    # Outputs as an earlier version of Rapthor made them, without converting the single
+    # MS of the second epoch, which is then kept
     expected_output = directory_record(
         Path(operation.pipeline_working_dir) / "epoch_0_concatenated.ms"
     )

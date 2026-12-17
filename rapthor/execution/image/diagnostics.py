@@ -3,7 +3,6 @@
 import os
 from typing import Mapping, Optional
 
-from rapthor.execution.artifacts import publish_plot_file_records
 from rapthor.execution.image.diagnostic_calculation import calculate_image_diagnostics
 from rapthor.execution.image.payloads import ImageSectorPayload
 from rapthor.execution.outputs import file_records_for_patterns, require_file
@@ -22,7 +21,7 @@ def run_image_diagnostics(
     region_record: Optional[Mapping[str, str]],
     pipeline_working_dir: str,
 ) -> tuple[dict, Optional[dict], list[dict]]:
-    """Calculate and publish image diagnostics for a sector."""
+    """Calculate image diagnostics for a sector."""
     calculate_image_diagnostics(
         nonpb_image["path"],
         flat_noise_rms["path"],
@@ -48,6 +47,4 @@ def run_image_diagnostics(
     diagnostic_plots = file_records_for_patterns(
         [os.path.join(pipeline_working_dir, f"{image_name}*.pdf")]
     )
-    publish_plot_file_records([diagnostics], pipeline_working_dir)
-    publish_plot_file_records(diagnostic_plots, pipeline_working_dir)
     return diagnostics, offsets, diagnostic_plots

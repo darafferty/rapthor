@@ -5,7 +5,6 @@ import os
 import shutil
 from typing import Mapping, Optional
 
-from rapthor.execution.artifacts import publish_plot_file_records
 from rapthor.execution.calibrate.commands import (
     build_collect_h5parms_command,
     build_plot_solutions_command,
@@ -70,6 +69,17 @@ def process_collected_solve_product(
     solve_slot = dict(collected_product["solve_slot"])
     collected_record = collected_product["collected_record"]
     solve_type = _solve_type(solve_slot)
+
+    if _should_adjust_dd_sources(payload):
+        # DDECal knows no sky position for a model read from a data column, such
+        # as those predicted by WSClean, so it writes a placeholder one. Gain
+        # normalization, later seeds and facet imaging use these positions, and
+        # the combined h5parms copy them, so set the patch positions here first.
+        collected_record = adjust_h5parm_sources(
+            collected_record,
+            payload,
+            f"Adjusted {_mode_label(payload)} {_solve_key(solve_slot)} {solve_type} h5parm",
+        )
 
     if solve_type == "slow_gains":
         combine_record = _run_process_gains(collected_record, payload)
@@ -225,16 +235,7 @@ def finalize_processed_solution_products(
     for plot_product in plot_products:
         result.update(plot_product["plots"])
 
-    active_record = _active_solution_record(active_solution)
-    phase_slots = [slot for slot in payload["chunks"][0]["solve_slots"] if _is_phase_solve(slot)]
-    if _should_adjust_dd_sources(payload) and len(phase_slots) > 1:
-        active_record = adjust_h5parm_sources(
-            active_record,
-            payload,
-            f"Adjusted {_mode_label(payload)} combined h5parm",
-        )
-
-    result["combined_solutions"] = active_record
+    result["combined_solutions"] = _active_solution_record(active_solution)
     for value in result.values():
         validate_output_record(value)
     return result
@@ -272,10 +273,6 @@ def run_plot_solutions(
     plot_records = [
         file_record(path) for path in sorted(glob.glob(os.path.join(plot_dir, "*.png")))
     ]
-    # Use the artifact keys of the copies that finalize() makes in plots/<operation>/
-    publish_plot_file_records(
-        plot_records, plot_dir, root_name=os.path.basename(os.path.normpath(pipeline_working_dir))
-    )
     return plot_records
 
 
@@ -386,7 +383,9 @@ def _run_process_fulljones_gains(
 
 
 def _should_adjust_dd_sources(payload: Mapping[str, object]) -> bool:
-    return str(payload.get("mode")) == "dd" and len(payload.get("calibrator_patch_names", [])) > 1
+    # Also for a single patch, as DDECal gives a model read from a data column a
+    # placeholder position
+    return str(payload.get("mode")) == "dd" and bool(payload.get("calibrator_patch_names"))
 
 
 def _final_phase_plus_slow_gain_combine_mode(payload: Mapping[str, object]) -> str:

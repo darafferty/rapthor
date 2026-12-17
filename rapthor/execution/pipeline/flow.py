@@ -2,13 +2,13 @@
 
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Optional
 
 from prefect import flow
 
 from rapthor.execution.artifacts import (
     publish_command_metrics_artifact_for_field,
-    publish_fits_image_artifacts_for_field,
     publish_plot_artifacts_for_field,
 )
 from rapthor.execution.capabilities import preflight_execution
@@ -17,11 +17,14 @@ from rapthor.execution.pipeline.plan import (
     SUPPORTED_PIPELINE_FEATURES,
     calibration_mode_flags,
     collect_pipeline_features,
+    needs_concatenate_operation,
 )
+from rapthor.execution.pipeline.skymodels import update_field
 from rapthor.execution.prefect_logging import publish_python_logs_to_prefect
 from rapthor.execution.task_runner import run_flow_with_task_runner
 from rapthor.execution.working_dir_lock import working_directory_lock
 from rapthor.lib.calibration_memory import check_calibration_memory
+from rapthor.reset import find_operations
 
 log = logging.getLogger("rapthor")
 
@@ -50,7 +53,8 @@ class PipelineLifecycleHooks:
     set_strategy: Callable[[object], list[dict]]
     validate_strategy: Callable[[list[dict], dict], None]
     preflight_execution: Callable[[object, list[dict], ExecutionConfig, set[str]], None]
-    chunk_observations: Callable[[object, list[dict], float], None]
+    chunk_observations: Callable[..., None]
+    rechunk_observations: Callable[[object, list[dict], int], None]
     do_final_pass: Callable[[object, list[dict], dict], bool]
     make_report: Callable[[object], None]
 
@@ -134,13 +138,17 @@ def _run_locked_pipeline(
         log.info("Prefect run tags: %s", ", ".join(config.run_tags))
 
     field = hooks.build_field(parset)
-    needs_concatenation = any(len(obs) > 1 for obs in field.epoch_observations)
+    needs_concatenation = needs_concatenate_operation(field)
     if needs_concatenation:
+        _check_concatenation_runs_first(parset["dir_working"])
         hooks.preflight_execution(field, [], config, {"concatenate"})
-        log.info(
-            "MS files with different frequencies found for one or more epochs. "
-            "Concatenation over frequency will be done."
-        )
+        if any(len(obs) > 1 for obs in field.epoch_observations):
+            log.info(
+                "MS files with different frequencies found for one or more epochs. "
+                "Concatenation over frequency will be done."
+            )
+        if not field.use_array_beam:
+            log.info("The full beam is used: the beam applied to the input data will be undone.")
         _run_required_operation(factories.concatenate, "concatenate", field, 1)
 
     strategy_steps = hooks.set_strategy(field)
@@ -176,12 +184,19 @@ def _run_locked_pipeline(
             _run_required_operation(factories.image_initial, "image_initial", field)
 
     if selfcal_steps:
-        log.info(
-            "Starting self calibration with a data fraction of %.2f",
-            parset["selfcal_data_fraction"],
+        log.info("Starting self calibration")
+        # Choose selfcal's data once for all cycles (with the longest solution interval of
+        # any cycle), so that their images can be compared, and chunk them for each
+        # cycle's own solves, so that cycles with shorter solution intervals can be split
+        # into more chunks. The first cycle is always chunked, so that
+        # operations change copies of the input observations, not the originals
+        hooks.chunk_observations(field, selfcal_steps[:1], shared_steps=selfcal_steps)
+        run_pipeline_steps(
+            field,
+            selfcal_steps,
+            operation_factories=factories,
+            rechunk=hooks.rechunk_observations,
         )
-        hooks.chunk_observations(field, selfcal_steps, parset["selfcal_data_fraction"])
-        run_pipeline_steps(field, selfcal_steps, operation_factories=factories)
 
     field.do_final = hooks.do_final_pass(field, selfcal_steps, final_step)
     if field.do_final:
@@ -199,11 +214,18 @@ def _run_locked_pipeline(
                 field.cycle_number += 1
             else:
                 if not final_step["do_calibrate"]:
-                    if not parset["input_h5parm"]:
+                    if not (parset["input_h5parm"] or parset["input_fulljones_h5parm"]):
                         raise ValueError(
                             "The strategy indicates that no calibration is to be done "
                             "but no calibration solutions were provided. Please provide "
-                            "the solutions with the input_h5parm parameter"
+                            "the solutions with the input_h5parm or "
+                            "input_fulljones_h5parm parameter"
+                        )
+                    if field.dde_mode == "hybrid" and not parset["input_h5parm"]:
+                        raise ValueError(
+                            "The strategy indicates that no calibration is to be done "
+                            "and dde_mode = hybrid, but no screen solutions were "
+                            "provided. Please provide them with the input_h5parm parameter"
                         )
                     if (
                         final_step["peel_outliers"] or final_step["peel_bright_sources"]
@@ -243,7 +265,6 @@ def _run_locked_pipeline(
 
     hooks.make_report(field)
     publish_plot_artifacts_for_field(field)
-    publish_fits_image_artifacts_for_field(field)
     publish_command_metrics_artifact_for_field(field)
     log.info("Rapthor has finished :)")
     return field
@@ -254,10 +275,13 @@ def run_pipeline_steps(
     steps: list[dict],
     final_cycle_number: int = 0,
     operation_factories: Optional[PipelineOperationFactories] = None,
+    rechunk: Optional[Callable[[object, list[dict], int], None]] = None,
 ) -> object:
     """Run one group of pipeline steps using injectable operation factories.
 
     This preserves pipeline-step operation ordering for pipeline-flow tests.
+    Before each step after the first, ``rechunk`` (if given) receives the steps
+    and the index of the step, and may chunk the observations again.
     """
     factories = operation_factories or default_pipeline_operation_factories()
     selfcal_state = None
@@ -266,7 +290,9 @@ def run_pipeline_steps(
 
     for index, step in enumerate(steps):
         cycle_number = index + field.cycle_number
-        field.update(step, cycle_number, final_cycle_number=final_cycle_number)
+        if rechunk is not None and index > 0:
+            rechunk(field, steps, index)
+        update_field(field, step, cycle_number, final_cycle_number=final_cycle_number)
 
         if field.do_calibrate:
             _prepare_calibration_cycle(field, cycle_number, final)
@@ -369,7 +395,12 @@ def default_pipeline_operation_factories() -> PipelineOperationFactories:
 def default_pipeline_lifecycle_hooks() -> PipelineLifecycleHooks:
     """Return the production pipeline collaborators."""
     from rapthor import _logging
-    from rapthor.execution.pipeline.lifecycle import chunk_observations, do_final_pass, make_report
+    from rapthor.execution.pipeline.lifecycle import (
+        chunk_observations,
+        do_final_pass,
+        make_report,
+        rechunk_observations,
+    )
     from rapthor.lib.field import Field
     from rapthor.lib.parset import Parset, prepare_run
     from rapthor.lib.strategy import set_strategy, validate_strategy
@@ -383,6 +414,7 @@ def default_pipeline_lifecycle_hooks() -> PipelineLifecycleHooks:
         validate_strategy=validate_strategy,
         preflight_execution=run_pipeline_preflight,
         chunk_observations=chunk_observations,
+        rechunk_observations=rechunk_observations,
         do_final_pass=do_final_pass,
         make_report=make_report,
     )
@@ -461,6 +493,31 @@ def _sync_execution_config_to_parset(parset: dict, execution_config: ExecutionCo
     )
 
 
+def _check_concatenation_runs_first(working_dir: str) -> None:
+    """
+    Refuse to resume a run in which other operations started before Concatenate.
+
+    Their results come from the input data as they were, which the Concatenate
+    operation changes. This happens for a full-beam run started by an earlier version
+    of Rapthor, which undid the beam only in concatenated data, or started with the
+    array beam.
+    """
+    pipelines_dir = Path(working_dir) / "pipelines"
+    if (pipelines_dir / "concatenate_1" / ".done").is_file():
+        return
+    started = [name for name in find_operations(pipelines_dir) if name != "concatenate_1"]
+    if started:
+        raise ValueError(
+            f"Operations have already run in {working_dir} without the Concatenate "
+            f"operation, which must run first: {', '.join(started)}. It runs when the "
+            "frequency bands of an epoch are joined and also when "
+            "the full beam is used (use_array_beam = False), to undo the beam applied to "
+            "the input data. To redo the run with it, reset its first operation "
+            f"({started[0]}) with 'rapthor -r', or start a new run in a new working "
+            "directory."
+        )
+
+
 def _run_required_operation(factory: Optional[Callable], name: str, *args) -> object:
     if factory is None:
         raise ValueError(f"No operation factory configured for {name!r}")
@@ -471,7 +528,6 @@ def _run_operation(factory: Callable, *args) -> object:
     operation = factory(*args)
     operation.run()
     publish_plot_artifacts_for_field(getattr(operation, "field", None), publish_index=False)
-    publish_fits_image_artifacts_for_field(getattr(operation, "field", None))
     publish_command_metrics_artifact_for_field(getattr(operation, "field", None))
     return operation
 

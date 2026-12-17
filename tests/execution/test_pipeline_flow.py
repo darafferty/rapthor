@@ -1,6 +1,7 @@
 import copy
 import json
 import tempfile
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from rapthor.execution.pipeline.flow import (
 from rapthor.execution.pipeline.plan import (
     SUPPORTED_PIPELINE_FEATURES,
     collect_pipeline_features,
+    needs_concatenate_operation,
 )
 from rapthor.execution.working_dir_lock import WorkingDirectoryInUse, working_directory_lock
 from tests.conftest import _get_test_run_root
@@ -42,6 +44,7 @@ class RecordingField:
     cycle_number: int = 1
     dde_mode: str = "single"
     epoch_observations: list[list[object]] = field(default_factory=lambda: [[object()]])
+    use_array_beam: bool = True
     do_check: bool = False
     do_normalize: bool = False
     make_quv_images: bool = False
@@ -64,6 +67,10 @@ class RecordingField:
     events: list[dict] = field(default_factory=list)
     selfcal_result: SelfcalState = field(default_factory=SelfcalState)
     updates: list[tuple] = field(default_factory=list)
+
+    @property
+    def working_dir(self):
+        return self.parset["dir_working"]
 
     def update(self, step, index, final_cycle_number=0):
         self.__dict__.update(step)
@@ -314,10 +321,10 @@ def _pipeline_parset(**updates):
         "download_initial_skymodel": False,
         "generate_initial_skymodel_radius": 3.0,
         "generate_initial_skymodel_data_fraction": 0.25,
-        "selfcal_data_fraction": 0.5,
         "final_data_fraction": 1.0,
         "ntimes_to_repeat_final_cycle": 0,
         "input_h5parm": "input-solutions.h5",
+        "input_fulljones_h5parm": None,
         "input_skymodel": None,
         "imaging_specific": {"skip_final_major_iteration": True},
     }
@@ -357,6 +364,7 @@ class RecordingPipelineLifecycle:
             validate_strategy=self.validate_strategy,
             preflight_execution=self.preflight_execution,
             chunk_observations=self.chunk_observations,
+            rechunk_observations=self.rechunk_observations,
             do_final_pass=self.do_final_pass,
             make_report=self.make_report,
         )
@@ -401,12 +409,23 @@ class RecordingPipelineLifecycle:
             supported_features=self.supported_features,
         )
 
-    def chunk_observations(self, field, steps, data_fraction):
+    def chunk_observations(self, field, steps, data_fraction=None, shared_steps=None):
         field.events.append(
             {
                 "operation": "chunk",
                 "step_count": len(steps),
+                "shared_step_count": len(shared_steps or steps),
                 "data_fraction": data_fraction,
+            }
+        )
+
+    def rechunk_observations(self, field, steps, index):
+        field.events.append(
+            {
+                "operation": "rechunk",
+                # The cycle number, as recorded by the operations
+                "index": index + 1,
+                "step_count": len(steps),
             }
         )
 
@@ -748,6 +767,93 @@ def test_run_pipeline_preflight_rejects_runtime_before_operations():
     ] == []
 
 
+@pytest.mark.parametrize(
+    ("epoch_observations", "use_array_beam", "expected"),
+    [
+        ([["obs-a"]], True, False),
+        ([["obs-a", "obs-b"]], True, True),
+        ([["obs-a"]], False, True),
+    ],
+    ids=["single-ms-array-beam", "bands-to-concatenate", "full-beam"],
+)
+def test_run_pipeline_runs_concatenate_to_concatenate_or_undo_the_beam(
+    epoch_observations, use_array_beam, expected
+):
+    """With the full beam, the Concatenate operation also runs when no epoch is
+    concatenated: it undoes the beam applied to the input data, so that calibration and
+    prediction treat the data alike whether or not they are concatenated."""
+    lifecycle = RecordingPipelineLifecycle(
+        parset=_pipeline_parset(),
+        strategy_steps=[_image_step()],
+        epoch_observations=epoch_observations,
+        field_updates={"use_array_beam": use_array_beam},
+    )
+
+    field = run_pipeline(
+        "input.parset",
+        operation_factories=RECORDING_FACTORIES,
+        lifecycle_hooks=lifecycle.hooks(),
+        execution_config=ExecutionConfig(task_runner="sync"),
+    )
+
+    concatenated = [event for event in field.events if event["operation"] == "concatenate"]
+    assert len(concatenated) == (1 if expected else 0)
+    assert ("concatenate" in lifecycle.preflight_features) is expected
+    assert needs_concatenate_operation(field) is expected
+
+
+def _finished_operations(parset, *names):
+    pipelines_dir = Path(parset["dir_working"]) / "pipelines"
+    for name in names:
+        (pipelines_dir / name).mkdir(parents=True)
+        (pipelines_dir / name / ".done").touch()
+
+
+@pytest.mark.parametrize(
+    ("finished_operations", "refused"),
+    [
+        (["calibrate_1", "predict_1", "image_1"], True),
+        (["concatenate_1", "calibrate_1"], False),
+    ],
+    ids=["started-without-concatenate", "concatenate-finished-first"],
+)
+def test_run_pipeline_resumes_a_full_beam_run_only_if_concatenate_finished_first(
+    finished_operations, refused
+):
+    """A full-beam run is resumed in a working directory with finished operations.
+
+    If Concatenate did not finish there, the run was started without it, by an earlier
+    version of Rapthor or with the array beam, so the finished operations used the data
+    with the beam still applied, which Concatenate would change. Rapthor then stops
+    before running anything and names them. If Concatenate finished, the run resumes:
+    as on any resumed run, every operation is called in turn, and the finished ones,
+    here concatenate_1 and calibrate_1, only reload their outputs.
+    """
+    parset = _pipeline_parset()
+    _finished_operations(parset, *finished_operations)
+    lifecycle = RecordingPipelineLifecycle(
+        parset=parset,
+        strategy_steps=[_image_step()],
+        field_updates={"use_array_beam": False},
+    )
+    expectation = (
+        pytest.raises(ValueError, match=rf"{', '.join(finished_operations)}.*rapthor -r")
+        if refused
+        else nullcontext()
+    )
+
+    with expectation:
+        run_pipeline(
+            "input.parset",
+            operation_factories=RECORDING_FACTORIES,
+            lifecycle_hooks=lifecycle.hooks(),
+            execution_config=ExecutionConfig(task_runner="sync"),
+        )
+
+    concatenated = any(event["operation"] == "concatenate" for event in lifecycle.field.events)
+    assert concatenated is not refused
+
+
 def test_run_pipeline_preflight_supports_shared_facet_rw():
     parset = _pipeline_parset(
         imaging_specific={"skip_final_major_iteration": True, "shared_facet_rw": "True"}
@@ -876,7 +982,8 @@ def test_run_pipeline_lifecycle_runs_initial_selfcal_and_repeated_final_cycles()
     chunk_events = [event for event in field.events if event["operation"] == "chunk"]
     assert [(event["step_count"], event["data_fraction"]) for event in chunk_events] == [
         (0, parset["generate_initial_skymodel_data_fraction"]),
-        (1, parset["selfcal_data_fraction"]),
+        # Selfcal chooses its own amount of data
+        (1, None),
         (1, parset["final_data_fraction"]),
     ]
     assert field.events[-1]["operation"] == "report"
@@ -902,11 +1009,56 @@ def test_run_pipeline_repeats_final_cycle_on_the_data_of_the_cycle_before():
     )
 
     assert field.updates == [(1, 0, True), (2, 1, True), (3, 2, True), (4, 3, True)]
-    # The data is chunked once for all selfcal cycles and once for the first final cycle
+    # The data is chunked for the only selfcal cycle run and for the first final cycle
     chunks = [event["data_fraction"] for event in field.events if event["operation"] == "chunk"]
-    assert chunks == [parset["selfcal_data_fraction"], parset["final_data_fraction"]]
+    assert chunks == [None, parset["final_data_fraction"]]
     calibrated = [event["index"] for event in field.events if event["operation"] == "calibrate"]
     assert calibrated == [1, 2, 3, 4]
+
+
+def test_run_pipeline_chunks_each_selfcal_cycle_before_it_starts():
+    """The first selfcal cycle is chunked sharing the chunks of all of selfcal.
+    Each later cycle is passed to the re-chunk hook before it starts, and runs with
+    its own step. The flow leaves the strategy unchanged."""
+    parset = _pipeline_parset()
+    selfcal_steps = [
+        _single_step({"dd": ["fast_phase"]}, peel_outliers=True),
+        _single_step({"dd": ["fast_phase", "medium_phase"]}, peel_outliers=False),
+        _single_step({"dd": ["fast_phase", "medium_phase", "slow_gains"]}, peel_outliers=False),
+    ]
+    strategy_steps = [*selfcal_steps, _image_step()]
+    original_strategy = copy.deepcopy(strategy_steps)
+    lifecycle = RecordingPipelineLifecycle(
+        parset=parset, strategy_steps=strategy_steps, final_pass=False
+    )
+
+    field = run_pipeline(
+        "input.parset",
+        operation_factories=RECORDING_FACTORIES,
+        lifecycle_hooks=lifecycle.hooks(),
+    )
+
+    events = [
+        (event["operation"], event.get("index"), event.get("data_fraction"))
+        for event in field.events
+        if event["operation"] in {"chunk", "rechunk", "calibrate"}
+    ]
+    assert events == [
+        ("chunk", None, None),
+        ("calibrate", 1, None),
+        ("rechunk", 2, None),
+        ("calibrate", 2, None),
+        ("rechunk", 3, None),
+        ("calibrate", 3, None),
+    ]
+    # The first cycle is chunked for its own solves, sharing the chunks of all selfcal
+    # steps; the later cycles receive all of the steps with their index
+    chunks = [event for event in field.events if event["operation"] == "chunk"]
+    assert [(event["step_count"], event["shared_step_count"]) for event in chunks] == [(1, 3)]
+    rechunks = [event for event in field.events if event["operation"] == "rechunk"]
+    assert [event["step_count"] for event in rechunks] == [3, 3]
+    assert field.updates == [(1, 0, True), (2, 0, False), (3, 0, False)]
+    assert strategy_steps == original_strategy
 
 
 def test_run_pipeline_refuses_to_start_with_a_locked_working_directory():
@@ -1047,8 +1199,16 @@ def test_run_pipeline_skips_initial_skymodel_generation_without_calibration_step
     ] == ["image", "mosaic"]
 
 
-def test_pipeline_flow_runs_no_selfcal_image_only_strategy(prefect_server):
-    parset = _pipeline_parset(input_h5parm="input-solutions.h5")
+@pytest.mark.parametrize(
+    "solution_inputs",
+    [
+        {"input_h5parm": "input-solutions.h5"},
+        {"input_h5parm": None, "input_fulljones_h5parm": "fulljones-solutions.h5"},
+    ],
+    ids=["input-h5parm", "input-fulljones-h5parm-only"],
+)
+def test_pipeline_flow_runs_no_selfcal_image_only_strategy(prefect_server, solution_inputs):
+    parset = _pipeline_parset(**solution_inputs)
     lifecycle = RecordingPipelineLifecycle(
         parset=parset,
         strategy_steps=[_image_step()],
@@ -1064,6 +1224,12 @@ def test_pipeline_flow_runs_no_selfcal_image_only_strategy(prefect_server):
     assert field is lifecycle.field
     assert field.final_cycle_number_seen == 1
     assert field.cycle_number == 1
+    # The field is updated for the cycle in the sky-model processing task
+    tasks_log = Path(parset["dir_working"]) / "logs" / "tasks.jsonl"
+    lines = tasks_log.read_text().splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["task_run_name"] == "process_skymodels_1"
     assert parset["generate_initial_skymodel"] is False
     assert parset["download_initial_skymodel"] is False
     assert [
@@ -1084,6 +1250,22 @@ def test_run_pipeline_rejects_image_only_final_without_input_h5parm():
     )
 
     with pytest.raises(ValueError, match="no calibration solutions were provided"):
+        run_pipeline(
+            "input.parset",
+            operation_factories=RECORDING_FACTORIES,
+            lifecycle_hooks=lifecycle.hooks(),
+        )
+
+
+def test_run_pipeline_rejects_image_only_hybrid_final_with_only_fulljones_solutions():
+    parset = _pipeline_parset(input_h5parm=None, input_fulljones_h5parm="fulljones-solutions.h5")
+    lifecycle = RecordingPipelineLifecycle(
+        parset=parset,
+        strategy_steps=[_image_step()],
+        field_updates={"dde_mode": "hybrid"},
+    )
+
+    with pytest.raises(ValueError, match="no screen solutions were provided"):
         run_pipeline(
             "input.parset",
             operation_factories=RECORDING_FACTORIES,

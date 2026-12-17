@@ -3,12 +3,14 @@ from pathlib import Path
 
 import pytest
 
+from .conftest import make_strategy_step
 from .utils import (
     assert_h5parm_has_solutions,
     assert_ms_data_and_flags_unchanged,
     first_command_arguments,
     get_working_dir_from_parset,
     read_from_ms,
+    run_rapthor,
     update_parset_path,
 )
 
@@ -139,6 +141,94 @@ def test_rapthor_run_single_loop_calibrate_di_slow_gains(
         Path(working_dir) / "solutions" / "calibrate_di_1" / "di-solutions.h5",
         expected_soltabs=("amplitude000", "phase000"),
     )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "generated_parset_path,single_loop_strategy_with_calibration_strategy",
+    [
+        (
+            (
+                "tests/resources/integration_template.parset",
+                "tests/resources/integration_true_sky.txt",
+                "tests/resources/integration_apparent_sky.txt",
+            ),
+            {"di": ["slow_gains"], "dd": []},
+        )
+    ],
+    indirect=["generated_parset_path", "single_loop_strategy_with_calibration_strategy"],
+)
+def test_rapthor_run_di_slow_gains_on_data_corrected_by_supplied_fulljones(
+    generated_parset_path, single_loop_strategy_with_calibration_strategy, tmp_path
+):
+    """Test that a DI solve is done on data corrected by a supplied full-Jones file.
+
+    A first run makes the full-Jones solutions, which a second run is given.
+    """
+    fulljones_strategy_path = tmp_path / "fulljones_strategy.py"
+    fulljones_strategy_path.write_text(
+        "strategy_steps = "
+        + str(
+            [
+                make_strategy_step(
+                    do_calibrate=True,
+                    do_image=False,
+                    calibration_strategy={"di": ["full_jones"], "dd": []},
+                )
+            ]
+        )
+    )
+    first_parset_path = update_parset_path(
+        generated_parset_path,
+        {
+            "allow_internet_access": "False",
+            "strategy": str(fulljones_strategy_path),
+        },
+    )
+    run_rapthor(first_parset_path)
+    fulljones_h5parm = (
+        Path(get_working_dir_from_parset(first_parset_path))
+        / "solutions"
+        / "calibrate_di_1"
+        / "fulljones-solutions.h5"
+    )
+    assert fulljones_h5parm.is_file()
+
+    working_dir = tmp_path / "with_supplied_fulljones"
+    second_parset_path = update_parset_path(
+        generated_parset_path,
+        {
+            "allow_internet_access": "False",
+            "strategy": str(single_loop_strategy_with_calibration_strategy),
+            "dir_working": str(working_dir),
+            "input_fulljones_h5parm": str(fulljones_h5parm),
+        },
+    )
+    output = run_rapthor(second_parset_path)
+    assert "Operation calibrate_di_1 completed" in output
+    assert "Operation image_1 completed" in output
+
+    dp3_arguments = first_command_arguments(
+        working_dir,
+        operation="calibrate_di_1",
+        executable="DP3",
+    )
+    assert dp3_arguments["steps"] == "[applycal,solve1,null]"
+    assert dp3_arguments["applycal.steps"] == "[fulljones]"
+    assert Path(dp3_arguments["applycal.fulljones.parmdb"]).resolve() == fulljones_h5parm.resolve()
+    assert "diagonal" in dp3_arguments["solve1.mode"]
+    assert_h5parm_has_solutions(
+        working_dir / "solutions" / "calibrate_di_1" / "di-solutions.h5",
+        expected_soltabs=("amplitude000", "phase000"),
+    )
+
+    dp3_arguments = first_command_arguments(
+        working_dir,
+        operation="image_1",
+        executable="DP3",
+        contains="applycal",
+    )
+    assert dp3_arguments["applycal.steps"].startswith("[fulljones,")
 
 
 @pytest.mark.integration

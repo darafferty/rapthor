@@ -38,6 +38,7 @@
                           'use_included_skymodels': False,
                           'use_image_based_predict': False,
                           'use_wsclean_predict': False,
+                          'wsclean_predict_beam_interval': 120.0,
                           'wsclean_predict_bw': 2000000.0},
  'cluster_specific': {'batch_system': 'single_machine',
                       'container_type': 'docker',
@@ -57,7 +58,7 @@
                       'filter_skymodel_ncores': 8,  # default 0 = max_threads
                       'fail_on_calibration_oom_risk': False,
                       'mem_per_node_gb': 0,
-                      'parallel_gridding_tasks': 1,  # default 0 = max_threads // 8
+                      'parallel_gridding_tasks': 0,  # resolved from WSClean's threads when imaging
                       'prefect_api_mode': 'auto',
                       'prefect_api_url': None,
                       'prefect_command_profile': 'auto',
@@ -81,6 +82,7 @@
  'download_overwrite_skymodel': False,
  'facet_layout': None,
  'final_data_fraction': 1.0,
+ 'min_selfcal_data_minutes': 30,
  'ntimes_to_repeat_final_cycle': 0,
  'imaging_specific': {'apply_diagonal_solutions': True,
                       'bda_timebase': 20000.0,
@@ -145,6 +147,5 @@
  'mss': ['${input_ms}'],
  'separation_tolerance_arcsec': 0.05,
  'regroup_input_skymodel': True,
- 'selfcal_data_fraction': 0.2,
  'strategy': 'selfcal',
  'dde_mode': 'faceting'}

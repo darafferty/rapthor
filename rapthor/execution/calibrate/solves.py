@@ -98,14 +98,15 @@ def _calibration_options_for_chunk(
     return CalibrationSolveOptions(
         msin=str(chunk["msin"]),
         data_colname=str(payload["data_colname"]),
-        starttime=str(chunk["starttime"]),
+        starttime=None if chunk.get("starttime") is None else str(chunk["starttime"]),
         ntimes=int(chunk["ntimes"]),
         steps=str(payload["dp3_steps"]),
         solve_slots=_solve_slots_for_chunk(payload, chunk),
         num_threads=int(payload["max_threads"]),
         modeldatacolumn=None
-        if payload.get("modeldatacolumn") is None
+        if payload.get("modeldatacolumn") is None or _uses_external_prediction(payload)
         else str(payload["modeldatacolumn"]),
+        extradatacolumns=_wsclean_model_columns(payload),
         applycal_steps=payload.get("applycal_steps"),
         applycal_h5parm=payload.get("applycal_h5parm"),
         fulljones_h5parm=payload.get("fulljones_h5parm"),
@@ -134,10 +135,7 @@ def _solve_slots_for_chunk(
     chunk: CalibrateChunkPayload,
 ) -> list[Mapping[str, object]]:
     solve_slots = []
-    wsclean_model_columns = (
-        payload.get("modeldatacolumn") if payload.get("wsclean_predict") else None
-    )
-    model_applycal_steps = payload.get("calibration_applycal_steps")
+    wsclean_model_columns = _wsclean_model_columns(payload)
     for slot in chunk["solve_slots"]:
         solve_type = str(slot["solve_type"])
         smoothnessconstraint = slot["smoothnessconstraint"]
@@ -176,16 +174,11 @@ def _solve_slots_for_chunk(
             "antennaconstraint": antennaconstraint,
             "keepmodel": slot["keepmodel"],
             "reusemodel": slot["reusemodel"],
-            "modeldatacolumns": slot.get("modeldatacolumns"),
         }
-        if wsclean_model_columns and int(slot["slot"]) > 1:
-            slot_options["modeldatacolumns"] = str(wsclean_model_columns)
-        if model_applycal_steps and _slot_predicts_model(payload, slot_options):
-            # DDECal applies these sub-steps only to the model it predicts
-            # itself. Later solves reuse that kept model, corrections included,
-            # so the steps are attached to the predicting solve and nowhere else.
-            slot_options["applycal_steps"] = model_applycal_steps
-            slot_options["normalize_h5parm"] = payload.get("normalize_h5parm")
+        if wsclean_model_columns:
+            # msin reads the model columns once. Like the model of the DP3
+            # predict step, each solve reuses them as kept by the solve before.
+            slot_options["reusemodel"] = wsclean_model_columns
         solve_slots.append(slot_options)
     solve_slots[0]["correctfreqsmearing"] = payload["correctfreqsmearing"]
     solve_slots[0]["correcttimesmearing"] = payload["correcttimesmearing"]
@@ -217,7 +210,14 @@ def _slot_predicts_model(payload: CalibratePayload, slot_options: Mapping[str, o
     """Return whether this DDECal solve predicts its model from the sky model."""
     if _uses_external_prediction(payload) or payload.get("modeldatacolumn") is not None:
         return False
-    return slot_options.get("reusemodel") is None and slot_options.get("modeldatacolumns") is None
+    return slot_options.get("reusemodel") is None
+
+
+def _wsclean_model_columns(payload: CalibratePayload) -> Optional[str]:
+    """Return the DP3 list of the model columns predicted by WSClean, if any."""
+    if not payload.get("wsclean_predict") or payload.get("modeldatacolumn") is None:
+        return None
+    return str(payload["modeldatacolumn"])
 
 
 def _uses_external_prediction(payload: CalibratePayload) -> bool:

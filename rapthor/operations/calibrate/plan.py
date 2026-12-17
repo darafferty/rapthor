@@ -5,7 +5,7 @@ from typing import Mapping, Optional
 
 import numpy as np
 
-from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA, DDECAL_MODEL_APPLYCAL_STEPS
+from rapthor.lib.calibration import CALIBRATION_SOLVE_METADATA
 from rapthor.lib.strategy import default_calibration_strategy
 
 
@@ -181,7 +181,6 @@ def build_calibration_dp3_steps(
     *,
     all_channels_regular: bool,
     use_image_based_predict: bool,
-    use_wsclean_predict: bool = False,
     has_slow_gain_solve: bool = False,
     solve_steps: Optional[list[str]] = None,
     preapply_solutions: bool = False,
@@ -196,12 +195,12 @@ def build_calibration_dp3_steps(
     else:
         common_steps = list(solve_steps)
 
-    if (
-        (bda_timebase > 0 or bda_frequencybase > 0)
-        and all_channels_regular
-        and not use_image_based_predict
-        and not use_wsclean_predict
-    ):
+    # The BDA averager averages the model with the data, so on the DP3 path it comes
+    # after the predict step that adds the model and after applybeam, which cannot
+    # process BDA data. It also comes after the stand-alone applycal, which DP3 can
+    # run on BDA data too, so that the corrections, which can vary within an
+    # averaging interval, are applied to the unaveraged data
+    if (bda_timebase > 0 or bda_frequencybase > 0) and all_channels_regular:
         common_steps = ["bdaavg", *common_steps]
 
     # WSClean prediction writes the model columns outside DP3, so the data still
@@ -241,36 +240,26 @@ def build_calibration_preapply_steps(
     File existence checks and FileRecord conversion stay with the Calibrate
     adapter; this helper only decides which steps are needed from resolved
     inputs.
+
+    The full-Jones solutions are removed first, before the DI and the DD
+    solves: a DI solve on uncorrected data would absorb part of them, which
+    would then be removed twice. A ``full_jones`` solve replaces them instead.
     """
     steps = []
+    di_solves = (calibration_strategy or {}).get("di", [])
+    if has_fulljones_h5parm and (mode == "dd" or "full_jones" not in di_solves):
+        steps.append("fulljones")
+
     if mode == "dd" and has_di_h5parm:
         steps.append("fastphase")
-        di_strategy = (calibration_strategy or {}).get("di", [])
-        di_has_phase_solves = any(solve in {"fast_phase", "medium_phase"} for solve in di_strategy)
+        di_has_phase_solves = any(solve in {"fast_phase", "medium_phase"} for solve in di_solves)
         if apply_amplitudes and not di_has_phase_solves:
             steps.append("slowgain")
-
-    if mode == "dd" and has_fulljones_h5parm:
-        steps.append("fulljones")
 
     if apply_normalizations:
         steps.append("normalization")
 
     return steps
-
-
-def build_calibration_solve_applycal_steps(preapply_steps: list[str]) -> list[str]:
-    """
-    Return the DDECal-internal applycal steps implied by the pre-apply steps.
-
-    The stand-alone applycal step corrects the data before the solves. A DDECal
-    solve that predicts its own model additionally corrupts that model with the
-    steps returned here (the flux-scale normalization), so the model matches the
-    flux scale of the data. DP3 applies these only to a model the solve predicts
-    itself: later solves that reuse the kept model inherit the corruption, and
-    externally predicted models (DP3 image-based or WSClean) are not affected.
-    """
-    return [step for step in preapply_steps if step in DDECAL_MODEL_APPLYCAL_STEPS]
 
 
 def build_calibration_solve_slot(

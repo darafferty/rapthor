@@ -198,6 +198,16 @@ class ObservationStub:
         self.numsamples = 10
         self.goesto_endofms = False
 
+    def data_summary(self):
+        return {
+            "name": "obs.ms",
+            "time_slots": self.numsamples,
+            "duration_seconds": self.numsamples * self.timepersample,
+            "channels": 1,
+            "baselines": 1,
+            "visibilities": self.numsamples,
+        }
+
 
 class SectorStub:
     def __init__(
@@ -239,6 +249,7 @@ class FieldStub:
     def __init__(self, tmp_path, field_observation, sector_observation):
         self.parset = _operation_parset(tmp_path)
         self.observations = [field_observation]
+        self.full_observations = self.observations
         self.predict_sectors = [SectorStub([sector_observation])]
         self.sectors = self.predict_sectors
         self.imaging_sectors = []

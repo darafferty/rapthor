@@ -52,14 +52,18 @@ regroup_input_skymodel = True
 # - user-supplied file: full path to Python file defining custom strategy
 strategy = selfcal
 
-# Fraction of data to process (default = 0.2 for self calibration and 1.0 for
-# the final pass). If less than one, the input data are divided by time into
-# chunks (of no less than than the solution interval required by the solve)
-# that sum to the requested fraction, spaced out evenly over the full time
-# range. A final fraction can also be specified (default =
-# selfcal_data_fraction) such that a final processing pass (i.e., after selfcal
-# finishes) is done with a different fraction
-selfcal_data_fraction = 0.2
+# Minimum time in minutes of each observation to use for self calibration
+# (default = 30). Rapthor uses this time or 20% of the observation, whichever
+# is longer, or all of an observation that is shorter. The time is taken in
+# ranges spread evenly over the observation, each a whole number of solution
+# intervals and at least 10 minutes long. The number of ranges is the time
+# divided by the length of a range, rounded to the nearest whole number (but
+# at least one), whatever the number of nodes
+min_selfcal_data_minutes = 30
+
+# Fraction of data to process in the final pass, i.e., after selfcal finishes
+# (default = 1.0). If less than one, time ranges are used as for self
+# calibration, and their number is rounded in the same way
 final_data_fraction = 1.0
 
 # Number of times to repeat the final cycle, if done (default = 0). Setting this
@@ -117,6 +121,10 @@ use_wsclean_predict = False
 
 # If using WSClean predict, create separate model images with this bandwidth (Hz).
 wsclean_predict_bw = 2e6
+
+# If using WSClean predict, the interval (s) at which the beam applied to the model
+# is updated (default = 120).
+wsclean_predict_beam_interval = 120.0
 
 # Maximum factor by which the direction-dependent solution intervals can be
 # increased, so that fainter calibrators get longer intervals (default = 1).
@@ -312,9 +320,9 @@ use_clean_mask = False
 # operation workspace under dir_working.
 use_mpi = False
 
-# Enable shared reads and writes for imaging when working with facets. If multiple nodes are used
-# this option can significantly speed up the processing time of wsclean
-# NOTE: it is currently experimental and it should be used with caution.
+# Permit shared reads and writes during facet imaging. Used only with at least
+# two facets and unless sharing would more than halve the number of parallel
+# gridding tasks (see parallel_gridding_tasks). This policy is experimental.
 shared_facet_rw = False
 
 # Reweight the visibility data before imaging (default = False)
@@ -436,8 +444,11 @@ filter_skymodel_ncores = 0
 # the expense of higher memory usage
 deconvolution_threads = 0
 
-# Number of tasks WSClean can use for parallel gridding (default = 0 =
-# max_threads // 8)
+# Number of tasks WSClean can use for parallel gridding (default = 0 = one task
+# per eight WSClean threads: max_threads locally; cpus_per_task with MPI).
+# Capped by max_cores and facets with shared I/O, or channels per node times
+# facets without sharing (channels per node when facets are not used). Adjusted
+# where possible to divide WSClean's thread count. Not used for screens.
 parallel_gridding_tasks = 0
 
 # Full path to a local disk on the nodes for the temporary files of each

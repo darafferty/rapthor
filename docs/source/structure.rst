@@ -17,7 +17,7 @@ overall structure of the processing is shown in the figure below.
    %%{init: {"flowchart": {"nodeSpacing": 35, "rankSpacing": 40, "wrappingWidth": 340}}}%%
    flowchart TB
        input(["Input Measurement Sets,<br/>parset and strategy"])
-       concat["<b>Concatenate</b><br/>Join the frequency bands<br/>of each epoch"]
+       concat["<b>Concatenate</b><br/>Join the frequency bands<br/>of each epoch; undo the<br/>input beam for the full beam"]
        initial["<b>Initial image</b><br/>Image the field and make<br/>the first sky model"]
 
        subgraph cycle["One cycle"]
@@ -49,9 +49,16 @@ Not every operation is run in every cycle. The operations, in the order in
 which they are run, are:
 
 Concatenate
-    Run once, at the start, and only if an epoch was supplied as several
-    Measurement Sets at different frequencies (as output by LINC). The
-    operation is named ``concatenate_1``.
+    Run once, at the start, if an epoch was supplied as several Measurement
+    Sets at different frequencies (as output by LINC), or if the full beam is
+    used (:term:`use_array_beam` = ``False``). The frequency bands of each
+    epoch are joined into one Measurement Set. With the full beam, the beam
+    applied to the input data is undone, as calibration and prediction then
+    model the full beam themselves. When the data are read from a column other
+    than ``DATA`` (see :term:`data_colname`) or the full beam is used, the
+    Measurement Set of an epoch supplied as one is also written in the same
+    way, so that the data of all epochs are read alike. The operation is named
+    ``concatenate_1``.
 
 Initial image
     Run once, and only if :term:`generate_initial_skymodel` is set and the
@@ -91,7 +98,10 @@ when it has converged, or when it has diverged or failed. Once it has
 converged, a final cycle is done with the fraction of the data set by
 :term:`final_data_fraction`. The final cycle is skipped if self calibration
 diverged or failed, or if the last self calibration cycle already used the
-same settings and the same fraction of the data.
+same settings and the same data, did the final WSClean major iteration (see
+:term:`skip_final_major_iteration`) and no products that only the final cycle
+makes are requested (see :term:`make_quv_images`, :term:`save_image_cube`
+and :term:`save_residual_visibilities`).
 
 The operations are described in detail in :ref:`operations`. The way Rapthor
 is put together, and where its parts run, is described in :ref:`architecture`.

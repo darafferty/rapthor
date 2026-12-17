@@ -1,13 +1,7 @@
 """Shared scientific metadata for supported calibration solve types."""
 
+import math
 from dataclasses import dataclass
-
-# DP3 applycal sub-steps that a DDECal solve applies to the model it predicts
-# itself. Direction-independent corrections (fastphase, slowgain, fulljones)
-# are applied to the data by the stand-alone applycal step before the solves,
-# so only the flux-scale normalization belongs here: it maps the sky model from
-# the normalized flux scale onto the scale of the observed data.
-DDECAL_MODEL_APPLYCAL_STEPS = ("normalization",)
 
 
 @dataclass(frozen=True)
@@ -51,3 +45,23 @@ CALIBRATION_SOLVE_METADATA = {
         target_timestep_key="fulljones_timestep_sec",
     ),
 }
+
+
+def wsclean_predict_beam_interval(value) -> float:
+    """Return the interval in seconds at which WSClean updates the beam of the model.
+
+    The interval is meant to be at least the integration time of the data; WSClean
+    updates the beam at every time sample for any shorter interval.
+
+    Raises
+    ------
+    ValueError
+        If the interval is not positive, or is NaN or infinite
+    """
+    interval = float(value)
+    if not math.isfinite(interval) or interval <= 0:
+        raise ValueError(
+            f"The wsclean_predict_beam_interval parameter is {value}; it must be a finite "
+            "number of seconds > 0"
+        )
+    return interval

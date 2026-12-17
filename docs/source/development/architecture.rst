@@ -253,6 +253,16 @@ task that runs an external command also writes its output to
    * - Concatenate
      - ``concatenate_1``
      - ``concatenate_epoch_N`` joins the frequency bands of one epoch.
+   * - (none)
+     - (pipeline flow)
+     - ``process_skymodels_X`` applies the settings of the cycle from the
+       strategy, updates the sky models from the images of the previous cycle
+       (or reads the initial sky model), groups them into calibration patches
+       and defines the sectors. It is not an operation because it changes the
+       run state itself, so it runs in the pipeline flow in the ``rapthor``
+       command and not on a worker. It has no files under
+       ``dir_working/pipelines``, and its run time is recorded in
+       ``dir_working/logs/tasks.jsonl`` under ``skymodels_X``.
    * - Calibrate
      - ``calibrate_dd_X``, ``calibrate_di_X``
      - ``solve_chunk_N`` runs DP3 on one time chunk. For each solve in the
@@ -261,8 +271,18 @@ task that runs an external command also writes its output to
        ``combine_h5parms`` and ``finalize_solutions`` make the final solution
        table. When the model is predicted from images (see
        :term:`use_image_based_predict` and :term:`use_wsclean_predict`),
-       ``make_predict_region`` and then ``draw_model`` or
-       ``wsclean_predict_chunk_N`` run first.
+       tasks before the solves prepare it. ``make_predict_region`` writes the
+       facet regions. ``write_draw_skymodel`` writes the copy of the sky model
+       that the model images of both paths are drawn from. With
+       ``use_image_based_predict``, ``draw_model`` draws the model images
+       that DP3 predicts from. With ``use_wsclean_predict``,
+       ``read_predict_facets`` reads the facet names,
+       ``copy_chunk_N`` copies the data of each chunk, ``plan_model_bands``
+       splits the channels into frequency bands no wider than
+       :term:`wsclean_predict_bw`, which can be as narrow as one channel,
+       independently of the imaging, ``draw_model_M_band_B``
+       draws the model image of each band once, and
+       ``wsclean_predict_chunk_N`` predicts them into the copy.
    * - Predict
      - ``predict_dd_X``, ``predict_di_X``
      - ``dp3_predict_chunk_N`` predicts the model visibilities and

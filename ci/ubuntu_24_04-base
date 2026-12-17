@@ -236,8 +236,12 @@ done \
 # Install all Python packages that Rapthor depends on from the project metadata.
 # Build PyBDSF locally so it links against the NumPy-2-compatible Boost.NumPy
 # above, and avoid maintaining a second dependency list next to pyproject.toml.
+# PyBDSF 1.14 reads the NumPy include directory from Python_NumPy_INCLUDE_DIRS
+# without finding it itself, and scikit-build 1.0 no longer sets it, so pass it
+# here until a PyBDSF release finds NumPy with CMake.
 COPY pyproject.toml .
 RUN python3 -c "import pathlib, tomllib; deps = tomllib.load(open('pyproject.toml', 'rb'))['project']['dependencies']; pathlib.Path('/tmp/rapthor-runtime-requirements.txt').write_text('\n'.join(deps) + '\n')" && \
+    CMAKE_ARGS="${CMAKE_ARGS} -DPython_NumPy_INCLUDE_DIRS=$(python3 -c 'import numpy; print(numpy.get_include())')" \
     pip install --no-binary=bdsf -r /tmp/rapthor-runtime-requirements.txt
 RUN python3 -c "import bdsf, casacore.tables, numpy; print(f'NumPy {numpy.__version__} import check passed')"
 
@@ -351,7 +355,9 @@ ENV EVERYBEAM_DATADIR=/usr/local/share/everybeam \
     PATH="${VIRTUAL_ENV}/bin:${PATH}" \
     PIP_ROOT_USER_ACTION=ignore
 
-RUN python3 -m pip install --upgrade pip && \
+# Pass the NumPy include directory to the PyBDSF build, as in the builder stage
+RUN python3 -m pip install --upgrade pip numpy && \
+    CMAKE_ARGS="${CMAKE_ARGS} -DPython_NumPy_INCLUDE_DIRS=$(python3 -c 'import numpy; print(numpy.get_include())')" \
     python3 -m pip install --no-binary=bdsf bdsf && \
     python3 -c "import bdsf, numpy; print(f'PyBDSF development import check passed with NumPy {numpy.__version__}')"
 

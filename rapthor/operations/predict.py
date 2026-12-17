@@ -22,6 +22,8 @@ class Predict(FlowOperation):
     processing
     """
 
+    records_data = True
+
     def __init__(self, mode, field, index):
         if mode not in ["di", "dd"]:
             raise ValueError(f"Only di and dd mode are supported, chosen: {mode}")
@@ -172,10 +174,10 @@ class Predict(FlowOperation):
                     and "solint_slow_freqstep_separate" in obs.parameters
                 ):
                     obs_solint_sec.append(
-                        obs.parameters["solint_fast_timestep"][0] * obs.timepersample
+                        obs.parameters["solint_fast_timestep"] * obs.timepersample
                     )
                     obs_solint_hz.append(
-                        obs.parameters["solint_slow_freqstep_separate"][0] * obs.channelwidth
+                        obs.parameters["solint_slow_freqstep_separate"] * obs.channelwidth
                     )
                 else:
                     obs_solint_sec.append(0)
@@ -305,8 +307,6 @@ class Predict(FlowOperation):
         Finalize this operation
         """
         if self.mode == "dd":
-            self.field.data_colname = "DATA"
-
             if self.field.peel_outliers:
                 self._handle_peeled_outliers()
 
@@ -331,6 +331,9 @@ class Predict(FlowOperation):
         # From now on, use imaged sources only in the sky models for selfcal, since
         # sources outside of imaged areas have been peeled
         self.field.imaged_sources_only = True
+
+        # The peeled data are written to DATA
+        self.field.data_colname = "DATA"
 
         for sector in self.field.sectors:
             for obs in sector.observations:
@@ -365,6 +368,8 @@ class Predict(FlowOperation):
                     )
                 else:
                     obs.ms_imaging_filename = obs.ms_filename
+        # The subtracted data are written to DATA
+        self.field.imaging_data_colname = "DATA" if use_subtracted else self.field.data_colname
 
     def _set_di_predict_filenames(self):
         """
