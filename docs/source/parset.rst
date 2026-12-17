@@ -696,28 +696,29 @@ The available options are described below under their respective sections.
 
     calibration_channel_sets
         Split the direction-dependent solves of each time chunk into this many
-        channel sets (default = 1, no split). With S sets, set s holds channels s,
-        s + S, s + 2S, ... (counted after the averaging of
-        :term:`average_visibilities <average_visibilities (calibration)>`), so
-        every set covers the whole band. Each set is solved by its own DP3 process,
-        with the same chain of solves, its solutions are moved to the centres of the
-        solution intervals of all channels, and the solutions of the sets are then
-        averaged into one solution table per solve: the phases as unit vectors after
-        referencing them to the same station, the amplitudes geometrically, both
-        weighted by the solution weights. A merged solution is flagged where it is
-        flagged in every set, where the sets share no solved station to reference
-        their phases to, and where the phases of the sets cancel out (see
-        :ref:`products` for the names of their solution tables).
+        channel sets (default = 1, no split), each solved by its own DP3 process
+        with the same chain of solves. The sets are interleaved or consecutive
+        blocks of channels (see :term:`calibration_channel_split`). With S
+        interleaved sets, set s holds channels s, s + S, s + 2S, ... (counted after
+        the averaging of :term:`average_visibilities <average_visibilities (calibration)>`),
+        so every set covers the whole band. The solutions of each set are moved to
+        the centres of the solution intervals of all channels, and the solutions of
+        the sets are then averaged into one solution table per solve: the phases as
+        unit vectors after referencing them to the same station, the amplitudes
+        geometrically, both weighted by the solution weights. A merged solution is
+        flagged where it is flagged in every set, where the sets share no solved
+        station to reference their phases to, and where the phases of the sets
+        cancel out (see :ref:`products` for the names of their solution tables).
 
         The sets run as separate tasks, so they spread over nodes that the time
         chunks leave idle, and each process holds about 1/S of the data, so its
         memory use is about S times lower. With 1/S of the data, the solutions of
-        each set have a signal-to-noise ratio about the square root of S lower than
-        those of a solve of all channels, which the averaging of the S sets largely
-        regains, as long as each set can still be solved on its own: at low
-        signal-to-noise, a set may fail or wrap its phases where all channels would
-        not. The fraction of merged solutions whose sets differ by more than about
-        120 degrees in phase is logged as a warning.
+        each interleaved set have a signal-to-noise ratio about the square root of S
+        lower than those of a solve of all channels, which the averaging of the S
+        sets largely regains, as long as each set can still be solved on its own: at
+        low signal-to-noise, a set may fail or wrap its phases where all channels
+        would not. The fraction of merged solutions whose sets differ by more than
+        about 120 degrees in phase is logged as a warning.
 
         As each node runs a fixed number of solves at a time (see
         :term:`calibration_solves_per_node`), a split gains time only where the
@@ -741,21 +742,73 @@ The available options are described below under their respective sections.
         :term:`selfcal_channel_step`) is not. The direction-independent solves, the
         generation of screens and either image-based prediction method (see
         :term:`use_image_based_predict` and :term:`use_wsclean_predict`) always use
-        all channels together. The number of sets actually used is the largest one up
-        to S that divides the solution intervals of the solves after averaging of
-        every observation, so that all observations use the same sets; a smaller
-        number is logged as a warning. Where that is fewer than the memory needs, it
-        is instead the smallest number up to S that divides them and is enough.
-        Channels that are not evenly spaced are not split. As for thinned data, the
-        frequency base of the baseline-dependent averaging of the sets is divided by
-        their number.
+        all channels together. The number of interleaved sets actually used is the
+        largest one up to S that divides the solution intervals of the solves after
+        averaging of every observation, so that all observations use the same sets;
+        a smaller number is logged as a warning. Where that is fewer than the memory
+        needs, it is instead the smallest number up to S that divides them and is
+        enough. Channels that are not evenly spaced are not split. As for thinned
+        data, the frequency base of the baseline-dependent averaging of interleaved
+        sets is divided by their number.
 
         This option is experimental: each set corrects its model with its own
         earlier solves, so the merged solutions match a solve of all channels only
-        approximately, and their quality is still being measured. It needs the same
-        DP3 as :term:`selfcal_channel_step`, and a run must be resumed with the
-        value that it started with (the number of sets of the cycles that have
-        not run yet may still change with the number of nodes).
+        approximately, and their quality is still being measured. Interleaved sets
+        need the same DP3 as :term:`selfcal_channel_step`; blocks need no special
+        DP3. A run must be resumed with the value that it started with (the number
+        of sets of the cycles that have not run yet may still change with the
+        number of nodes).
+
+    calibration_channel_split
+        How the channel sets of :term:`calibration_channel_sets` are made (default =
+        ``interleaved``). With ``blocks``, the band is instead cut into S consecutive
+        blocks of channels, which hold about the same number of channels each. A
+        block is solved like the whole band would be, with the same smoothness
+        constraints and baseline-dependent averaging, and keeps the solutions of its
+        own channels only; the solutions of the blocks are then placed side by side
+        in frequency, so there is no averaging of solutions, and each solution has
+        the signal-to-noise ratio of a solve of all channels. As the blocks are solved
+        separately, the phases of a block may differ from those of the others by an
+        offset that is the same for all stations, which does not change the
+        corrections, though plots of phases that are not referenced to a station
+        may show a step where blocks meet.
+        To smooth the solutions near its edges over the same channels as a solve of
+        the whole band would, each block also reads a margin of channels on each
+        side where it meets another block (see
+        :term:`calibration_channel_block_margin`), so the blocks
+        together read more than the band, and each saves less memory and time than
+        an interleaved set. The blocks are cut at whole solution intervals of every
+        direction-dependent solve, so there are at most as many as the band holds
+        such intervals, and a cycle is not split when a block would read the whole
+        band. A block is a plain range of channels, so blocks need no special DP3,
+        and the frequency base of their baseline-dependent averaging is not divided.
+        As interleaved sets, blocks are used only for the cycles that use all
+        channels, and not for channels that are not evenly spaced. A run must be
+        resumed with the method that it started with.
+
+    calibration_channel_block_margin
+        The margin of channels that each block of :term:`calibration_channel_split`
+        reads beyond its own channels where it meets another block, as a fraction
+        of the reach of the smoothing (default = 1.0; from 0 to 1). DP3 smooths
+        each solution over the solutions within half the smoothness constraint of
+        it, plus one solution interval. The reach is the largest of these over the
+        direction-dependent solves of the cycle that are smoothed, using the
+        constraint as sent to DP3 (that is, including the factor of
+        :term:`dd_smoothness_factor` for the faintest calibrator and the scaling
+        with frequency from the reference frequency, see
+        :term:`fast_smoothnessreffrequency`, though never less than the constraint
+        itself, as DP3 does not narrow the window of the first solutions of a block).
+        A larger margin makes the solutions of a block agree
+        more closely with those of a solve of the whole band near the edges of the
+        block, but each block reads more data, so it saves less memory and time;
+        with 0, the solutions near the edges are smoothed over the channels of
+        their own block only. With the default, the solutions that a block keeps
+        are smoothed over the same solutions as in a solve of the whole band; as
+        the smoothing is applied in every iteration of the solve, solutions can
+        still be coupled a little beyond one reach, so the blocks agree closely
+        with a solve of the whole band, not exactly. The margin is rounded up to
+        whole solution intervals, and no margin is read beyond the edges of the
+        band. A run must be resumed with the margin that it started with.
 
 .. _parset_imaging_options:
 

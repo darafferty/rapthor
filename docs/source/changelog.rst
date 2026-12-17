@@ -62,14 +62,18 @@ This release includes the following changes:
       It needs a DP3 with ``msin.chanstep`` and the ``chanstep`` of the
       ``filter`` step, which Rapthor checks before it starts.
     - The direction-dependent solves of cycles that use all channels can now be
-      split into interleaved channel sets, set by the experimental parset
-      option :term:`calibration_channel_sets` in the ``[calibration]`` section
+      split into channel sets, set by the experimental parset option
+      :term:`calibration_channel_sets` in the ``[calibration]`` section
       (default 1, no split). Each set is solved as a separate task, which uses
       less memory and runs on a node that the time chunks leave idle, and the
       solutions of the sets are then merged. A cycle is split only as far as
       its time chunks leave nodes idle, or as its solves need to fit in the
-      memory of a node. It needs the same DP3 as
-      :term:`selfcal_channel_step`.
+      memory of a node. The sets are interleaved (the default, which needs the
+      same DP3 as :term:`selfcal_channel_step`) or consecutive blocks of
+      channels that read a margin where they meet, set by the parset options
+      :term:`calibration_channel_split` and
+      :term:`calibration_channel_block_margin` in the ``[calibration]``
+      section; blocks need no special DP3.
     - Several calibration solves can now run at the same time on each node,
       sharing its threads, set by the experimental parset option
       :term:`calibration_solves_per_node` in the ``[cluster]`` section

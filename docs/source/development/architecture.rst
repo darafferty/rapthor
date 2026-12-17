@@ -270,7 +270,9 @@ task that runs an external command also writes its output to
        ``solve_chunk_N_set_M`` for each set instead, as separate DP3 tasks, and
        ``merge_chunk_N`` merges their solutions into those of the chunk. The
        sets are scheduled like chunks, one per worker, so they use idle
-       workers and need about 1/S of the memory of a chunk. A cycle is split
+       workers and need about 1/S of the memory of a chunk (more for
+       consecutive blocks, which also read their margins; see
+       :term:`calibration_channel_split`). A cycle is split
        only into as many sets as its chunks leave solve slots idle, or as its
        solves need to fit in the memory of a node. With
        :term:`calibration_solves_per_node` above 1, one task runs several

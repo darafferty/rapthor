@@ -138,6 +138,28 @@ See [operation semantics](../docs/source/operations.rst),
   first order. One number of sets for all observations; never for thinned
   cycles, DI/full-Jones solves, screens or image-based prediction; their BDA
   frequency base is divided by S, as for thinned solves.
+- Channel blocks (`calibration_channel_split = blocks`) are the other method:
+  S consecutive blocks of whole cells (a cell is the lcm of the averaged DD
+  solution intervals in channels), each reading a margin on its inner sides
+  (`calibration_channel_block_margin` × the longest smoothing reach over the
+  cycle's smoothed DD solves: per solve, half the constraint as sent to DP3,
+  i.e. divided by the smallest `smoothness_dd_factors`, times
+  `max(1, endfreq / smoothnessreffrequency)` (DP3 starts its right window
+  unscaled at the first solution and only widens it, `KernelSmoother.h:116-138`),
+  plus one solution interval; DP3's truncated kernel sums the solutions within
+  ±constraint/2 plus one; dd and antenna factors only reshape the kernel inside
+  that window; unsmoothed solves have no reach), keeping only its own cells. The
+  blocks' solutions are concatenated in frequency, not averaged, so no phase
+  reference is needed; each block may carry its own phase offset per direction
+  (DDECal's degeneracy), the same for all stations, so the corrections are
+  unaffected but phases not referenced to a station may step at block edges
+  (slow-gain smoothing must reference against a copy of the reference station's
+  phases, or the offsets leak into the baseline phases). Stock DP3 (`msin.startchan`/`msin.nchan`), normal
+  BDA (frequency base not divided; each block gets its share of
+  `bda_minchannels`), no solution frequency shift. Not split when
+  a block would read the whole band. Memory estimates use the widest block,
+  margins included. Smoothing in every iteration couples solutions a little
+  beyond one reach, so a margin of 1 agrees closely, not exactly.
 - Model completeness, source filtering, beam conventions and normalization can
   change fluxes or astrometry even when RMS improves.
 - For changes to products feeding later cycles, check relevant flux ratios,

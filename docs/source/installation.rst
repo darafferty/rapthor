@@ -51,9 +51,11 @@ How can I use containers (Docker or Singularity) with Rapthor?
     exits with a nonzero status.
 
 Which DP3 do I need to thin the channels of self calibration?
-    A :term:`selfcal_channel_step` or :term:`calibration_channel_sets` above 1
-    needs a DP3 that can read every Nth channel (``msin.chanstep``) and keep
-    every Nth channel after averaging (the ``chanstep`` of the ``filter`` step).
+    A :term:`selfcal_channel_step` above 1, or :term:`calibration_channel_sets`
+    above 1 with interleaved sets (see :term:`calibration_channel_split`; blocks
+    need no special DP3), needs a DP3 that can read every Nth channel
+    (``msin.chanstep``) and keep every Nth channel after averaging (the
+    ``chanstep`` of the ``filter`` step).
     Older versions of DP3 ignore these options with a warning and would use all
     channels, so Rapthor checks the DP3 on the machine that starts the run and
     stops if it lacks them. The other nodes of a cluster must use the same DP3.
