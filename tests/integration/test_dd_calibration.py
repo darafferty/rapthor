@@ -442,3 +442,74 @@ def test_rapthor_run_splits_the_dd_solves_into_channel_sets(
     with h5parm(str(solutions), readonly=True) as merged:
         merged_frequencies = merged.getSolset("sol000").getSoltab("phase000").freq[:]
     np.testing.assert_allclose(merged_frequencies, [np.mean(frequencies)])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "generated_parset_path",
+    [
+        (
+            "tests/resources/integration_template.parset",
+            "tests/resources/integration_true_sky.txt",
+            "tests/resources/integration_apparent_sky.txt",
+        )
+    ],
+    indirect=True,
+)
+def test_rapthor_run_splits_the_dd_solves_into_channel_blocks(
+    generated_parset_path, calibrate_then_image_only_strategy_path, test_ms
+):
+    """The DD solves of the selfcal cycle run as two blocks of consecutive channels,
+    read with the standard DP3 options, whose solutions are joined into the solution
+    intervals of a solve of all channels."""
+    updated_parset_path = update_parset_path(
+        generated_parset_path,
+        {
+            "allow_internet_access": "False",
+            "strategy": str(calibrate_then_image_only_strategy_path),
+        },
+    )
+    parset = configparser.ConfigParser()
+    parset.read(updated_parset_path)
+    parset["calibration"]["calibration_channel_sets"] = "2"
+    parset["calibration"]["calibration_channel_split"] = "blocks"
+    # The smoothing of the 8-channel band reaches past its middle, so any margin
+    # would make each block read the whole band and the solves would not be split
+    parset["calibration"]["calibration_channel_block_margin"] = "0"
+    # Two solution intervals of 4 channels, one per block
+    parset["calibration"]["fast_freqstep_hz"] = "97656.25"
+    parset["cluster"]["max_nodes"] = "1"
+    parset["cluster"]["calibration_solves_per_node"] = "2"
+    with Path(updated_parset_path).open("w") as fp:
+        parset.write(fp)
+    _set_calibration_averaging(updated_parset_path, False)
+
+    working_dir = get_working_dir_from_parset(updated_parset_path)
+    print("---Rapthor working dir: ", working_dir)
+    run_rapthor(updated_parset_path)
+
+    block_commands = find_command_records(
+        working_dir, operation="calibrate_1", executable="DP3", contains="_set"
+    )
+    assert sorted(
+        (
+            record.arguments["msin.startchan"],
+            record.arguments["msin.nchan"],
+            record.arguments["solve1.h5parm"],
+            record.arguments["solve1.nchan"],
+        )
+        for record in block_commands
+    ) == [
+        ("0", "4", "fast_phase_0_set0.h5parm", "4"),
+        ("4", "4", "fast_phase_0_set1.h5parm", "4"),
+    ]
+    assert not any("msin.chanstep" in record.arguments for record in block_commands)
+
+    assert not list((Path(working_dir) / "pipelines" / "calibrate_1").glob("*_set*.h5parm"))
+    solutions = Path(working_dir) / "solutions" / "calibrate_1" / "field-solutions.h5"
+    assert_h5parm_has_solutions(solutions, expected_soltabs=["phase000"])
+    with pt.table(f"{test_ms}/SPECTRAL_WINDOW", ack=False) as spectral_window:
+        frequencies = spectral_window.getcol("CHAN_FREQ")[0]
+    with h5parm(str(solutions), readonly=True) as joined:
+        joined_frequencies = joined.getSolset("sol000").getSoltab("phase000").freq[:]
+    np.testing.assert_allclose(joined_frequencies, frequencies.reshape(2, 4).mean(axis=1))
