@@ -151,8 +151,11 @@ def smooth_solutions(ampsoltab, phasesoltab=None, ref_id=0):
     npol = amps.shape[4]
     if phasesoltab is not None:
         phases = phasesoltab.val[:]
+        # Copy the reference phases, as they are zeroed when the reference station
+        # itself is referenced
+        ref_phases = phases[:, :, ref_id, :, :].copy()
         for stat in range(nstat):
-            phases[:, :, stat, :, :] = phases[:, :, stat, :, :] - phases[:, :, ref_id, :, :]
+            phases[:, :, stat, :, :] = phases[:, :, stat, :, :] - ref_phases
 
     for direction in range(len(ampsoltab.dir[:])):
         # Get the smoothing box size. A value of None indicates that smoothing is

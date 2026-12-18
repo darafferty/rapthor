@@ -101,6 +101,23 @@ def test_smooth_solutions_smooths_core_station_only(monkeypatch):
     assert soltab.val[1, 1, 1, 0, 0] == pytest.approx(10.0)
 
 
+def test_smooth_solutions_references_every_station_to_the_reference_station(monkeypatch):
+    # Phases that differ only by a phase common to all stations, which differs
+    # between the two frequencies, have zero phase differences between stations
+    amps = np.ones((1, 2, 3, 1, 1), dtype=float)
+    phases = np.zeros((1, 2, 3, 1, 1), dtype=float)
+    phases[:, 0] = 0.2
+    phases[:, 1] = 1.2
+    ampsoltab = FakeSoltab(amps, ants=["CS001", "CS002", "CS003"])
+    phasesoltab = FakeSoltab(phases, ants=["CS001", "CS002", "CS003"])
+
+    monkeypatch.setattr(gain_processing, "get_smooth_box_size", lambda *args, **kwargs: 1)
+
+    smooth_solutions(ampsoltab, phasesoltab=phasesoltab, ref_id=1)
+
+    np.testing.assert_allclose(phasesoltab.val, 0.0)
+
+
 def test_get_smooth_box_size_uses_minimum_for_low_noise_solutions():
     vals = np.ones((4, 3, 2, 1, 2), dtype=float)
     soltab = FakeSoltab(vals, ants=["CS001", "RS001"])

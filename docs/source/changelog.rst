@@ -75,6 +75,11 @@ This release includes the following changes:
       :term:`calibration_solves_per_node` in the ``[cluster]`` section
       (default 1). Fewer run at once when they would not fit in the memory of
       the node by the DP3 memory estimate.
+    - The smoothing of the slow-gain solutions now references the phases of
+      every station to the reference station. Earlier versions left the phases
+      of the stations after the reference station unreferenced, which changed
+      their phases relative to the other stations whenever the phase of the
+      reference station was not zero.
     - The selfcal summary in ``logs/diagnostics.txt`` now describes the result
       of selfcal after a final cycle. Earlier versions reported that no selfcal
       was done whenever a final cycle followed it. The summary also no longer
