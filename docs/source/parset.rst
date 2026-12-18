@@ -792,6 +792,7 @@ The available options are described below under their respective sections.
         require decompression to be run first. This can be done with the ``funpack`` tool .
         The model images made by WSClean and the mosaics of model images are, however,
         compressed without loss, so that their pixel values are kept exactly.
+        Rapthor compresses up to :term:`max_threads` images per sector at a time.
 
     compress_final_images
         Compress the final images to reduce storage space (default = ``False``).
@@ -1345,6 +1346,8 @@ for how these options are used.
         and write its output to ``dir_working/logs/<operation>/<task>.log``
         (default = ``True``). These files are written whether or not a Prefect
         dashboard is in use, and include the output of commands that failed.
+        When several images of a sector are compressed at once, each has a
+        separate log file, for example ``compress_images_1.log``.
 
     prefect_stream_output
         Show the output of DP3, WSClean, and the other commands in the logs of
@@ -1356,7 +1359,9 @@ for how these options are used.
         Sets how the resource use of each command is measured: ``auto``,
         ``time``, or ``off`` (default = ``auto``). If ``off`` only the run
         time of each command is recorded. If ``auto`` or ``time``, memory
-        usage and disk I/O of are also recorded.
+        usage and disk I/O are also recorded. When several images are compressed
+        at once, these measurements require GNU ``time``. Without it, only the
+        run time is recorded for each image.
         The profile output is stored in ``dir_working/logs/commands.jsonl``.
 
     prefect_publish_fits_previews
