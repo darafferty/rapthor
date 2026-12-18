@@ -103,9 +103,7 @@ def copy_prefetched_skymodels(inputs: dict[str, Any], tmp_dir: Path) -> dict[str
     return skymodel_inputs
 
 
-def make_rapthor_parset(
-    inputs: dict[str, Any], tmp_dir: Path, error_file: Path
-) -> Path:
+def make_rapthor_parset(inputs: dict[str, Any], tmp_dir: Path, error_file: Path) -> Path:
     """Make a Rapthor-compatible JSON parset file from the inputs"""
     if "settings" in inputs:
         rapthor_inputs = inputs["settings"].copy()
