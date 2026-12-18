@@ -292,6 +292,8 @@ This release includes the following changes:
       that iteration and these products were not written, when the final
       strategy step matched the last selfcal step and
       :term:`final_data_fraction` equalled ``selfcal_data_fraction``.
+    - Rapthor can now compress several images of the same sector at once.
+      The limit is set by :term:`max_threads` for both selfcal and final images.
 
 
 Version 3.0 (unreleased)

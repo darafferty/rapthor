@@ -240,8 +240,9 @@ def build_wsclean_no_dde_command(options: WscleanOptions) -> list[str]:
         append_option_value(command, "-link-polarizations", options.link_polarizations)
     append_flag(command, "-join-polarizations", options.join_polarizations)
     append_flag(command, "-skip-final-iteration", options.skip_final_iteration)
-    append_flag(command, "-apply-time-frequency-smearing", options.apply_time_frequency_smearing)
     append_flag(command, "-reorder", options.reorder)
+    # A request to correct for smearing is ignored: WSClean doesn't support smearing
+    # corrections without facets.
     command.extend(options.msin)
     return command
 
@@ -338,8 +339,9 @@ def build_wsclean_screens_command(options: WscleanScreenOptions) -> list[str]:
         append_option_value(command, "-link-polarizations", common.link_polarizations)
     append_flag(command, "-join-polarizations", common.join_polarizations)
     append_flag(command, "-skip-final-iteration", common.skip_final_iteration)
-    append_flag(command, "-apply-time-frequency-smearing", common.apply_time_frequency_smearing)
     append_flag(command, "-reorder", common.reorder)
+    # A request to correct for smearing is ignored: WSClean doesn't support smearing
+    # corrections without facets.
     command.extend(common.msin)
     return command
 

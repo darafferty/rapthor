@@ -1215,6 +1215,30 @@ def test_wsclean_command_builders_reorder_frequency_bda_input():
     assert all("-reorder" in command for command in commands)
 
 
+def test_wsclean_command_builders_apply_smearing_correction_only_with_facets():
+    common = _wsclean_options(apply_time_frequency_smearing=True)
+    facet_command = build_wsclean_facets_command(
+        WscleanFacetOptions(
+            common=common,
+            scalar_visibilities=True,
+            diagonal_visibilities=False,
+            h5parm="facet-solutions.h5",
+            soltabs="phase000",
+            region_file="sector_1_facets_ds9.reg",
+            num_gridding_tasks=3,
+            shared_facet_reads=False,
+            shared_facet_writes=False,
+        )
+    )
+    screen_command = build_wsclean_screens_command(
+        WscleanScreenOptions(common=common, interval=[0, 9])
+    )
+
+    assert "-apply-time-frequency-smearing" in facet_command
+    assert "-apply-time-frequency-smearing" not in build_wsclean_no_dde_command(common)
+    assert "-apply-time-frequency-smearing" not in screen_command
+
+
 def test_wsclean_command_keeps_model_data_when_residual_visibilities_are_requested():
     command = normalize_command(
         build_wsclean_no_dde_command(_wsclean_options(update_model_required=True))
@@ -2585,10 +2609,11 @@ def test_run_image_flow_returns_compressed_image_outputs(
             file_record(tmp_path / "sector_1-MFS-I-dirty.fits.fz"),
         ]
     ]
-    command_names = [
-        _command_name(shlex.split(instance.kwargs["commands"][-1]))
+    commands = [
+        shlex.split(instance.kwargs["commands"][-1])
         for instance in fake_image_shell_operation_cls.instances
     ]
+    command_names = [_command_name(command) for command in commands]
     assert (
         command_names
         == [
@@ -2600,11 +2625,7 @@ def test_run_image_flow_returns_compressed_image_outputs(
         ]
         + ["fpack"] * 6
     )
-    fpack_commands = [
-        shlex.split(instance.kwargs["commands"][-1])
-        for instance in fake_image_shell_operation_cls.instances
-        if _command_name(shlex.split(instance.kwargs["commands"][-1])) == "fpack"
-    ]
+    fpack_commands = [command for command in commands if command[0] == "fpack"]
 
     def fpack(name, *options):
         return [
@@ -2615,8 +2636,8 @@ def test_run_image_flow_returns_compressed_image_outputs(
             str(tmp_path / name),
         ]
 
-    # Each image is compressed on its own; the model image without loss.
-    assert fpack_commands == [
+    # Commands can start in any order. Only the model image is compressed without loss.
+    expected = [
         fpack("sector_1-MFS-I-image.fits"),
         fpack("sector_1-MFS-I-image-pb.fits"),
         fpack("sector_1-MFS-I-image-pb-ast.fits"),
@@ -2624,6 +2645,7 @@ def test_run_image_flow_returns_compressed_image_outputs(
         fpack("sector_1-MFS-I-model-pb.fits", "-g", "-q", "0"),
         fpack("sector_1-MFS-I-dirty.fits"),
     ]
+    assert sorted(fpack_commands) == sorted(expected)
     assert not list(tmp_path.glob(".*.partial"))
 
 
@@ -3651,10 +3673,9 @@ def test_compressed_image_operation_run_uses_prefect_flow(
     skymodel_dir = Path(field.parset["dir_working"]) / "skymodels" / "image_1"
     visibility_dir = Path(field.parset["dir_working"]) / "visibilities" / "image_1" / sector.name
     diagnostics_dir = Path(field.parset["dir_working"]) / "plots" / "image_1"
-    command_names = [
-        shlex.split(instance.kwargs["commands"][-1])[0]
-        for instance in fake_image_shell_operation_cls.instances
-    ]
+    command_log = Path(field.parset["dir_working"]) / "logs" / "commands.jsonl"
+    commands = [json.loads(line) for line in command_log.read_text().splitlines()]
+    compression = [record for record in commands if record["command"][0] == "fpack"]
 
     assert operation.outputs == expected_outputs
     assert json.loads(Path(operation.outputs_file).read_text()) == expected_outputs
@@ -3690,7 +3711,9 @@ def test_compressed_image_operation_run_uses_prefect_flow(
     assert field.lofar_to_true_flux_ratio == 1.0
     assert field.lofar_to_true_flux_std == 0.0
     assert fake_direct_image_helpers["restore_skymodel"]
-    assert "fpack" in command_names
+    assert len(compression) == 6
+    assert {record["task_run_name"] for record in compression} == {"compress_images"}
+    assert len({record["task_run_id"] for record in compression}) == 1
 
 
 def test_clean_disabled_image_operation_run_uses_prefect_flow(

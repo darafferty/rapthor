@@ -371,6 +371,7 @@ def compress_image_sector_products(
         extra_images,
         pipeline_working_dir,
         config,
+        max_threads=int(sector["max_threads"]),
         shell_operation_cls=shell_operation_cls,
     )
     return {

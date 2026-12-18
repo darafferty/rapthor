@@ -579,7 +579,7 @@ The available options are described below under their respective sections.
 
     correct_time_frequency_smearing (calibration)
         Correct for time and frequency smearing during the prediction part of
-        calibration (default = ``False``). Generally, if enabled and imaging is
+        calibration (default = ``True``). Generally, if enabled and imaging is
         to be done, the identical parameter in the ``[imaging]`` section should
         also be enabled.
 
@@ -792,6 +792,7 @@ The available options are described below under their respective sections.
         require decompression to be run first. This can be done with the ``funpack`` tool .
         The model images made by WSClean and the mosaics of model images are, however,
         compressed without loss, so that their pixel values are kept exactly.
+        Rapthor compresses up to :term:`max_threads` images per sector at a time.
 
     compress_final_images
         Compress the final images to reduce storage space (default = ``False``).
@@ -876,7 +877,7 @@ The available options are described below under their respective sections.
 
     shared_facet_rw
         Permit WSClean's ``-shared-facet-reads`` and ``-shared-facet-writes``
-        during facet imaging (default = ``False``). With sharing, WSClean reads
+        during facet imaging (default = ``True``). With sharing, WSClean reads
         the data of an output channel once for all facets and grids the facets
         of one channel at a time. Without sharing, it reads and grids every
         facet of every output channel separately. When requested, Rapthor
@@ -964,10 +965,11 @@ The available options are described below under their respective sections.
         :term:`average_visibilities <average_visibilities (imaging)>` = ``False``.
 
     correct_time_frequency_smearing (imaging)
-        Correct for time and frequency smearing during imaging (default =
-        ``False``). Generally, if enabled and calibration is to be done, the
-        identical parameter in the ``[calibration]`` section should also be
-        enabled.
+        Correct for time and frequency smearing during facet imaging
+        (default = ``True``). Generally, if enabled and calibration is to be done,
+        the identical parameter in the ``[calibration]`` section should also be
+        enabled. WSClean only supports smearing on facetted runs, and so the option
+        has only affect on those.
 
     skip_final_major_iteration
         Skip the final WSClean major iteration for all but the last processing cycle
@@ -1288,11 +1290,12 @@ for how these options are used.
 
     dask_scheduler
         Address of a Dask scheduler that you have started yourself, for
-        example ``tcp://127.0.0.1:8786`` (default = ``None``). If this is not
-        set, the ``DASK_SCHEDULER`` environment variable is used when present.
-        If neither is set, Rapthor starts its own scheduler and workers on the
-        machine on which it is run. See :ref:`external_dask_runtime` for
-        details.
+        example ``tcp://127.0.0.1:8786`` (default = ``None``). An address
+        given with the ``--dask-scheduler`` command-line option is used in
+        place of this one. If neither is given, the ``DASK_SCHEDULER``
+        environment variable is used when present. If none of these is set,
+        Rapthor starts its own scheduler and workers on the machine on which
+        it is run. See :ref:`external_dask_runtime` for details.
 
     dask_dashboard_address
         Address at which the dashboard of the Dask scheduler started by Rapthor
@@ -1343,6 +1346,8 @@ for how these options are used.
         and write its output to ``dir_working/logs/<operation>/<task>.log``
         (default = ``True``). These files are written whether or not a Prefect
         dashboard is in use, and include the output of commands that failed.
+        When several images of a sector are compressed at once, each has a
+        separate log file, for example ``compress_images_1.log``.
 
     prefect_stream_output
         Show the output of DP3, WSClean, and the other commands in the logs of
@@ -1354,7 +1359,9 @@ for how these options are used.
         Sets how the resource use of each command is measured: ``auto``,
         ``time``, or ``off`` (default = ``auto``). If ``off`` only the run
         time of each command is recorded. If ``auto`` or ``time``, memory
-        usage and disk I/O of are also recorded.
+        usage and disk I/O are also recorded. When several images are compressed
+        at once, these measurements require GNU ``time``. Without it, only the
+        run time is recorded for each image.
         The profile output is stored in ``dir_working/logs/commands.jsonl``.
 
     prefect_publish_fits_previews

@@ -184,9 +184,9 @@ bda_timebase = 20000.0
 bda_frequencybase = 5000.0
 
 # Correct for time and frequency smearing during prediction part of calibration
-# (default = False). Generally, if enabled and imaging is to be done, the
+# (default = True). Generally, if enabled and imaging is to be done, the
 # identical parameter in the [imaging] section should also be enabled
-correct_time_frequency_smearing = False
+correct_time_frequency_smearing = True
 
 # Average the visibilities in time and frequency before the calibration solves
 # (default = True). The averaging is chosen so that the peak flux density
@@ -320,10 +320,11 @@ use_clean_mask = False
 # operation workspace under dir_working.
 use_mpi = False
 
-# Permit shared reads and writes during facet imaging. Used only with at least
+# Enable shared reads and writes during facet imaging. This flag often speeds
+# up the imaging, particularly in multi-node runs. Used only with at least
 # two facets and unless sharing would more than halve the number of parallel
-# gridding tasks (see parallel_gridding_tasks). This policy is experimental.
-shared_facet_rw = False
+# gridding tasks (see parallel_gridding_tasks).
+shared_facet_rw = True
 
 # Reweight the visibility data before imaging (default = False)
 reweight = False
@@ -366,10 +367,10 @@ sector_width_dec_deg_list = []
 # more smearing away from the sector centers
 max_peak_smearing = 0.15
 
-# Correct for time and frequency smearing during imaging (default = False).
+# Correct for time and frequency smearing during facet imaging (default = True).
 # Generally, if enabled and calibration is to be done, the identical parameter
 # in the [calibration] section should also be enabled
-correct_time_frequency_smearing = False
+correct_time_frequency_smearing = True
 
 # Skip the final WSClean major iteration for all but the last processing cycle
 # (default = True). If True, the final major iteration is skipped during
@@ -400,11 +401,12 @@ normalization_reference_frequencies = None
 # workers that it needs itself. Use slurm or slurm_static to use multiple nodes
 # of a Slurm-based cluster; Rapthor then uses a Dask scheduler and workers that
 # you have started inside your Slurm job, and the address of the scheduler must
-# be given with the dask_scheduler option below or the DASK_SCHEDULER
-# environment variable. Rapthor does not submit Slurm jobs itself. The two
-# Slurm systems differ only when use_mpi is set: with slurm_static, all of the
-# nodes set by max_nodes are used for imaging with MPI, whereas with slurm one
-# node fewer is used for each imaging sector
+# be given with the dask_scheduler option below, the --dask-scheduler
+# command-line option or the DASK_SCHEDULER environment variable. Rapthor does
+# not submit Slurm jobs itself. The two Slurm systems differ only when use_mpi
+# is set: with slurm_static, all of the nodes set by max_nodes are used for
+# imaging with MPI, whereas with slurm one node fewer is used for each imaging
+# sector
 batch_system = single_machine
 
 # For the slurm and slurm_static batch systems, the number of nodes of the
@@ -494,6 +496,8 @@ container_type = docker
 #
 # To use a Dask scheduler and workers that you have started yourself, set
 # dask_scheduler to the address of the scheduler (e.g., tcp://127.0.0.1:8786)
+# or give it with the --dask-scheduler command-line option, which takes
+# precedence
 prefect_api_mode = auto
 prefect_api_url = None
 prefect_task_runner = None
