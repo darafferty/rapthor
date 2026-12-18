@@ -41,10 +41,12 @@ def common_channel_step(requested_step, multiples, limit=None):
     """
     Returns the channel step that all observations of a field use
 
-    All observations use the same channels, so that the solutions of their time
-    chunks have the same frequencies (which are collected into one solution table)
-    and their imaging data can be concatenated in time. The step is the largest one
-    up to the requested step (and the limit) that divides every multiple
+    All observations keep the same channel numbers, so that observations with the
+    same channel frequencies keep the same frequencies after thinning: the solutions
+    of their time chunks are collected into one solution table and their imaging
+    data are concatenated in time. Observations whose channel frequencies differ
+    keep that difference, as without thinning. The step is the largest one up to the
+    requested step (and the limit) that divides every multiple
 
     Parameters
     ----------

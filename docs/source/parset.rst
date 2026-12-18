@@ -173,7 +173,10 @@ The available options are described below under their respective sections.
         All observations use the same step, the largest one up to N that divides the
         solution intervals of every observation after averaging (for calibration) and
         the channels of every observation after averaging, leaving at least 4 of them
-        (for imaging); a smaller step is logged as a warning. All channels are used by
+        (for imaging); a smaller step is logged as a warning. Every observation keeps
+        the same channel numbers, so observations whose channels have the same
+        frequencies still share them after thinning, and observations whose channel
+        frequencies differ keep that difference. All channels are used by
         the direction-independent solves, which use model data predicted for all
         channels, by the flux-scale normalization, and when the channels are not evenly
         spaced. With screens or either image-based prediction method (see
