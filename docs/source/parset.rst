@@ -964,10 +964,11 @@ The available options are described below under their respective sections.
         :term:`average_visibilities <average_visibilities (imaging)>` = ``False``.
 
     correct_time_frequency_smearing (imaging)
-        Correct for time and frequency smearing during imaging (default =
-        ``True``). Generally, if enabled and calibration is to be done, the
-        identical parameter in the ``[calibration]`` section should also be
-        enabled.
+        Correct for time and frequency smearing during facet imaging
+        (default = ``True``). Generally, if enabled and calibration is to be done,
+        the identical parameter in the ``[calibration]`` section should also be
+        enabled. WSClean only supports smearing on facetted runs, and so the option
+        has only affect on those.
 
     skip_final_major_iteration
         Skip the final WSClean major iteration for all but the last processing cycle

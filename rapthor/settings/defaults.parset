@@ -367,7 +367,7 @@ sector_width_dec_deg_list = []
 # more smearing away from the sector centers
 max_peak_smearing = 0.15
 
-# Correct for time and frequency smearing during imaging (default = True).
+# Correct for time and frequency smearing during facet imaging (default = True).
 # Generally, if enabled and calibration is to be done, the identical parameter
 # in the [calibration] section should also be enabled
 correct_time_frequency_smearing = True

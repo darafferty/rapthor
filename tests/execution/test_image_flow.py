@@ -1215,6 +1215,30 @@ def test_wsclean_command_builders_reorder_frequency_bda_input():
     assert all("-reorder" in command for command in commands)
 
 
+def test_wsclean_command_builders_apply_smearing_correction_only_with_facets():
+    common = _wsclean_options(apply_time_frequency_smearing=True)
+    facet_command = build_wsclean_facets_command(
+        WscleanFacetOptions(
+            common=common,
+            scalar_visibilities=True,
+            diagonal_visibilities=False,
+            h5parm="facet-solutions.h5",
+            soltabs="phase000",
+            region_file="sector_1_facets_ds9.reg",
+            num_gridding_tasks=3,
+            shared_facet_reads=False,
+            shared_facet_writes=False,
+        )
+    )
+    screen_command = build_wsclean_screens_command(
+        WscleanScreenOptions(common=common, interval=[0, 9])
+    )
+
+    assert "-apply-time-frequency-smearing" in facet_command
+    assert "-apply-time-frequency-smearing" not in build_wsclean_no_dde_command(common)
+    assert "-apply-time-frequency-smearing" not in screen_command
+
+
 def test_wsclean_command_keeps_model_data_when_residual_visibilities_are_requested():
     command = normalize_command(
         build_wsclean_no_dde_command(_wsclean_options(update_model_required=True))
