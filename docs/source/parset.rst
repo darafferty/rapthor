@@ -579,7 +579,7 @@ The available options are described below under their respective sections.
 
     correct_time_frequency_smearing (calibration)
         Correct for time and frequency smearing during the prediction part of
-        calibration (default = ``False``). Generally, if enabled and imaging is
+        calibration (default = ``True``). Generally, if enabled and imaging is
         to be done, the identical parameter in the ``[imaging]`` section should
         also be enabled.
 
@@ -876,7 +876,7 @@ The available options are described below under their respective sections.
 
     shared_facet_rw
         Permit WSClean's ``-shared-facet-reads`` and ``-shared-facet-writes``
-        during facet imaging (default = ``False``). With sharing, WSClean reads
+        during facet imaging (default = ``True``). With sharing, WSClean reads
         the data of an output channel once for all facets and grids the facets
         of one channel at a time. Without sharing, it reads and grids every
         facet of every output channel separately. When requested, Rapthor
@@ -965,7 +965,7 @@ The available options are described below under their respective sections.
 
     correct_time_frequency_smearing (imaging)
         Correct for time and frequency smearing during imaging (default =
-        ``False``). Generally, if enabled and calibration is to be done, the
+        ``True``). Generally, if enabled and calibration is to be done, the
         identical parameter in the ``[calibration]`` section should also be
         enabled.
 
