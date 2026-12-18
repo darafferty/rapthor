@@ -710,9 +710,17 @@ The available options are described below under their respective sections.
 
         The sets run as separate tasks, so they spread over nodes that the time
         chunks leave idle, and each process holds about 1/S of the data, so its
-        memory use is about S times lower. As each node runs one solve at a time,
-        a split gains time only where the time chunks leave nodes idle, so S is a
-        maximum: each chunk is split into at most as many sets as there are nodes
+        memory use is about S times lower. With 1/S of the data, the solutions of
+        each set have a signal-to-noise ratio about the square root of S lower than
+        those of a solve of all channels, which the averaging of the S sets largely
+        regains, as long as each set can still be solved on its own: at low
+        signal-to-noise, a set may fail or wrap its phases where all channels would
+        not. The fraction of merged solutions whose sets differ by more than about
+        120 degrees in phase is logged as a warning.
+
+        As each node runs one solve at a time, a split gains time only where the
+        time chunks leave nodes idle, so S is a maximum: each chunk is split into
+        at most as many sets as there are nodes
         (see :term:`max_nodes`) per chunk, rounded down. With S = 4, for example,
         the 3 time chunks of a selfcal cycle with 10-minute solves of 30 minutes of
         data (see :term:`min_selfcal_data_minutes`) are split into 2 sets on 6

@@ -40,9 +40,13 @@ FREQUENCY_TOLERANCE = 1.0
 # Smallest length of the weighted mean unit vector of the phases of a sample,
 # below which the phases of the sets cancel out and the sample is flagged.
 MIN_PHASE_RESULTANT = 1e-3
-# Length of the mean unit vector below which the phases of the sets disagree by
-# more than about 120 degrees; the fraction of such samples is logged.
+# Length of the mean unit vector below which the fraction of samples is logged,
+# as the phases of the sets disagree strongly there. Two sets of equal weight
+# have a mean of length cos(d / 2) when their phases differ by d, so 0.5 means
+# 120 degrees. The value is a choice for the warning and does not flag anything.
 LOW_PHASE_RESULTANT = 0.5
+# The phase difference of two sets of equal weight at LOW_PHASE_RESULTANT
+LOW_PHASE_DIFFERENCE_DEGREES = float(np.degrees(2.0 * np.arccos(LOW_PHASE_RESULTANT)))
 # Largest number of solution values of each set that are merged at a time. The
 # solutions are read in slabs of whole time slots, so that the memory used does
 # not grow with the length of the observation.
@@ -276,10 +280,11 @@ def _merge_soltab(
     if low_resultants:
         log.warning(
             "In %.1f%% of the merged solutions of soltab %s of %s, the phases of the "
-            "channel sets differ by more than about 120 degrees",
+            "channel sets differ by more than about %.0f degrees",
             100.0 * low_resultants / solved_samples,
             name,
             os.path.basename(output),
+            LOW_PHASE_DIFFERENCE_DEGREES,
         )
 
 

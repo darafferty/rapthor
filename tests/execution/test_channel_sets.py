@@ -412,6 +412,7 @@ def test_sets_that_disagree_widely_are_logged(tmp_path, caplog):
         _merge(tmp_path, inputs)
 
     assert "In 33.3% of the merged solutions of soltab phase000" in caplog.text
+    assert "differ by more than about 120 degrees" in caplog.text
 
 
 def test_amplitudes_are_averaged_geometrically_with_their_weights(tmp_path):
