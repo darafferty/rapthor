@@ -589,7 +589,7 @@ def rename_skymodel_patches(
         raise ValueError(
             "Cannot rename patches since the input skymodel is not grouped into patches."
         )
-    patch_positions = skymodel.getPatchPositions()
+    patch_positions = skymodel.get_patch_positions()
     patch_names = []
     patch_ras = []
     patch_decs = []

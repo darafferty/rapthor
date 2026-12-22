@@ -707,7 +707,7 @@ class Field(object):
             groupingDistance=0.01,
         )
         source_skymodel.setPatchPositions(method="wmean")
-        patch_dict = source_skymodel.getPatchPositions()
+        patch_dict = source_skymodel.get_patch_positions()
 
         # Save the model of the bright sources only, for later subtraction before
         # imaging if needed. Note that the bright-source model (like the other predict
@@ -788,7 +788,7 @@ class Field(object):
                 # maximum distance
                 if calibrator_max_dist_deg is not None:
                     names, distances = self.get_source_distances(
-                        source_skymodel.getPatchPositions()
+                        source_skymodel.get_patch_positions()
                     )
                     inside_ind = np.where(distances < calibrator_max_dist_deg)
                     calibrator_names = names[inside_ind]
@@ -940,7 +940,7 @@ class Field(object):
             )
         else:
             # Transfer from the true-flux sky model
-            patch_dict = skymodel_true_sky.getPatchPositions()
+            patch_dict = skymodel_true_sky.get_patch_positions()
             lsmtool.utils.transfer_patches(
                 skymodel_true_sky, bright_source_skymodel, patch_dict=patch_dict
             )
@@ -1205,7 +1205,7 @@ class Field(object):
         self.calibrator_fluxes = self.calibrators_only_skymodel.getColValues(
             "I", aggregate="sum"
         ).tolist()
-        self.calibrator_positions = self.calibrators_only_skymodel.getPatchPositions() or {}
+        self.calibrator_positions = self.calibrators_only_skymodel.get_patch_positions() or {}
         self.num_patches = len(self.calibrator_patch_names)
         if not self.generate_screens and self.num_patches > 0:
             suffix = "es" if self.num_patches > 1 else ""
@@ -1644,7 +1644,7 @@ class Field(object):
         """
         idx = rtree.index.Index()
         skymodel = self.source_skymodel
-        ra, dec = skymodel.getPatchPositions(asArray=True)
+        ra, dec = skymodel.get_patch_positions(asArray=True)
         x, y = self.wcs.wcs_world2pix(ra, dec, misc.WCS_ORIGIN)
         sizes = skymodel.get_patch_sizes(units="degree")
         minsize = 1  # minimum allowed source size in pixels

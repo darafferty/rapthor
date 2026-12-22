@@ -16,7 +16,7 @@ def adjust_h5parm_source_coordinates(
     solset_name: str = "sol000",
 ) -> None:
     """Adjust h5parm source coordinates to match patch positions in a sky model."""
-    source_positions = lsmtool.load(skymodel).getPatchPositions()
+    source_positions = lsmtool.load(skymodel).get_patch_positions()
     with h5parm(h5parm_file, readonly=False) as parms:
         solset = parms.getSolset(solset_name)
         soltab = solset.getSoltabs()[0]

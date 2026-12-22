@@ -411,7 +411,7 @@ class Sector(object):
         if not self.is_outlier and not self.is_bright_source and not self.is_predict:
             tmp_skymodel = skymodel.copy()
             tmp_skymodel.group("single")
-            ra, dec = tmp_skymodel.getPatchPositions(method="wmean", asArray=True)
+            ra, dec = tmp_skymodel.get_patch_positions(method="wmean", asArray=True)
             patch_dist = skymodel.get_distance(ra[0], dec[0], byPatch=True).tolist()
             patch_names = skymodel.get_patch_names()
             self.central_patch = patch_names[patch_dist.index(min(patch_dist))]
