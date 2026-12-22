@@ -1085,7 +1085,7 @@ class Field(object):
             for i, (sm, sn) in enumerate(zip(sector_skymodels_true_sky, sector_names)):
                 if i == 0:
                     skymodel_true_sky = lsmtool.load(str(sm), beam_ms=self.beam_ms_filename)
-                    if skymodel_true_sky.hasPatches:
+                    if skymodel_true_sky.has_patches:
                         patchNames = skymodel_true_sky.getColValues("Patch")
                         new_patchNames = np.array([f"{p}_{sn}" for p in patchNames], dtype="U100")
                         skymodel_true_sky.setColValues("Patch", new_patchNames)
@@ -1094,7 +1094,7 @@ class Field(object):
                     skymodel_true_sky.setColValues("Name", new_sourceNames)
                 else:
                     skymodel2 = lsmtool.load(str(sm))
-                    if skymodel2.hasPatches:
+                    if skymodel2.has_patches:
                         patchNames = skymodel2.getColValues("Patch")
                         new_patchNames = np.array([f"{p}_{sn}" for p in patchNames], dtype="U100")
                         skymodel2.setColValues("Patch", new_patchNames)
@@ -1104,7 +1104,7 @@ class Field(object):
                     table1 = skymodel_true_sky.table.filled()
                     table2 = skymodel2.table.filled()
                     skymodel_true_sky.table = vstack([table1, table2], metadata_conflicts="silent")
-            if skymodel_true_sky.hasPatches:
+            if skymodel_true_sky.has_patches:
                 skymodel_true_sky._updateGroups()
                 skymodel_true_sky.setPatchPositions(method="wmean")
 
@@ -1116,7 +1116,7 @@ class Field(object):
                     skymodel2 = lsmtool.load(str(sm))
                     if len(skymodel2) == 0:
                         continue
-                    if skymodel2.hasPatches:
+                    if skymodel2.has_patches:
                         patchNames = skymodel2.getColValues("Patch")
                         new_patchNames = np.array([f"{p}_{sn}" for p in patchNames], dtype="U100")
                         skymodel2.setColValues("Patch", new_patchNames)
@@ -1132,7 +1132,7 @@ class Field(object):
                         skymodel_apparent_sky.table = vstack(
                             [table1, table2], metadata_conflicts="silent"
                         )
-                if skymodel_apparent_sky is not None and skymodel_apparent_sky.hasPatches:
+                if skymodel_apparent_sky is not None and skymodel_apparent_sky.has_patches:
                     skymodel_apparent_sky._updateGroups()
                     skymodel_apparent_sky.setPatchPositions(method="wmean")
                 elif skymodel_apparent_sky is not None:
@@ -1171,7 +1171,7 @@ class Field(object):
                 # duplicates)
                 if skymodel_true_sky_start:
                     matching_radius_deg = 30.0 / 3600.0  # => 30 arcsec
-                    if not skymodel_true_sky.hasPatches:
+                    if not skymodel_true_sky.has_patches:
                         skymodel_true_sky.group("single")
                     skymodel_true_sky.concatenate(
                         skymodel_true_sky_start,

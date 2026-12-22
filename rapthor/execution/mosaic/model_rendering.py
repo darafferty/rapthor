@@ -92,7 +92,7 @@ def combine_sector_skymodels(sector_skymodels: Sequence[str], output_skymodel: s
         log.warning("All sector sky models for %s are empty", os.path.basename(output_skymodel))
         shutil.copyfile(sector_skymodels[0], output_skymodel)
         return require_file(output_skymodel, "Mosaic model sky model")
-    if combined.hasPatches:
+    if combined.has_patches:
         combined._updateGroups()
         combined.setPatchPositions(method="wmean")
     combined.write(output_skymodel, clobber=True)
@@ -129,7 +129,7 @@ def _draw_model_options(
 def _suffix_skymodel_names(skymodel, suffix: str) -> None:
     """Suffix source and patch names from one sector before concatenation."""
     column_names = skymodel.getColNames()
-    if skymodel.hasPatches and "Patch" in column_names:
+    if skymodel.has_patches and "Patch" in column_names:
         patch_names = skymodel.getColValues("Patch")
         skymodel.setColValues("Patch", np.array([f"{name}_{suffix}" for name in patch_names]))
     if "Name" in column_names:

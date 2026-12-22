@@ -585,7 +585,7 @@ def rename_skymodel_patches(
     dec_bin_width : float, optional
         Bin width in degrees for the Dec values
     """
-    if not skymodel.hasPatches:
+    if not skymodel.has_patches:
         raise ValueError(
             "Cannot rename patches since the input skymodel is not grouped into patches."
         )
