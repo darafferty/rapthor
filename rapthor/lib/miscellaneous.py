@@ -626,7 +626,7 @@ def rename_skymodel_patches(
             patch_col[skymodel.getRowIndex(old_name)] = new_name
             patch_index += 1
     skymodel.setColValues("Patch", patch_col)
-    skymodel.setPatchPositions(patch_dict)
+    skymodel.set_patch_positions(patch_dict)
 
 
 def get_max_spectral_terms(skymodel_file):

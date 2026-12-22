@@ -706,7 +706,7 @@ class Field(object):
             lookDistance=0.075,
             groupingDistance=0.01,
         )
-        source_skymodel.setPatchPositions(method="wmean")
+        source_skymodel.set_patch_positions(method="wmean")
         patch_dict = source_skymodel.get_patch_positions()
 
         # Save the model of the bright sources only, for later subtraction before
@@ -893,7 +893,7 @@ class Field(object):
 
                 # Update the patch positions after the tessellation to ensure they match the
                 # ones from the meanshift grouping
-                source_skymodel.setPatchPositions(patchDict=patch_dict)
+                source_skymodel.set_patch_positions(patchDict=patch_dict)
 
                 # Match the bright-source sky model to the tessellated one by selecting
                 # only the patches that are present in the tessellated model.
@@ -909,7 +909,7 @@ class Field(object):
                     # Tessellate the true-sky model using the new patches and update the
                     # positions as done for source_skymodel above
                     skymodel_true_sky.group("voronoi", patchNames=calibrator_names)
-                    skymodel_true_sky.setPatchPositions(patchDict=patch_dict)
+                    skymodel_true_sky.set_patch_positions(patchDict=patch_dict)
 
                 # Rename the patches so that the numbering starts at high Dec, high RA
                 # and increases as RA and Dec decrease (i.e., from top-left to bottom-right)
@@ -963,7 +963,7 @@ class Field(object):
                         filtered_skymodel.concatenate(sm)
             bright_source_skymodel = filtered_skymodel
             if len(bright_source_skymodel) > 0:
-                bright_source_skymodel.setPatchPositions()
+                bright_source_skymodel.set_patch_positions()
 
         # Write sky models to disk for use in calibration, etc.
         calibration_skymodel = skymodel_true_sky
@@ -1106,7 +1106,7 @@ class Field(object):
                     skymodel_true_sky.table = vstack([table1, table2], metadata_conflicts="silent")
             if skymodel_true_sky.has_patches:
                 skymodel_true_sky._updateGroups()
-                skymodel_true_sky.setPatchPositions(method="wmean")
+                skymodel_true_sky.set_patch_positions(method="wmean")
 
             if sector_skymodels_apparent_sky is not None:
                 skymodel_apparent_sky = None
@@ -1134,7 +1134,7 @@ class Field(object):
                         )
                 if skymodel_apparent_sky is not None and skymodel_apparent_sky.has_patches:
                     skymodel_apparent_sky._updateGroups()
-                    skymodel_apparent_sky.setPatchPositions(method="wmean")
+                    skymodel_apparent_sky.set_patch_positions(method="wmean")
                 elif skymodel_apparent_sky is not None:
                     self.log.warning(
                         "Ignoring apparent sky model for cycle %s because it has no patches.",
@@ -1179,7 +1179,7 @@ class Field(object):
                         radius=matching_radius_deg,
                         keep="from1",
                     )
-                    skymodel_true_sky.setPatchPositions()
+                    skymodel_true_sky.set_patch_positions()
 
                     # Force recalculation of the apparent-flux sky model from the new
                     # true-flux one
