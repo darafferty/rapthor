@@ -430,7 +430,7 @@ class Sector(object):
                 source_skymodel = self.field.source_skymodel.copy()
                 source_skymodel.select(in_sector)
             if len(source_skymodel) > 0:
-                self.source_sizes = source_skymodel.getPatchSizes(units="degree")
+                self.source_sizes = source_skymodel.get_patch_sizes(units="degree")
             else:
                 self.source_sizes = [0.0]
 

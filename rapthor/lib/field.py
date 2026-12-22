@@ -822,7 +822,7 @@ class Field(object):
                     )
 
                 # Weight the fluxes by source size (larger sources are down weighted)
-                sizes = source_skymodel.getPatchSizes(
+                sizes = source_skymodel.get_patch_sizes(
                     units="arcsec", weight=True, applyBeam=applyBeam_group
                 )
                 sizes = sizes[keep_ind]
@@ -1646,7 +1646,7 @@ class Field(object):
         skymodel = self.source_skymodel
         ra, dec = skymodel.getPatchPositions(asArray=True)
         x, y = self.wcs.wcs_world2pix(ra, dec, misc.WCS_ORIGIN)
-        sizes = skymodel.getPatchSizes(units="degree")
+        sizes = skymodel.get_patch_sizes(units="degree")
         minsize = 1  # minimum allowed source size in pixels
         sizes = [max(minsize, s / 2.0 / self.wcs_pixel_scale) for s in sizes]  # radii in pixels
 
