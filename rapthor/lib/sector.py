@@ -412,7 +412,7 @@ class Sector(object):
             tmp_skymodel = skymodel.copy()
             tmp_skymodel.group("single")
             ra, dec = tmp_skymodel.getPatchPositions(method="wmean", asArray=True)
-            patch_dist = skymodel.getDistance(ra[0], dec[0], byPatch=True).tolist()
+            patch_dist = skymodel.get_distance(ra[0], dec[0], byPatch=True).tolist()
             patch_names = skymodel.getPatchNames()
             self.central_patch = patch_names[patch_dist.index(min(patch_dist))]
 

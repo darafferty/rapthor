@@ -631,7 +631,7 @@ class Field(object):
             for skymodel in skymodels:
                 try:
                     s = lsmtool.load(str(skymodel))
-                    dist_deg = s.getDistance(self.ra, self.dec)
+                    dist_deg = s.get_distance(self.ra, self.dec)
                     if any(dist_deg < max_separation_deg):
                         concat_skymodels.append(skymodel)
                 except IOError:
