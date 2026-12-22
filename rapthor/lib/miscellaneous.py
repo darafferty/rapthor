@@ -644,7 +644,7 @@ def get_max_spectral_terms(skymodel_file):
         Maximum number of spectral terms
     """
     skymodel = lsmtool.load(skymodel_file)
-    if "SpectralIndex" in skymodel.getColNames():
+    if "SpectralIndex" in skymodel.get_col_names():
         return skymodel.getColValues("SpectralIndex").shape[1] + 1  # add one for the zeroth term
     else:
         return 1  # the zeroth term is always present

@@ -349,7 +349,7 @@ def model_image_geometry(
         ra - ra_center
     )
     extents = 0.0
-    if "MajorAxis" in skymodel.getColNames():
+    if "MajorAxis" in skymodel.get_col_names():
         fwhm = np.radians(skymodel.getColValues("MajorAxis", units="degree"))
         extents = 3 * fwhm / (2 * np.sqrt(2 * np.log(2)))
     half_widths = [float(np.max(np.abs(offsets) + extents)) for offsets in (cosine_l, cosine_m)]
@@ -487,7 +487,7 @@ def model_image_spectral_terms(skymodel, frequency_bandwidth):
     frequency_bandwidth : [float, float]
         Central frequency and bandwidth of the model images in Hz
     """
-    if "SpectralIndex" not in skymodel.getColNames():
+    if "SpectralIndex" not in skymodel.get_col_names():
         return 1
     num_terms = skymodel.getColValues("SpectralIndex").shape[1] + 1
     if num_terms == 1 or not np.any(_logarithmic_spectra(skymodel)):
@@ -643,7 +643,7 @@ def _logarithmic_spectra(skymodel) -> np.ndarray:
     sky model.
     """
     default = skymodel.table.meta.get("LogarithmicSI")
-    if "LogarithmicSI" not in skymodel.getColNames():
+    if "LogarithmicSI" not in skymodel.get_col_names():
         return np.full(len(skymodel), _logarithmic_value(default))
     values = np.ma.filled(np.ma.asarray(skymodel.getColValues("LogarithmicSI")), "")
     return np.array([_logarithmic_value(value, default) for value in values], dtype=bool)

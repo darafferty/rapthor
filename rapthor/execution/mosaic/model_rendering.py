@@ -128,7 +128,7 @@ def _draw_model_options(
 
 def _suffix_skymodel_names(skymodel, suffix: str) -> None:
     """Suffix source and patch names from one sector before concatenation."""
-    column_names = skymodel.getColNames()
+    column_names = skymodel.get_col_names()
     if skymodel.has_patches and "Patch" in column_names:
         patch_names = skymodel.getColValues("Patch")
         skymodel.setColValues("Patch", np.array([f"{name}_{suffix}" for name in patch_names]))
@@ -146,7 +146,7 @@ def _template_frequency_hz(header: pyfits.Header, skymodel: str) -> float:
 
 def _skymodel_reference_frequency_hz(skymodel: str) -> float:
     model = lsmtool.load(str(skymodel))
-    if "ReferenceFrequency" in model.getColNames():
+    if "ReferenceFrequency" in model.get_col_names():
         frequencies = np.asarray(model.getColValues("ReferenceFrequency"), dtype=float)
         frequencies = frequencies[np.isfinite(frequencies)]
         if frequencies.size:
