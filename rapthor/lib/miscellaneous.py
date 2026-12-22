@@ -623,7 +623,7 @@ def rename_skymodel_patches(
         for old_name in names:
             new_name = f"Patch_{patch_index}"
             patch_dict[new_name] = patch_positions[old_name]
-            patch_col[skymodel.getRowIndex(old_name)] = new_name
+            patch_col[skymodel.get_row_index(old_name)] = new_name
             patch_index += 1
     skymodel.set_col_values("Patch", patch_col)
     skymodel.set_patch_positions(patch_dict)
