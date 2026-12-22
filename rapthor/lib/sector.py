@@ -353,7 +353,7 @@ class Sector(object):
         os.makedirs(dst_dir, exist_ok=True)
         self.predict_skymodel_file = os.path.join(dst_dir, f"{self.name}_predict_skymodel.txt")
         if os.path.exists(self.predict_skymodel_file):
-            skymodel = lsmtool.load(str(self.predict_skymodel_file))
+            skymodel = lsmtool.load(self.predict_skymodel_file)
         else:
             # If sky model does not already exist, make it
             if self.is_outlier or self.is_bright_source or self.is_predict:
@@ -402,7 +402,7 @@ class Sector(object):
                 )
                 with open(self.predict_skymodel_file, "w") as f:
                     f.writelines(dummylines)
-                skymodel = lsmtool.load(str(self.predict_skymodel_file))
+                skymodel = lsmtool.load(self.predict_skymodel_file)
 
         # Save list of patches (directions) in the format written by DD calibration h5parms.
         self.patches = [f"[{p}]" for p in skymodel.getPatchNames()]

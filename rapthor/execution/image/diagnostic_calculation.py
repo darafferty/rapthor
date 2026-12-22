@@ -389,7 +389,7 @@ def fits_to_makesourcedb(catalog, reference_freq, flux_colname="Isl_Total_flux")
     with tempfile.TemporaryDirectory() as tmpdir:
         skymodel_path = Path(tmpdir) / "skymodel.txt"
         skymodel_path.write_text("\n".join(out_lines))
-        return lsmtool.load(str(skymodel_path))
+        return lsmtool.load(skymodel_path)
 
 
 def check_photometry(

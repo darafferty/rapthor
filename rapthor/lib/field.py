@@ -583,9 +583,9 @@ class Field(object):
         # First check whether sky models already exist due to a previous run and attempt
         # to load them
         try:
-            self.calibration_skymodel = lsmtool.load(str(self.calibration_skymodel_file))
-            self.calibrators_only_skymodel = lsmtool.load(str(self.calibrators_only_skymodel_file))
-            self.source_skymodel = lsmtool.load(str(self.source_skymodel_file))
+            self.calibration_skymodel = lsmtool.load(self.calibration_skymodel_file)
+            self.calibrators_only_skymodel = lsmtool.load(self.calibrators_only_skymodel_file)
+            self.source_skymodel = lsmtool.load(self.source_skymodel_file)
 
             if self.peel_bright_sources:
                 # The bright-source model file may not exist if there are no bright sources,
@@ -593,9 +593,7 @@ class Field(object):
                 # is no way to determine which of these two possibilities is the case. So, if
                 # it does not exist, we have to regenerate the sky models
                 if os.path.exists(self.bright_source_skymodel_file):
-                    self.bright_source_skymodel = lsmtool.load(
-                        str(self.bright_source_skymodel_file)
-                    )
+                    self.bright_source_skymodel = lsmtool.load(self.bright_source_skymodel_file)
                     all_skymodels_loaded = True
                 else:
                     all_skymodels_loaded = False
@@ -613,11 +611,11 @@ class Field(object):
         # If sky models do not already exist, make them
         self.log.info("Analyzing sky model...")
         if type(skymodel_true_sky) is not lsmtool.skymodel.SkyModel:
-            skymodel_true_sky = lsmtool.load(str(skymodel_true_sky), beamMS=self.beam_ms_filename)
+            skymodel_true_sky = lsmtool.load(skymodel_true_sky, beamMS=self.beam_ms_filename)
         if skymodel_apparent_sky is not None:
             if type(skymodel_apparent_sky) is not lsmtool.skymodel.SkyModel:
                 skymodel_apparent_sky = lsmtool.load(
-                    str(skymodel_apparent_sky), beamMS=self.beam_ms_filename
+                    skymodel_apparent_sky, beamMS=self.beam_ms_filename
                 )
 
         # Check if any sky models included in rapthor are within the region of the
@@ -630,7 +628,7 @@ class Field(object):
             concat_skymodels = []
             for skymodel in skymodels:
                 try:
-                    s = lsmtool.load(str(skymodel))
+                    s = lsmtool.load(skymodel)
                     dist_deg = s.getDistance(self.ra, self.dec)
                     if any(dist_deg < max_separation_deg):
                         concat_skymodels.append(skymodel)
@@ -1084,7 +1082,7 @@ class Field(object):
             # source and patch names
             for i, (sm, sn) in enumerate(zip(sector_skymodels_true_sky, sector_names)):
                 if i == 0:
-                    skymodel_true_sky = lsmtool.load(str(sm), beamMS=self.beam_ms_filename)
+                    skymodel_true_sky = lsmtool.load(sm, beamMS=self.beam_ms_filename)
                     if skymodel_true_sky.hasPatches:
                         patchNames = skymodel_true_sky.getColValues("Patch")
                         new_patchNames = np.array([f"{p}_{sn}" for p in patchNames], dtype="U100")
@@ -1093,7 +1091,7 @@ class Field(object):
                     new_sourceNames = np.array([f"{s}_{sn}" for s in sourceNames], dtype="U100")
                     skymodel_true_sky.setColValues("Name", new_sourceNames)
                 else:
-                    skymodel2 = lsmtool.load(str(sm))
+                    skymodel2 = lsmtool.load(sm)
                     if skymodel2.hasPatches:
                         patchNames = skymodel2.getColValues("Patch")
                         new_patchNames = np.array([f"{p}_{sn}" for p in patchNames], dtype="U100")
@@ -1113,7 +1111,7 @@ class Field(object):
                 for sm, sn in zip(sector_skymodels_apparent_sky, sector_names):
                     if sm is None:
                         continue
-                    skymodel2 = lsmtool.load(str(sm))
+                    skymodel2 = lsmtool.load(sm)
                     if len(skymodel2) == 0:
                         continue
                     if skymodel2.hasPatches:
@@ -1739,7 +1737,7 @@ class Field(object):
         sector_flux_jy = 0
         sector_source_names = []
         for sector in self.imaging_sectors:
-            skymodel = lsmtool.load(str(sector.predict_skymodel_file))
+            skymodel = lsmtool.load(sector.predict_skymodel_file)
             sector_flux_jy += np.sum(skymodel.getColValues("I", units="Jy"))
             sector_source_names.extend(skymodel.getColValues("Name").tolist())
         if self.peel_bright_sources:

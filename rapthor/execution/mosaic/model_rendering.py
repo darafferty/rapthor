@@ -76,7 +76,7 @@ def combine_sector_skymodels(sector_skymodels: Sequence[str], output_skymodel: s
 
     combined = None
     for index, skymodel_path in enumerate(sector_skymodels, start=1):
-        skymodel = lsmtool.load(str(skymodel_path))
+        skymodel = lsmtool.load(skymodel_path)
         if len(skymodel) == 0:
             continue
         _suffix_skymodel_names(skymodel, f"sector_{index}")
@@ -145,7 +145,7 @@ def _template_frequency_hz(header: pyfits.Header, skymodel: str) -> float:
 
 
 def _skymodel_reference_frequency_hz(skymodel: str) -> float:
-    model = lsmtool.load(str(skymodel))
+    model = lsmtool.load(skymodel)
     if "ReferenceFrequency" in model.getColNames():
         frequencies = np.asarray(model.getColValues("ReferenceFrequency"), dtype=float)
         frequencies = frequencies[np.isfinite(frequencies)]
