@@ -394,7 +394,7 @@ class Sector(object):
                     "ReferenceFrequency='100000000.0', MajorAxis, MinorAxis, Orientation\n"
                 ]
                 coord_strings = lsmtool.utils.format_coordinates(self.ra, self.dec, precision=6)
-                patch = self.calibration_skymodel.getPatchNames()[0]
+                patch = self.calibration_skymodel.get_patch_names()[0]
                 dummylines.append(f",,{patch},{coord_strings[0]},{coord_strings[1]}\n")
                 dummylines.append(
                     f"s0c0,POINT,{patch},{coord_strings[0]},{coord_strings[1]},0.00000001,"
@@ -405,7 +405,7 @@ class Sector(object):
                 skymodel = lsmtool.load(str(self.predict_skymodel_file))
 
         # Save list of patches (directions) in the format written by DD calibration h5parms.
-        self.patches = [f"[{p}]" for p in skymodel.getPatchNames()]
+        self.patches = [f"[{p}]" for p in skymodel.get_patch_names()]
 
         # Find nearest patch to flux-weighted center of the sector sky model
         if not self.is_outlier and not self.is_bright_source and not self.is_predict:
@@ -413,7 +413,7 @@ class Sector(object):
             tmp_skymodel.group("single")
             ra, dec = tmp_skymodel.getPatchPositions(method="wmean", asArray=True)
             patch_dist = skymodel.get_distance(ra[0], dec[0], byPatch=True).tolist()
-            patch_names = skymodel.getPatchNames()
+            patch_names = skymodel.get_patch_names()
             self.central_patch = patch_names[patch_dist.index(min(patch_dist))]
 
             # Filter the field source sky model and store source sizes

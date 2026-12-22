@@ -758,7 +758,7 @@ class Field(object):
                         if i == 0:
                             skymodel.group("voronoi", patchNames=facet_names)
 
-                n_removed = len(facet_names) - len(skymodel_true_sky.getPatchNames().tolist())
+                n_removed = len(facet_names) - len(skymodel_true_sky.get_patch_names().tolist())
                 if n_removed > 0:
                     # One or more empty facets removed during grouping, so
                     # report this to user
@@ -793,8 +793,8 @@ class Field(object):
                     inside_ind = np.where(distances < calibrator_max_dist_deg)
                     calibrator_names = names[inside_ind]
                 else:
-                    calibrator_names = source_skymodel.getPatchNames()
-                all_names = source_skymodel.getPatchNames()
+                    calibrator_names = source_skymodel.get_patch_names()
+                all_names = source_skymodel.get_patch_names()
                 keep_ind = np.array(
                     [i for i, name in enumerate(all_names) if name in calibrator_names]
                 )
@@ -898,7 +898,7 @@ class Field(object):
                 # Match the bright-source sky model to the tessellated one by selecting
                 # only the patches that are present in the tessellated model.
                 bright_source_skymodel_apparent_sky.select(
-                    f"Patch == [{','.join(source_skymodel.getPatchNames())}]"
+                    f"Patch == [{','.join(source_skymodel.get_patch_names())}]"
                 )
 
                 # Transfer patches to the true-flux sky model
@@ -1200,7 +1200,7 @@ class Field(object):
 
         # Save the number of calibrators and their names, positions, and flux
         # densities (in Jy) for use in the calibration and imaging operations
-        patch_names = self.calibrators_only_skymodel.getPatchNames()
+        patch_names = self.calibrators_only_skymodel.get_patch_names()
         self.calibrator_patch_names = patch_names.tolist() if patch_names is not None else []
         self.calibrator_fluxes = self.calibrators_only_skymodel.getColValues(
             "I", aggregate="sum"
