@@ -18,7 +18,7 @@ class FakeSkyModel:
     def __init__(self, positions):
         self.positions = positions
 
-    def getPatchPositions(self):
+    def get_patch_positions(self):
         return self.positions
 
 

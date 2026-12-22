@@ -185,21 +185,21 @@ def test_rename_skymodel_patches_orders_sources_by_ra_within_dec_bin():
             self.patch_col = np.array(["old_low_ra", "old_high_ra"], dtype=object)
             self.updated_patch_positions = None
 
-        def getPatchPositions(self):
+        def get_patch_positions(self):
             return self.patch_positions
 
-        def getColValues(self, name):
+        def get_col_values(self, name):
             assert name == "Patch"
             return self.patch_col.copy()
 
-        def getRowIndex(self, name):
+        def get_row_index(self, name):
             return {"old_low_ra": 0, "old_high_ra": 1}[name]
 
-        def setColValues(self, name, values):
+        def set_col_values(self, name, values):
             assert name == "Patch"
             self.patch_col = values
 
-        def setPatchPositions(self, patch_positions):
+        def set_patch_positions(self, patch_positions):
             self.updated_patch_positions = patch_positions
 
     skymodel = SkyModel()
