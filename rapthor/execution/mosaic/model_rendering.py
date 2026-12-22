@@ -93,7 +93,7 @@ def combine_sector_skymodels(sector_skymodels: Sequence[str], output_skymodel: s
         shutil.copyfile(sector_skymodels[0], output_skymodel)
         return require_file(output_skymodel, "Mosaic model sky model")
     if combined.has_patches:
-        combined._updateGroups()
+        combined._update_groups()
         combined.set_patch_positions(method="wmean")
     combined.write(output_skymodel, clobber=True)
     return require_file(output_skymodel, "Mosaic model sky model")

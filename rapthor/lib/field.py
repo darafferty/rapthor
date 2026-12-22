@@ -1105,7 +1105,7 @@ class Field(object):
                     table2 = skymodel2.table.filled()
                     skymodel_true_sky.table = vstack([table1, table2], metadata_conflicts="silent")
             if skymodel_true_sky.has_patches:
-                skymodel_true_sky._updateGroups()
+                skymodel_true_sky._update_groups()
                 skymodel_true_sky.set_patch_positions(method="wmean")
 
             if sector_skymodels_apparent_sky is not None:
@@ -1133,7 +1133,7 @@ class Field(object):
                             [table1, table2], metadata_conflicts="silent"
                         )
                 if skymodel_apparent_sky is not None and skymodel_apparent_sky.has_patches:
-                    skymodel_apparent_sky._updateGroups()
+                    skymodel_apparent_sky._update_groups()
                     skymodel_apparent_sky.set_patch_positions(method="wmean")
                 elif skymodel_apparent_sky is not None:
                     self.log.warning(
