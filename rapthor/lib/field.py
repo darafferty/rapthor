@@ -747,7 +747,7 @@ class Field(object):
                 # patches
                 for skymodel in [skymodel_true_sky, bright_source_skymodel_apparent_sky]:
                     patch_names = facet_names * (len(skymodel) // len(facet_names) + 1)
-                    skymodel.setColValues("Patch", patch_names[: len(skymodel)])
+                    skymodel.set_col_values("Patch", patch_names[: len(skymodel)])
                     for i in range(2):
                         # Update the patch positions twice (before and after grouping). We
                         # need to do it after as well since group() changes the positions
@@ -805,7 +805,7 @@ class Field(object):
                         f"{len(all_names)} sources in the model before applying the limit."
                     )
                 calibrator_names = all_names[keep_ind]  # to ensure order matches that of fluxes
-                all_fluxes = source_skymodel.getColValues(
+                all_fluxes = source_skymodel.get_col_values(
                     "I", aggregate="sum", applyBeam=applyBeam_group
                 )
                 fluxes = all_fluxes[keep_ind]
@@ -923,8 +923,8 @@ class Field(object):
         # For the bright-source true-sky model, duplicate any selections made above to the
         # apparent-sky model
         bright_source_skymodel = skymodel_true_sky.copy()
-        source_names = bright_source_skymodel.getColValues("Name").tolist()
-        bright_source_names = bright_source_skymodel_apparent_sky.getColValues("Name").tolist()
+        source_names = bright_source_skymodel.get_col_values("Name").tolist()
+        bright_source_names = bright_source_skymodel_apparent_sky.get_col_values("Name").tolist()
         matching_ind = []
         for i, sn in enumerate(bright_source_names):
             matching_ind.append(source_names.index(sn))
@@ -1086,21 +1086,21 @@ class Field(object):
                 if i == 0:
                     skymodel_true_sky = lsmtool.load(str(sm), beam_ms=self.beam_ms_filename)
                     if skymodel_true_sky.has_patches:
-                        patchNames = skymodel_true_sky.getColValues("Patch")
+                        patchNames = skymodel_true_sky.get_col_values("Patch")
                         new_patchNames = np.array([f"{p}_{sn}" for p in patchNames], dtype="U100")
-                        skymodel_true_sky.setColValues("Patch", new_patchNames)
-                    sourceNames = skymodel_true_sky.getColValues("Name")
+                        skymodel_true_sky.set_col_values("Patch", new_patchNames)
+                    sourceNames = skymodel_true_sky.get_col_values("Name")
                     new_sourceNames = np.array([f"{s}_{sn}" for s in sourceNames], dtype="U100")
-                    skymodel_true_sky.setColValues("Name", new_sourceNames)
+                    skymodel_true_sky.set_col_values("Name", new_sourceNames)
                 else:
                     skymodel2 = lsmtool.load(str(sm))
                     if skymodel2.has_patches:
-                        patchNames = skymodel2.getColValues("Patch")
+                        patchNames = skymodel2.get_col_values("Patch")
                         new_patchNames = np.array([f"{p}_{sn}" for p in patchNames], dtype="U100")
-                        skymodel2.setColValues("Patch", new_patchNames)
-                    sourceNames = skymodel2.getColValues("Name")
+                        skymodel2.set_col_values("Patch", new_patchNames)
+                    sourceNames = skymodel2.get_col_values("Name")
                     new_sourceNames = np.array([f"{s}_{sn}" for s in sourceNames], dtype="U100")
-                    skymodel2.setColValues("Name", new_sourceNames)
+                    skymodel2.set_col_values("Name", new_sourceNames)
                     table1 = skymodel_true_sky.table.filled()
                     table2 = skymodel2.table.filled()
                     skymodel_true_sky.table = vstack([table1, table2], metadata_conflicts="silent")
@@ -1117,12 +1117,12 @@ class Field(object):
                     if len(skymodel2) == 0:
                         continue
                     if skymodel2.has_patches:
-                        patchNames = skymodel2.getColValues("Patch")
+                        patchNames = skymodel2.get_col_values("Patch")
                         new_patchNames = np.array([f"{p}_{sn}" for p in patchNames], dtype="U100")
-                        skymodel2.setColValues("Patch", new_patchNames)
-                    sourceNames = skymodel2.getColValues("Name")
+                        skymodel2.set_col_values("Patch", new_patchNames)
+                    sourceNames = skymodel2.get_col_values("Name")
                     new_sourceNames = np.array([f"{s}_{sn}" for s in sourceNames], dtype="U100")
-                    skymodel2.setColValues("Name", new_sourceNames)
+                    skymodel2.set_col_values("Name", new_sourceNames)
 
                     if skymodel_apparent_sky is None:
                         skymodel_apparent_sky = skymodel2
@@ -1202,7 +1202,7 @@ class Field(object):
         # densities (in Jy) for use in the calibration and imaging operations
         patch_names = self.calibrators_only_skymodel.get_patch_names()
         self.calibrator_patch_names = patch_names.tolist() if patch_names is not None else []
-        self.calibrator_fluxes = self.calibrators_only_skymodel.getColValues(
+        self.calibrator_fluxes = self.calibrators_only_skymodel.get_col_values(
             "I", aggregate="sum"
         ).tolist()
         self.calibrator_positions = self.calibrators_only_skymodel.get_patch_positions() or {}
@@ -1735,25 +1735,25 @@ class Field(object):
         outlier_skymodel: LSMTool sky model object
             Sky model of the outlier sources
         """
-        all_source_names = self.calibration_skymodel.getColValues("Name").tolist()
+        all_source_names = self.calibration_skymodel.get_col_values("Name").tolist()
         sector_flux_jy = 0
         sector_source_names = []
         for sector in self.imaging_sectors:
             skymodel = lsmtool.load(str(sector.predict_skymodel_file))
-            sector_flux_jy += np.sum(skymodel.getColValues("I", units="Jy"))
-            sector_source_names.extend(skymodel.getColValues("Name").tolist())
+            sector_flux_jy += np.sum(skymodel.get_col_values("I", units="Jy"))
+            sector_source_names.extend(skymodel.get_col_values("Name").tolist())
         if self.peel_bright_sources:
             # The bright sources were removed from the sector predict sky models, so
             # add them to the list
-            sector_source_names.extend(self.bright_source_skymodel.getColValues("Name").tolist())
-            sector_flux_jy += np.sum(self.bright_source_skymodel.getColValues("I", units="Jy"))
+            sector_source_names.extend(self.bright_source_skymodel.get_col_values("Name").tolist())
+            sector_flux_jy += np.sum(self.bright_source_skymodel.get_col_values("I", units="Jy"))
 
         outlier_ind = np.array(
             [all_source_names.index(sn) for sn in all_source_names if sn not in sector_source_names]
         )
         outlier_skymodel = self.calibration_skymodel.copy()
         outlier_skymodel.select(outlier_ind, force=True)
-        outlier_flux_jy = np.sum(outlier_skymodel.getColValues("I", units="Jy"))
+        outlier_flux_jy = np.sum(outlier_skymodel.get_col_values("I", units="Jy"))
         if (
             len(outlier_skymodel)
             and outlier_flux_jy / sector_flux_jy < threshold_ratio

@@ -374,8 +374,8 @@ class Sector(object):
                 and not self.is_bright_source
                 and not self.is_predict
             ):
-                source_names = skymodel.getColValues("Name")
-                bright_source_names = self.field.bright_source_skymodel.getColValues("Name")
+                source_names = skymodel.get_col_values("Name")
+                bright_source_names = self.field.bright_source_skymodel.get_col_values("Name")
                 matching_ind = []
                 for i, sn in enumerate(source_names):
                     if sn in bright_source_names:
@@ -417,8 +417,8 @@ class Sector(object):
             self.central_patch = patch_names[patch_dist.index(min(patch_dist))]
 
             # Filter the field source sky model and store source sizes
-            all_source_names = self.field.source_skymodel.getColValues("Name").tolist()
-            source_names = skymodel.getColValues("Name")
+            all_source_names = self.field.source_skymodel.get_col_values("Name").tolist()
+            source_names = skymodel.get_col_values("Name")
             if len(source_names) == 1 and source_names[0] not in all_source_names:
                 # This occurs when a dummy sky model was made above, so skip the size
                 # determination below

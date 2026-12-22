@@ -341,8 +341,8 @@ def model_image_geometry(
     size : [int, int]
         Size of the image as [RA, Dec] in pixels
     """
-    ra = np.radians(skymodel.getColValues("RA"))
-    dec = np.radians(skymodel.getColValues("Dec"))
+    ra = np.radians(skymodel.get_col_values("RA"))
+    dec = np.radians(skymodel.get_col_values("Dec"))
     ra_center, dec_center = np.radians(center_coords)
     cosine_l = np.cos(dec) * np.sin(ra - ra_center)
     cosine_m = np.sin(dec) * np.cos(dec_center) - np.cos(dec) * np.sin(dec_center) * np.cos(
@@ -350,7 +350,7 @@ def model_image_geometry(
     )
     extents = 0.0
     if "MajorAxis" in skymodel.get_col_names():
-        fwhm = np.radians(skymodel.getColValues("MajorAxis", units="degree"))
+        fwhm = np.radians(skymodel.get_col_values("MajorAxis", units="degree"))
         extents = 3 * fwhm / (2 * np.sqrt(2 * np.log(2)))
     half_widths = [float(np.max(np.abs(offsets) + extents)) for offsets in (cosine_l, cosine_m)]
     cosine_n = np.sin(dec) * np.sin(dec_center) + np.cos(dec) * np.cos(dec_center) * np.cos(
@@ -489,7 +489,7 @@ def model_image_spectral_terms(skymodel, frequency_bandwidth):
     """
     if "SpectralIndex" not in skymodel.get_col_names():
         return 1
-    num_terms = skymodel.getColValues("SpectralIndex").shape[1] + 1
+    num_terms = skymodel.get_col_values("SpectralIndex").shape[1] + 1
     if num_terms == 1 or not np.any(_logarithmic_spectra(skymodel)):
         return num_terms
     if num_terms >= MAX_SPECTRAL_TERMS:
@@ -619,7 +619,7 @@ def _write_padded_skymodel(skymodel_file: str, num_terms: int, output_file: str)
 
     skymodel = lsmtool.load(skymodel_file)
     if num_terms > 1:
-        spectral_indices = skymodel.getColValues("SpectralIndex")
+        spectral_indices = skymodel.get_col_values("SpectralIndex")
         padded = np.zeros((spectral_indices.shape[0], num_terms - 1))
         padded[:, : spectral_indices.shape[1]] = spectral_indices
         skymodel.table.replace_column("SpectralIndex", Column(padded))
@@ -645,7 +645,7 @@ def _logarithmic_spectra(skymodel) -> np.ndarray:
     default = skymodel.table.meta.get("LogarithmicSI")
     if "LogarithmicSI" not in skymodel.get_col_names():
         return np.full(len(skymodel), _logarithmic_value(default))
-    values = np.ma.filled(np.ma.asarray(skymodel.getColValues("LogarithmicSI")), "")
+    values = np.ma.filled(np.ma.asarray(skymodel.get_col_values("LogarithmicSI")), "")
     return np.array([_logarithmic_value(value, default) for value in values], dtype=bool)
 
 

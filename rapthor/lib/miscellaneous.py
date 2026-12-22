@@ -609,7 +609,7 @@ def rename_skymodel_patches(
     # Run through the bins, sorting by RA and renaming the patches
     # accordingly
     patch_index = 1
-    patch_col = skymodel.getColValues("Patch")
+    patch_col = skymodel.get_col_values("Patch")
     patch_dict = {}
     for bin_index in range(1, len(dec_bins)):
         # Sort by RA (high to low)
@@ -625,7 +625,7 @@ def rename_skymodel_patches(
             patch_dict[new_name] = patch_positions[old_name]
             patch_col[skymodel.getRowIndex(old_name)] = new_name
             patch_index += 1
-    skymodel.setColValues("Patch", patch_col)
+    skymodel.set_col_values("Patch", patch_col)
     skymodel.set_patch_positions(patch_dict)
 
 
@@ -645,7 +645,7 @@ def get_max_spectral_terms(skymodel_file):
     """
     skymodel = lsmtool.load(skymodel_file)
     if "SpectralIndex" in skymodel.get_col_names():
-        return skymodel.getColValues("SpectralIndex").shape[1] + 1  # add one for the zeroth term
+        return skymodel.get_col_values("SpectralIndex").shape[1] + 1  # add one for the zeroth term
     else:
         return 1  # the zeroth term is always present
 
