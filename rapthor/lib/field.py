@@ -613,11 +613,11 @@ class Field(object):
         # If sky models do not already exist, make them
         self.log.info("Analyzing sky model...")
         if type(skymodel_true_sky) is not lsmtool.skymodel.SkyModel:
-            skymodel_true_sky = lsmtool.load(str(skymodel_true_sky), beamMS=self.beam_ms_filename)
+            skymodel_true_sky = lsmtool.load(str(skymodel_true_sky), beam_ms=self.beam_ms_filename)
         if skymodel_apparent_sky is not None:
             if type(skymodel_apparent_sky) is not lsmtool.skymodel.SkyModel:
                 skymodel_apparent_sky = lsmtool.load(
-                    str(skymodel_apparent_sky), beamMS=self.beam_ms_filename
+                    str(skymodel_apparent_sky), beam_ms=self.beam_ms_filename
                 )
 
         # Check if any sky models included in rapthor are within the region of the
@@ -1084,7 +1084,7 @@ class Field(object):
             # source and patch names
             for i, (sm, sn) in enumerate(zip(sector_skymodels_true_sky, sector_names)):
                 if i == 0:
-                    skymodel_true_sky = lsmtool.load(str(sm), beamMS=self.beam_ms_filename)
+                    skymodel_true_sky = lsmtool.load(str(sm), beam_ms=self.beam_ms_filename)
                     if skymodel_true_sky.hasPatches:
                         patchNames = skymodel_true_sky.getColValues("Patch")
                         new_patchNames = np.array([f"{p}_{sn}" for p in patchNames], dtype="U100")
